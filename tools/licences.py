@@ -92,6 +92,8 @@ def add_crates(book):
     for p in crates():
         folder = Path(p["manifest_path"]).parent
         texts = files(folder) or files(folder.parent)
+        # Some have a one-line file that only names the licences, next to their full texts.
+        texts = [t for t in texts if len(read(t).strip()) >= 60] or texts
         book.add(p["name"], p["version"], p["license"], p["repository"] or f"https://crates.io/crates/{p['name']}", *texts)
 
 

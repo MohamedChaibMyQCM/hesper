@@ -11,6 +11,7 @@ cargo test --workspace
 | Page protection: key, address, bad settings | `apps/host/src/web.rs` |
 | Pairing answers, device names | `apps/host/src/devices.rs` |
 | Copied text: cut, joined, replaced, broken | `apps/host/src/clips.rs` |
+| Shared files: names, broken transfers, devices, attacks on the page | `crates/hesper-files/src/`, `apps/host/src/files_tests.rs` |
 | The Windows clipboard and private marks | `crates/hesper-device/src/clipboard.rs`, in a hidden session with its own clipboard |
 | Messages, including broken ones | `crates/hesper-engine/src/lib.rs` |
 | Real encoders changing bitrate | Intel: `engine/tests/`. NVIDIA: `test_hesper_nvenc.cpp` in patch 0003. [Results](test/ENCODERS.md) |
@@ -102,3 +103,11 @@ adb shell CLASSPATH=/data/local/tmp/clip.jar app_process / PhoneClipboard set <b
 ```
 
 **The Windows app.** Run it with `station.py run`. In Ubuntu, run `tests/clipboard/engine.py <link>` in place of the Host, and type `on`, `off`, `text something` or `size 60000`.
+
+## Try shared files on one PC
+
+`HESPER_FILES_TEST` names the folder to share, and makes the page listen on this PC only. Without it, the page needs Tailscale.
+
+```powershell
+$env:HESPER_FILES_TEST = "$env:TEMP\hesper-files"; cargo run -p hesper-host
+```

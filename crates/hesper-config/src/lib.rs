@@ -24,6 +24,8 @@ pub struct Settings {
     pub keep_awake: bool,
     /// Text copied on one side can be pasted on the other.
     pub share_clipboard: bool,
+    /// Chosen devices can send files to one folder and take files from it.
+    pub share_files: bool,
 }
 
 impl Default for Settings {
@@ -34,6 +36,7 @@ impl Default for Settings {
             limit_kbps: 0,
             keep_awake: true,
             share_clipboard: true,
+            share_files: false,
         }
     }
 }
@@ -85,7 +88,32 @@ impl Store {
                  COMMIT;",
             )?;
         }
+        if version < 2 {
+            db.execute_batch(
+                "BEGIN;
+                 CREATE TABLE kept (name TEXT PRIMARY KEY, json TEXT NOT NULL);
+                 PRAGMA user_version = 2;
+                 COMMIT;",
+            )?;
+        }
         Ok(Self { db })
+    }
+
+    /// Anything else that must survive a restart.
+    pub fn keep<T: Serialize>(&self, name: &str, value: &T) -> Result<(), Error> {
+        self.db.execute(
+            "INSERT INTO kept (name, json) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET json = ?2",
+            params![name, to_json(value)?],
+        )?;
+        Ok(())
+    }
+
+    pub fn kept<T: serde::de::DeserializeOwned>(&self, name: &str) -> Option<T> {
+        let json: String = self
+            .db
+            .query_row("SELECT json FROM kept WHERE name = ?1", [name], |r| r.get(0))
+            .ok()?;
+        serde_json::from_str(&json).ok()
     }
 
     /// Saved settings, or the defaults when there are none or they can't be
@@ -161,6 +189,7 @@ mod tests {
             limit_kbps: 8_000,
             keep_awake: false,
             share_clipboard: false,
+            share_files: true,
         };
         {
             let s = Store::open(&file).unwrap();
@@ -169,10 +198,14 @@ mod tests {
             s.save_settings(&wanted).unwrap();
             s.add_session(&session(1)).unwrap();
             s.add_session(&session(2)).unwrap();
+            s.keep("list", &[1, 2]).unwrap();
+            s.keep("list", &[3]).unwrap();
         }
         let s = Store::open(&file).unwrap();
         assert_eq!(s.settings(), wanted);
         assert_eq!(s.sessions(10).unwrap(), vec![session(2), session(1)]);
+        assert_eq!(s.kept::<Vec<u32>>("list"), Some(vec![3]));
+        assert_eq!(s.kept::<Vec<u32>>("other"), None);
         s.clear_sessions().unwrap();
         assert!(s.sessions(10).unwrap().is_empty());
         drop(s);

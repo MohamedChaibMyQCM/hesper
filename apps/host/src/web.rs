@@ -20,7 +20,16 @@ const SCRIPT: &str = include_str!("../web/app.js");
 const ICON: &str = include_str!("../../../logo/svg/hesper-app-icon.svg");
 const FONT: &[u8] = include_bytes!("../../../site/fonts/hanken-grotesk-400-800-latin.woff2");
 
-type Reply = Response<std::io::Cursor<Vec<u8>>>;
+/// What both pages use.
+pub struct Page;
+
+impl Page {
+    pub const STYLE: (&[u8], &str) = (STYLE.as_bytes(), "text/css; charset=utf-8");
+    pub const ICON: (&[u8], &str) = (ICON.as_bytes(), "image/svg+xml");
+    pub const FONT: (&[u8], &str) = (FONT, "font/woff2");
+}
+
+pub type Reply = Response<std::io::Cursor<Vec<u8>>>;
 
 pub fn run(server: &Server, port: u16, key: &str, shared: &Shared) {
     for mut request in server.incoming_requests() {
@@ -29,7 +38,7 @@ pub fn run(server: &Server, port: u16, key: &str, shared: &Shared) {
     }
 }
 
-fn header<'a>(request: &'a Request, name: &'static str) -> &'a str {
+pub fn header<'a>(request: &'a Request, name: &'static str) -> &'a str {
     request
         .headers()
         .iter()
@@ -38,7 +47,7 @@ fn header<'a>(request: &'a Request, name: &'static str) -> &'a str {
 }
 
 /// Compare without revealing how many characters were right.
-fn same(a: &str, b: &str) -> bool {
+pub fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
 }
 
@@ -49,11 +58,11 @@ fn answer(request: &mut Request, port: u16, key: &str, shared: &Shared) -> Reply
     let path = request.url().split('?').next().unwrap_or("").to_owned();
     if !path.starts_with("/api/") {
         return match (request.method(), path.as_str()) {
-            (Method::Get, "/") => file(PAGE.as_bytes(), "text/html; charset=utf-8"),
-            (Method::Get, "/style.css") => file(STYLE.as_bytes(), "text/css; charset=utf-8"),
-            (Method::Get, "/app.js") => file(SCRIPT.as_bytes(), "text/javascript; charset=utf-8"),
-            (Method::Get, "/icon.svg") => file(ICON.as_bytes(), "image/svg+xml"),
-            (Method::Get, "/hanken.woff2") => file(FONT, "font/woff2"),
+            (Method::Get, "/") => answer_with(PAGE.as_bytes(), "text/html; charset=utf-8"),
+            (Method::Get, "/style.css") => answer_with(Page::STYLE.0, Page::STYLE.1),
+            (Method::Get, "/app.js") => answer_with(SCRIPT.as_bytes(), "text/javascript; charset=utf-8"),
+            (Method::Get, "/icon.svg") => answer_with(Page::ICON.0, Page::ICON.1),
+            (Method::Get, "/hanken.woff2") => answer_with(Page::FONT.0, Page::FONT.1),
             _ => problem(404, "Not found."),
         };
     }
@@ -62,16 +71,29 @@ fn answer(request: &mut Request, port: u16, key: &str, shared: &Shared) -> Reply
     }
     match (request.method().clone(), path.as_str()) {
         (Method::Get, "/api/state") => json(200, &shared.state()),
-        (Method::Get, "/api/report") => file(crate::report::write(shared).as_bytes(), "text/plain; charset=utf-8"),
-        (Method::Put, "/api/settings") => match body::<Settings>(request) {
+        (Method::Get, "/api/report") => {
+            answer_with(crate::report::write(shared).as_bytes(), "text/plain; charset=utf-8")
+        }
+        (Method::Put, "/api/settings") => match read_json::<Settings>(request) {
             Some(settings) => done(shared.brain().set_settings(settings)),
             None => problem(400, "Those settings could not be read."),
         },
         // The engine does the work. What came of it is in the state, a moment later.
-        (Method::Post, "/api/devices") => match body::<AboutDevice>(request) {
+        (Method::Post, "/api/devices") => match read_json::<AboutDevice>(request) {
             Some(AboutDevice::Pair { id, pin, name }) => done(shared.brain().devices_mut().pair(&id, &pin, &name)),
             Some(AboutDevice::Refuse { id }) => done(shared.brain().devices_mut().refuse(&id)),
             Some(AboutDevice::Forget { id }) => done(shared.brain().devices_mut().forget(&id)),
+            None => problem(400, "That request could not be read."),
+        },
+        #[cfg(windows)]
+        (Method::Post, "/api/files") => match read_json::<AboutFiles>(request) {
+            Some(AboutFiles::Invite) => done(shared.files.invite()),
+            Some(AboutFiles::Close) => {
+                shared.files.stop_inviting();
+                done(Ok(()))
+            }
+            Some(AboutFiles::Show) => done(shared.files.show_folder()),
+            Some(AboutFiles::Remove { id }) => done(crate::files::remove(shared, &id)),
             None => problem(400, "That request could not be read."),
         },
         (Method::Delete, "/api/sessions") => match shared.brain().store().clear_sessions() {
@@ -90,7 +112,17 @@ enum AboutDevice {
     Forget { id: String },
 }
 
-fn body<T: DeserializeOwned>(request: &mut Request) -> Option<T> {
+#[cfg(windows)]
+#[derive(Deserialize)]
+#[serde(tag = "do", rename_all = "lowercase")]
+enum AboutFiles {
+    Invite,
+    Close,
+    Show,
+    Remove { id: String },
+}
+
+pub fn read_json<T: DeserializeOwned>(request: &mut Request) -> Option<T> {
     let mut body = Vec::new();
     request.as_reader().take(MAX_BODY).read_to_end(&mut body).ok()?;
     // Only a JSON object: serde would also read `[]` as "all defaults".
@@ -105,18 +137,18 @@ fn done(result: Result<(), String>) -> Reply {
     }
 }
 
-fn file(body: &[u8], kind: &str) -> Reply {
+pub fn answer_with(body: &[u8], kind: &str) -> Reply {
     with_headers(Response::from_data(body), kind)
 }
 
-fn json(status: u16, value: &serde_json::Value) -> Reply {
+pub fn json(status: u16, value: &serde_json::Value) -> Reply {
     with_headers(
         Response::from_data(value.to_string()).with_status_code(status),
         "application/json",
     )
 }
 
-fn problem(status: u16, why: &str) -> Reply {
+pub fn problem(status: u16, why: &str) -> Reply {
     json(status, &json!({ "error": why }))
 }
 

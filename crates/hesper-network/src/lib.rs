@@ -58,10 +58,16 @@ impl Network {
         }
     }
 
+    /// The device that has this address.
+    pub fn device_at(&self, address: IpAddr) -> Option<&Device> {
+        let address = address.to_canonical();
+        self.devices.iter().find(|d| d.addresses.contains(&address))
+    }
+
     /// How a Client seen at `address` reaches this PC.
     pub fn path_to(&self, address: IpAddr) -> Path {
         let address = address.to_canonical();
-        if let Some(d) = self.devices.iter().find(|d| d.addresses.contains(&address)) {
+        if let Some(d) = self.device_at(address) {
             return d.path;
         }
         if is_tailscale(address) {
@@ -187,7 +193,8 @@ fn peer_path(p: &RawPeer) -> Path {
     }
 }
 
-fn is_tailscale(ip: IpAddr) -> bool {
+/// An address inside a Tailscale network.
+pub fn is_tailscale(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
             let [a, b, ..] = v4.octets();

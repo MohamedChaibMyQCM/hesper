@@ -233,3 +233,21 @@ After [patch 0008](../../engine/README.md), on the Legion with its screen off:
 - **Files compiled into the engine under a licence that is not open source:** 4 before, 0 now.
 - **The engine's own tests:** 1,052 passed. 3 failed, and the same 3 fail without our patch, because they need an active screen. 16 were skipped.
 - **Not tested:** real mouse, keyboard, touch or controller input through a stream to Windows. The mouse, keyboard, touch and pen code is unchanged from the library, but it runs from a new file.
+
+## Shared files, 26 December 2026, 10:15
+
+The real Host and a real browser (Chromium), both on the Legion. For the weak connection, a relay between them limited, cut and froze the traffic. Each file was compared by SHA-256.
+
+| Case | Result |
+| --- | --- |
+| Join with the link from the QR code | Works. The code can't be used again |
+| Send 419 MB, with accents and Arabic in the name | Identical, in 1.2 seconds on the same PC |
+| Get the same file back | Identical |
+| Hesper stopped after 1.1 of 2.5 GB, then started again | The page waited, then sent the file again from the start by itself. Identical |
+| Connection cut for 6 seconds, then frozen for 48 seconds | Went on both times from where it stopped. 63 MB, identical |
+| Empty file, and a name that is HTML | Both arrive. The name is shown as text |
+| Remove the device, switch sharing off | The device is out, and the port is closed |
+
+The attack cases are automatic tests: paths out of the folder, wrong and old codes, another website, another address, more bytes than announced, a device that is removed during a transfer.
+
+**Limits of this test.** Not between two devices, not through Tailscale, not in the browser of a phone (Chrome on the test phone first asks to accept its terms), and not with the installed firewall rule. The speed limit during a stream has its own test, but was not measured with a real stream.

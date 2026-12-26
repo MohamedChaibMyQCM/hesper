@@ -7,6 +7,8 @@ mod awake;
 #[cfg(windows)]
 pub mod clipboard;
 #[cfg(windows)]
+pub mod folders;
+#[cfg(windows)]
 mod windows_pc;
 
 pub use awake::Awake;

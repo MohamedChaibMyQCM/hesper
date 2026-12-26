@@ -16,11 +16,14 @@ serde_json.workspace = true
 hesper-config.workspace = true
 hesper-device.workspace = true
 hesper-engine.workspace = true
+hesper-files.workspace = true
 hesper-network.workspace = true
 hesper-quality.workspace = true
 hesper-session.workspace = true
 hesper-telemetry.workspace = true
 getrandom = "0.3"
+qrcode = { version = "0.14", default-features = false }
+socket2 = "0.6"
 tiny_http = "0.12"
 
 [target.'cfg(windows)'.dependencies]

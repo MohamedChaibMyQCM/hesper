@@ -21,6 +21,7 @@ flowchart LR
 | `hesper-telemetry` | Live figures, session summary, advice in plain words | No |
 | `hesper-engine` | Messages to and from the engine | Opens the local pipe |
 | `hesper-network` | Finds the path: home, direct or relay | Runs `tailscale status` |
+| `hesper-files` | Shared folder: who may use it, safe names, receiving in pieces | Only its one folder |
 | `hesper-device` | Graphics, screens, power, services, clipboard | Reads Windows, and writes only the clipboard |
 | `hesper-config` | Settings and history | One SQLite file |
 | `apps/host` | Joins everything, and serves the page | Yes |
@@ -35,6 +36,13 @@ The first three have no clock, files or network, so their tests replay minutes o
 3. The Host keeps half a second of history and chooses a bitrate. If that is too little for clear frames, it asks for fewer of them, then for a smaller picture.
 4. If the encoder uses another bitrate, the Host sends the new one. A lost command is simply sent again with the next sample.
 5. The encoder uses it from the next frame. The stream does not restart. For a new picture size, only the encoder starts again.
+
+## Shared files
+
+Files don't use the stream. The Host opens a second small page on port 47801, only on this PC's Tailscale address and only while sharing is on. So it works in any browser, without a stream, and a large file can't hold up the mouse.
+
+- A file is sent in pieces of 8 MB. After a break, the device asks how much arrived and goes on from there. If Hesper itself restarts, the unfinished file starts again.
+- While someone streams, all transfers together get a quarter of the current video bitrate (at least 250 kbps), so that the picture keeps its room.
 
 ## Specification parts covered by Sunshine and Moonlight
 

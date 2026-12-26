@@ -1,0 +1,15 @@
+[package]
+name = "hesper-files"
+description = "One shared folder: who may use it, and safe sending and receiving"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+getrandom = "0.3"
+sha2 = "0.10"

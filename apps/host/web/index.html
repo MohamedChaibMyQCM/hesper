@@ -90,6 +90,34 @@
     </form>
   </section>
 
+  <section aria-labelledby="files-title">
+    <h2 id="files-title">Files</h2>
+    <form id="sharing">
+      <label class="switch">
+        <input type="checkbox" id="files" role="switch">
+        <span><b>Share one folder</b><small>Devices you choose can send files to it and get files from it, in their browser. They see nothing else on this PC, and can't change or delete a file.</small></span>
+      </label>
+      <p id="saved-sharing" role="status"></p>
+    </form>
+    <div id="files-box" hidden>
+      <p class="buttons"><button id="invite" type="button">Connect a device</button> <button id="show-folder" type="button">Open the folder</button></p>
+      <p id="folder" class="quiet"></p>
+      <div id="invitation" hidden>
+        <svg id="qr" role="img" aria-label="QR code with the address and the code"></svg>
+        <div>
+          <p>On a device in your private network, scan this. Or open</p>
+          <p id="invitation-address" class="big"></p>
+          <p>and type</p>
+          <p id="invitation-code" class="big"></p>
+          <p id="invitation-time" class="quiet"></p>
+          <button id="close-invitation" type="button">Done</button>
+        </div>
+      </div>
+      <ul id="arriving" class="list" aria-label="Files on their way"></ul>
+      <ul id="file-devices" class="list" aria-label="Devices that use the folder"></ul>
+    </div>
+  </section>
+
   <section aria-labelledby="away-title">
     <h2 id="away-title">While you're away</h2>
     <form id="away">

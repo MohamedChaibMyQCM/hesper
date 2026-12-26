@@ -34,8 +34,8 @@ input[role=switch]:checked::after{transform:translateX(22px)}
 select,button{font:inherit;color:var(--text);background:#1B1D2E;border:1px solid #3A3D55;border-radius:9px;min-height:44px;padding:0 14px;cursor:pointer}
 button:hover,select:hover{border-color:var(--soft)}
 :focus-visible{outline:3px solid var(--rose);outline-offset:3px}
-#saved,#saved-away{min-height:24px;padding-bottom:12px;color:var(--soft);font-size:15px}
-#saved.bad,#saved-away.bad{color:var(--ember)}
+#saved,#saved-away,#saved-copying,#saved-sharing{min-height:24px;padding-bottom:12px;color:var(--soft);font-size:15px}
+#saved.bad,#saved-away.bad,#saved-copying.bad,#saved-sharing.bad{color:var(--ember)}
 
 .row{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
 .row h2{margin:0}
@@ -51,8 +51,8 @@ button:hover,select:hover{border-color:var(--soft)}
 .device .number{width:8ch;font-size:20px;letter-spacing:.2em;font-variant-numeric:tabular-nums}
 button.main{background:#ECEEF6;border-color:#ECEEF6;color:var(--night);font-weight:600}
 button:disabled{opacity:.5;cursor:default}
-#paired{list-style:none}
-#paired li{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#paired,.list{list-style:none}
+#paired li,.list li{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 #no-sessions{color:var(--soft)}
 .scroll{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -60,6 +60,13 @@ th{font-weight:400;color:var(--soft);font-size:15px;text-align:left}
 th,td{padding:10px 20px 10px 0;border-bottom:1px solid var(--line)}
 .facts{display:grid;grid-template-columns:max-content 1fr;gap:10px 28px}
 .facts dd{overflow-wrap:anywhere}
+
+.buttons{margin:20px 0 10px}
+#folder{overflow-wrap:anywhere}
+#invitation{display:flex;gap:32px;align-items:center;background:var(--panel);border-radius:16px;padding:24px;margin:20px 0}
+#invitation .big{font-size:26px;font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;margin-bottom:10px}
+#invitation button{margin-top:14px}
+#qr{flex:none;width:220px;height:220px;background:#fff;border-radius:9px;fill:#07080E}
 
 .report{margin-top:28px}
 #report-box{margin-top:20px}
@@ -71,6 +78,7 @@ pre{background:var(--panel);border-radius:16px;padding:20px 24px;margin:12px 0;f
   #figures{grid-template-columns:1fr 1fr}
   .device{grid-template-columns:1fr 1fr}
   .device label{grid-column:1/-1}
+  #invitation{flex-direction:column;align-items:flex-start}
   .choice{flex-direction:column;align-items:stretch;gap:12px}
   .facts{grid-template-columns:1fr;gap:0}
   .facts dd{margin-bottom:12px}

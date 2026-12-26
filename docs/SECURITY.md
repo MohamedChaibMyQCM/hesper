@@ -16,11 +16,14 @@ Hesper gives full control of a computer. Treat every report as urgent.
 | Another account on the PC uses the link | Only the person at the PC, administrators and Windows can open it | Hesper patch |
 | The link is used to do harm | It accepts a bitrate, kept in safe limits, and answers about devices. Those answers need an administrator of this PC, as installing the engine does | Hesper patch |
 | Copied text reaches someone else | It travels only on an encrypted stream to a paired device, and only while sharing is on. On the PC, only the Host of an administrator can use it. Text that a password manager marks as private is not sent. No log contains copied text | Hesper |
+| A device reads or damages other files | File sharing is off until you switch it on. It gives one folder, `Downloads\Hesper`: a device can add files and get files, but not change, replace or delete one. Names from a device are cleaned, and a path never reaches the disk | Hesper Host |
+| Someone else opens the shared folder | The page listens only on this PC's Tailscale address. A device joins with an 8-digit code from Hesper's page, which works once, for 5 minutes, and ends after 5 wrong tries. After that it has its own random key, which its browser keeps. "Remove" also stops a running transfer | Hesper Host |
+| A received file does harm | Windows gets the same warning mark as for a download, where the disk can keep it. Hesper never opens a received file. It does not scan for viruses | Hesper Host |
 | A website reads or changes Hesper's page | It listens on 127.0.0.1 only, checks the address, and needs a random key that is new at each start | Hesper Host |
 
 ## What Hesper stores
 
-Settings and the last 500 session summaries, in `%LOCALAPPDATA%\EOSIA\Hesper\hesper.db`. No pictures, keystrokes, device names or addresses. Nothing is sent anywhere.
+Settings and the last 500 session summaries, in `%LOCALAPPDATA%\EOSIA\Hesper\hesper.db`. No pictures, keystrokes or addresses. Devices that use the shared folder are kept there with their name, the date, and a fingerprint of their key, not the key itself. Nothing is sent anywhere.
 
 The problem report is made only when you ask for it, and shown before you share it. A test checks that it has no device names, addresses or account name.
 
@@ -30,5 +33,7 @@ The problem report is made only when you ask for it, and shown before you share 
 - While the engine is stopped, such a program could pretend to be the engine. It could show false figures, nothing more.
 - On your home network without Tailscale, Sunshine encrypts control messages. Whether video is encrypted depends on its settings.
 - **While the clipboard is shared, a paired device sees each text you copy on the PC,** also one that you didn't mean to share. Not every password manager marks its text as private. The switch is on Hesper's page and in both apps.
+- **The page for shared files uses http, not https.** Tailscale encrypts the connection between the devices, but the browser says "Not secure". Another program on the same device could still read it.
+- **Every device you let into the shared folder sees all files in it.** It could also fill the disk, down to the last 2 GB.
 - No independent security review has been done yet.
 - Builds are not signed yet, so Windows will warn about them.

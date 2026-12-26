@@ -25,10 +25,14 @@ if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
 
 Get-Process hesper, hesper-host -ErrorAction SilentlyContinue | Stop-Process -Force
 
+# Shared files (off until you switch them on): only for devices in the Tailscale network.
+$rule = 'EOSIA-Hesper-Files'
+Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+
 if ($Remove) {
     foreach ($link in $links.Keys) { if (Test-Path $link) { Remove-Item $link } }
     if (Test-Path $folder) { Remove-Item $folder -Recurse }
-    Write-Host 'The Hesper app is removed. Your history is still in %LOCALAPPDATA%\EOSIA\Hesper.'
+    Write-Host 'The Hesper app is removed. Your history is still in %LOCALAPPDATA%\EOSIA\Hesper, and shared files in Downloads\Hesper.'
     return
 }
 
@@ -50,6 +54,10 @@ New-Item -ItemType Directory -Force $folder | Out-Null
 foreach ($file in 'hesper.exe', 'hesper-host.exe', 'LICENSE', 'NOTICE.md', 'THIRD-PARTY.txt') {
     Copy-Item (Join-Path $PSScriptRoot $file) $folder -Force
 }
+New-NetFirewallRule -Name $rule -DisplayName 'Hesper shared files' -Direction Inbound -Action Allow -Profile Any `
+    -Program (Join-Path $folder 'hesper-host.exe') -Protocol TCP -LocalPort 47801 `
+    -RemoteAddress '100.64.0.0/10', 'fd7a:115c:a1e0::/48' | Out-Null
+
 $shell = New-Object -ComObject WScript.Shell
 foreach ($link in $links.GetEnumerator()) {
     $new = $shell.CreateShortcut($link.Key)

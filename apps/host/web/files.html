@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Files · Hesper</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/files.css">
+<script src="/files.js" defer></script>
+</head>
+<body>
+<main>
+  <section id="join-section" aria-labelledby="join-title" hidden>
+    <h1 id="join-title">Connect this device</h1>
+    <p class="quiet">On your PC, open Hesper, go to Files and choose Connect a device. Type the code it shows.</p>
+    <form id="join">
+      <label for="code">Code</label>
+      <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="9" required aria-describedby="join-said">
+      <button class="main" type="submit">Connect</button>
+      <p id="join-said" role="status"></p>
+    </form>
+  </section>
+
+  <section id="send-section" aria-labelledby="send-title" hidden>
+    <h1 id="send-title">Send to your PC</h1>
+    <label class="drop" id="drop">
+      <input type="file" id="choose" multiple>
+      <span class="main">Choose files</span>
+      <small class="mouse">or drop them here</small>
+    </label>
+    <ul id="sending" aria-label="Files on their way"></ul>
+  </section>
+
+  <section id="files-section" aria-labelledby="files-title" hidden>
+    <h2 id="files-title">On your PC</h2>
+    <p id="none" class="quiet">Nothing yet. Files you put in the Hesper folder on your PC appear here.</p>
+    <ul id="files"></ul>
+  </section>
+
+  <p id="said" role="status"></p>
+  <p id="leave-line" class="quiet" hidden>You see only this one folder. <button id="leave" type="button">Disconnect this device</button></p>
+</main>
+<noscript>This page needs JavaScript.</noscript>
+</body>
+</html>

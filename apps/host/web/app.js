@@ -176,6 +176,75 @@ function showDevices({ waiting, paired, asked, answer }) {
   }));
 }
 
+async function aboutFiles(body) {
+  try {
+    await ask('/api/files', 'POST', body);
+    setText('saved-sharing', '');
+  } catch (e) {
+    $('saved-sharing').className = 'bad';
+    setText('saved-sharing', e.message);
+  }
+  look();
+}
+
+// Rebuild a list only when it changed, so a button keeps the focus.
+function list(id, items, make) {
+  const text = JSON.stringify(items);
+  if ($(id).dataset.now === text) return;
+  $(id).dataset.now = text;
+  $(id).replaceChildren(...items.map(make));
+}
+
+function showFiles(files) {
+  if (!files) return;
+  $('files-box').hidden = !files.address;
+  if (files.problem) {
+    $('saved-sharing').className = 'bad';
+    setText('saved-sharing', files.problem);
+    $('saved-sharing').dataset.problem = 1;
+  } else if ($('saved-sharing').dataset.problem) {
+    delete $('saved-sharing').dataset.problem;
+    setText('saved-sharing', '');
+  }
+  if (!files.address) return;
+  setText('folder', files.folder);
+  const { invitation } = files;
+  $('invitation').hidden = !invitation;
+  $('invite').hidden = !!invitation;
+  if (invitation) {
+    setText('invitation-address', files.address);
+    setText('invitation-code', invitation.code.replace(/(....)/, '$1 '));
+    setText('invitation-time', `Works once, for ${Math.ceil(invitation.seconds / 60)} more min.`);
+    const { qr } = invitation;
+    if (qr && $('qr').dataset.now !== invitation.code) {
+      $('qr').dataset.now = invitation.code;
+      $('qr').setAttribute('viewBox', `-4 -4 ${qr.width + 8} ${qr.width + 8}`);
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', qr.path);
+      $('qr').replaceChildren(path);
+    }
+  }
+  list('arriving', files.arriving, f => {
+    const li = document.createElement('li');
+    li.textContent = `${f.name} from ${f.from}, ${Math.floor(f.received / f.size * 100)}%`;
+    return li;
+  });
+  list('file-devices', files.devices, device => {
+    const li = document.createElement('li');
+    const words = document.createElement('div');
+    const added = document.createElement('small');
+    added.textContent = `Connected ${new Date(device.added * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`;
+    words.append(device.name, added);
+    const remove = button('Remove');
+    remove.setAttribute('aria-label', `Remove ${device.name} from file sharing`);
+    remove.addEventListener('click', () => {
+      if (confirm(`Remove ${device.name}? It can't use the folder any more, and needs a new code to come back.`)) aboutFiles({ do: 'remove', id: device.id });
+    });
+    li.append(words, remove);
+    return li;
+  });
+}
+
 const length = s => (s < 60 ? `${s} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`);
 
 function showSessions(list) {
@@ -226,6 +295,7 @@ function showSettings(s) {
   $('frames').disabled = !s.adaptive;
   $('awake').checked = s.keep_awake;
   $('clipboard').checked = s.share_clipboard;
+  $('files').checked = s.share_files;
   let option = [...$('limit').options].find(o => +o.value === s.limit_kbps);
   if (!option) {
     option = new Option(`${mbps(s.limit_kbps)} Mbps`, s.limit_kbps);
@@ -260,6 +330,7 @@ function show(state, upToDate) {
   showAdvice([...(stream?.advice ?? []), ...state.advice]);
   showDevices(state.devices);
   if (upToDate) showSettings(state.settings);
+  showFiles(state.files);
   showSessions(state.sessions);
   showPc(state);
 }
@@ -268,9 +339,9 @@ async function save(event) {
   editing++;
   saves++;
   explainLimit();
-  const said = $({ away: 'saved-away', copying: 'saved-copying' }[event.currentTarget.id] ?? 'saved');
+  const said = $({ away: 'saved-away', copying: 'saved-copying', sharing: 'saved-sharing' }[event.currentTarget.id] ?? 'saved');
   try {
-    await ask('/api/settings', 'PUT', { adaptive: $('adaptive').checked, adapt_frames: $('frames').checked, limit_kbps: +$('limit').value, keep_awake: $('awake').checked, share_clipboard: $('clipboard').checked });
+    await ask('/api/settings', 'PUT', { adaptive: $('adaptive').checked, adapt_frames: $('frames').checked, limit_kbps: +$('limit').value, keep_awake: $('awake').checked, share_clipboard: $('clipboard').checked, share_files: $('files').checked });
     said.className = '';
     said.textContent = 'Saved.';
   } catch (e) {
@@ -280,10 +351,13 @@ async function save(event) {
   editing--;
 }
 
-for (const id of ['settings', 'copying', 'away']) {
+for (const id of ['settings', 'copying', 'sharing', 'away']) {
   $(id).addEventListener('change', save);
   $(id).addEventListener('submit', e => e.preventDefault());
 }
+$('invite').addEventListener('click', () => aboutFiles({ do: 'invite' }));
+$('close-invitation').addEventListener('click', () => aboutFiles({ do: 'close' }));
+$('show-folder').addEventListener('click', () => aboutFiles({ do: 'show' }));
 $('report').addEventListener('click', async () => {
   const open = $('report-box').hidden;
   if (open) {

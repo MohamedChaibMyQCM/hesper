@@ -3,6 +3,8 @@
 mod brain;
 mod clips;
 mod devices;
+#[cfg(windows)]
+mod files;
 mod report;
 #[cfg(windows)]
 mod tray;
@@ -33,11 +35,15 @@ const HELP: &str = "Hesper Host
 pub struct Shared {
     brain: Mutex<Brain>,
     pc: Mutex<Option<Pc>>,
+    #[cfg(windows)]
+    files: files::Files,
 }
 
 impl Shared {
     pub fn new(store: Store) -> Self {
         Self {
+            #[cfg(windows)]
+            files: files::Files::new(files::known(&store)),
             brain: Mutex::new(Brain::new(store)),
             pc: Mutex::new(None),
         }
@@ -54,8 +60,13 @@ impl Shared {
 
     pub fn state(&self) -> serde_json::Value {
         let pc = self.pc().clone();
+        #[cfg(windows)]
+        let files = self.files.view();
+        #[cfg(not(windows))]
+        let files = serde_json::Value::Null;
         let brain = self.brain();
         json!({
+            "files": files,
             "version": env!("CARGO_PKG_VERSION"),
             "engine": brain.engine(),
             "streams": brain.streams(),
@@ -209,6 +220,12 @@ fn serve(open_page: bool, look: Look) -> Result<ExitCode, String> {
     {
         let for_clipboard = shared.clone();
         std::thread::spawn(move || follow_clipboard(&for_clipboard));
+    }
+
+    #[cfg(windows)]
+    {
+        let for_files = shared.clone();
+        std::thread::spawn(move || files::follow(&for_files));
     }
 
     // The part after # stays in the browser; it is never sent anywhere.
