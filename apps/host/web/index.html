@@ -150,6 +150,18 @@
   <section aria-labelledby="pc-title">
     <h2 id="pc-title">This PC</h2>
     <dl id="pc" class="facts"></dl>
+    <div id="update-box" class="report">
+      <h3>Updates</h3>
+      <p id="update-said" role="status"></p>
+      <p id="update-buttons" class="buttons"><button id="update-look" type="button">Look for updates</button> <button id="update-install" class="main" type="button" hidden></button> <button id="update-back" type="button" hidden></button></p>
+      <form id="updating">
+        <label class="switch">
+          <input type="checkbox" id="daily" role="switch">
+          <span><b>Look once a day</b><small>Hesper asks GitHub for the newest version. Nothing is installed until you say so.</small></span>
+        </label>
+        <p id="saved-updating" role="status"></p>
+      </form>
+    </div>
     <div class="report">
       <button id="report" type="button" aria-expanded="false" aria-controls="report-box">Show a report</button>
       <div id="report-box" hidden>

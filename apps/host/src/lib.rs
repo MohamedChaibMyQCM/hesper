@@ -9,6 +9,8 @@ mod http;
 mod report;
 #[cfg(windows)]
 mod tray;
+#[cfg(windows)]
+mod updates;
 mod web;
 
 use brain::Brain;
@@ -38,6 +40,8 @@ pub struct Shared {
     pc: Mutex<Option<Pc>>,
     #[cfg(windows)]
     files: files::Files,
+    #[cfg(windows)]
+    updates: updates::Updates,
 }
 
 impl Shared {
@@ -45,6 +49,8 @@ impl Shared {
         Self {
             #[cfg(windows)]
             files: files::Files::new(files::known(&store)),
+            #[cfg(windows)]
+            updates: updates::Updates::default(),
             brain: Mutex::new(Brain::new(store)),
             pc: Mutex::new(None),
         }
@@ -67,12 +73,13 @@ impl Shared {
     pub fn state(&self) -> serde_json::Value {
         let pc = self.pc().clone();
         #[cfg(windows)]
-        let files = self.files.view();
+        let (files, update) = (self.files.view(), self.updates.view());
         #[cfg(not(windows))]
-        let files = serde_json::Value::Null;
+        let (files, update) = (serde_json::Value::Null, serde_json::Value::Null);
         let brain = self.brain();
         json!({
             "files": files,
+            "update": update,
             "version": env!("CARGO_PKG_VERSION"),
             "engine": brain.engine(),
             "streams": brain.streams(),
@@ -115,6 +122,13 @@ pub fn run(word: &str, look: Look) -> Result<ExitCode, String> {
         "sessions" => sessions(),
         "version" | "--version" => {
             println!("Hesper Host {}", env!("CARGO_PKG_VERSION"));
+            Ok(ExitCode::SUCCESS)
+        }
+        // Started by Hesper itself, with administrator rights.
+        #[cfg(windows)]
+        "install-update" | "go-back" => {
+            let words: Vec<_> = std::env::args().skip(1).collect();
+            updates::as_updater(&words)?;
             Ok(ExitCode::SUCCESS)
         }
         "help" | "--help" | "-h" => {
@@ -239,6 +253,8 @@ fn serve(open_page: bool, look: Look) -> Result<ExitCode, String> {
     {
         let for_files = shared.clone();
         std::thread::spawn(move || files::follow(&for_files));
+        let for_updates = shared.clone();
+        std::thread::spawn(move || updates::follow(&for_updates));
     }
 
     // The part after # stays in the browser; it is never sent anywhere.

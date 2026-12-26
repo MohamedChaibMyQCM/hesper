@@ -51,7 +51,7 @@ pub fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-fn answer(request: &mut Request, port: u16, key: &str, shared: &Shared) -> Reply {
+fn answer(request: &mut Request, port: u16, key: &str, shared: &Arc<Shared>) -> Reply {
     if request.header("Host") != format!("127.0.0.1:{port}") {
         return problem(403, "Wrong address.");
     }
@@ -94,6 +94,13 @@ fn answer(request: &mut Request, port: u16, key: &str, shared: &Shared) -> Reply
             Some(AboutFiles::Remove { id }) => done(crate::files::remove(shared, &id)),
             None => problem(400, "That request could not be read."),
         },
+        #[cfg(windows)]
+        ("POST", "/api/update") => match read_json::<AboutUpdate>(request) {
+            Some(AboutUpdate::Look) => done(crate::updates::look(shared)),
+            Some(AboutUpdate::Install) => done(crate::updates::install(shared)),
+            Some(AboutUpdate::Back) => done(crate::updates::go_back(shared)),
+            None => problem(400, "That request could not be read."),
+        },
         ("DELETE", "/api/sessions") => match shared.brain().store().clear_sessions() {
             Ok(()) => json(200, &json!({ "ok": true })),
             Err(e) => problem(500, &format!("The history could not be cleared: {e}")),
@@ -122,6 +129,15 @@ enum AboutFiles {
     Close,
     Show,
     Remove { id: String },
+}
+
+#[cfg(windows)]
+#[derive(Deserialize)]
+#[serde(tag = "do", rename_all = "lowercase")]
+enum AboutUpdate {
+    Look,
+    Install,
+    Back,
 }
 
 pub fn read_json<T: DeserializeOwned>(request: &mut Request) -> Option<T> {

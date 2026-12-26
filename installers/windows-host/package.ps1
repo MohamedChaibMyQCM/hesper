@@ -18,6 +18,8 @@ try {
     if (Test-Path $out) { Remove-Item $out -Recurse }
     New-Item -ItemType Directory $out | Out-Null
     Copy-Item target\release\hesper.exe, target\release\hesper-host.exe, LICENSE, NOTICE.md, installers\windows-host\install.ps1 $out
+    # The updater reads it before it trusts a package.
+    [IO.File]::WriteAllText((Join-Path $out 'VERSION'), $version)
     Copy-Item licences\host.txt (Join-Path $out 'THIRD-PARTY.txt')
     python tools\licences.py check $out
     if ($LASTEXITCODE) { throw 'A part of the app has no licence text.' }

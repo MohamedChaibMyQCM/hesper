@@ -19,6 +19,7 @@ hesper-network = { path = "crates/hesper-network" }
 hesper-quality = { path = "crates/hesper-quality" }
 hesper-session = { path = "crates/hesper-session" }
 hesper-telemetry = { path = "crates/hesper-telemetry" }
+hesper-update = { path = "crates/hesper-update" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

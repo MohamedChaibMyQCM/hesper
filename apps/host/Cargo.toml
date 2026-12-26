@@ -17,6 +17,7 @@ hesper-config.workspace = true
 hesper-device.workspace = true
 hesper-engine.workspace = true
 hesper-files.workspace = true
+hesper-update.workspace = true
 hesper-network.workspace = true
 hesper-quality.workspace = true
 hesper-session.workspace = true

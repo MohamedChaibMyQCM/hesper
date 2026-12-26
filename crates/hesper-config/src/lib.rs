@@ -26,6 +26,8 @@ pub struct Settings {
     pub share_clipboard: bool,
     /// Chosen devices can send files to one folder and take files from it.
     pub share_files: bool,
+    /// Ask once a day whether there is a new version.
+    pub look_for_updates: bool,
 }
 
 impl Default for Settings {
@@ -37,11 +39,21 @@ impl Default for Settings {
             keep_awake: true,
             share_clipboard: true,
             share_files: false,
+            look_for_updates: false,
         }
     }
 }
 
 impl Settings {
+    /// Also from a newer Hesper, after going back to this one: what we don't
+    /// know is left out. Losing everything would switch sharing on again.
+    fn from_any_version(json: &str) -> Option<Self> {
+        let mut saved: serde_json::Map<String, serde_json::Value> = serde_json::from_str(json).ok()?;
+        let known = serde_json::to_value(Self::default()).ok()?;
+        saved.retain(|name, _| known.get(name).is_some());
+        serde_json::from_value(saved.into()).ok()
+    }
+
     pub fn check(&self) -> Result<(), &'static str> {
         if self.limit_kbps != 0 && !(1_000..=500_000).contains(&self.limit_kbps) {
             return Err("The limit must be between 1 and 500 Mbps.");
@@ -184,7 +196,7 @@ impl Store {
             .optional()
             .ok()
             .flatten()
-            .and_then(|j| serde_json::from_str::<Settings>(&j).ok())
+            .and_then(|j| Settings::from_any_version(&j))
             .filter(|s| s.check().is_ok())
             .unwrap_or_default()
     }
@@ -283,6 +295,7 @@ kinds! {
     FileReceived = "file-received",
     FileTaken = "file-taken",
     Setting = "setting",
+    Updated = "updated",
     Cleared = "cleared",
 }
 
@@ -342,6 +355,17 @@ mod tests {
     }
 
     #[test]
+    fn settings_survive_going_back_to_an_older_version() {
+        let s = Store::in_memory().unwrap();
+        let newer = r#"{"share_clipboard":false,"limit_kbps":8000,"something_new":{"a":1}}"#;
+        s.db.execute("INSERT INTO settings (id, json) VALUES (1, ?1)", [newer])
+            .unwrap();
+        let kept = s.settings();
+        assert!(!kept.share_clipboard && kept.adaptive);
+        assert_eq!(kept.limit_kbps, 8_000);
+    }
+
+    #[test]
     fn settings_and_sessions_survive_a_restart() {
         let folder = std::env::temp_dir().join(format!("hesper-test-{}", std::process::id()));
         let file = folder.join("deep").join("hesper.db");
@@ -352,6 +376,7 @@ mod tests {
             keep_awake: false,
             share_clipboard: false,
             share_files: true,
+            look_for_updates: true,
         };
         {
             let s = Store::open(&file).unwrap();

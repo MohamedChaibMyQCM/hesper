@@ -6,12 +6,15 @@
   It keeps the paired devices and the settings of an existing Sunshine.
 .PARAMETER Remove
   Removes the Hesper app. The engine stays; remove "Sunshine" in Windows Settings.
+.PARAMETER Quiet
+  For Hesper's own updater, which keeps the packages and starts Hesper itself.
 #>
 [CmdletBinding()]
-param([switch]$Remove)
+param([switch]$Remove, [switch]$Quiet)
 $ErrorActionPreference = 'Stop'
 
 $folder = Join-Path $env:ProgramFiles 'EOSIA\Hesper'
+$updates = Join-Path $env:ProgramFiles 'EOSIA\Hesper Updates'
 $menu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs'
 $links = @{
     (Join-Path $menu 'Hesper.lnk')         = ''
@@ -31,12 +34,12 @@ Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue | Remove-NetFirewa
 
 if ($Remove) {
     foreach ($link in $links.Keys) { if (Test-Path $link) { Remove-Item $link } }
-    if (Test-Path $folder) { Remove-Item $folder -Recurse }
+    foreach ($f in $folder, $updates) { if (Test-Path $f) { Remove-Item $f -Recurse -Force } }
     Write-Host 'The Hesper app is removed. Your history is still in %LOCALAPPDATA%\EOSIA\Hesper, and shared files in Downloads\Hesper.'
     return
 }
 
-foreach ($file in 'hesper.exe', 'hesper-host.exe', 'LICENSE', 'NOTICE.md', 'THIRD-PARTY.txt') {
+foreach ($file in 'hesper.exe', 'hesper-host.exe', 'LICENSE', 'NOTICE.md', 'THIRD-PARTY.txt', 'VERSION') {
     if (-not (Test-Path (Join-Path $PSScriptRoot $file))) { throw "This Hesper folder is incomplete: $file is missing." }
 }
 
@@ -66,6 +69,17 @@ foreach ($link in $links.GetEnumerator()) {
     $new.WorkingDirectory = $folder
     $new.Description = 'Your own computer, from wherever you are.'
     $new.Save()
+}
+
+if ($Quiet) { return }
+
+# Keep this package, so that an update that goes wrong can be undone. What the
+# updater kept from before belongs to another chain of versions.
+# Not when this runs from there: it would remove itself.
+if (-not $PSScriptRoot.StartsWith("$updates\", [StringComparison]::OrdinalIgnoreCase)) {
+    if (Test-Path $updates) { Remove-Item $updates -Recurse -Force }
+    $current = New-Item -ItemType Directory -Force (Join-Path $updates 'current')
+    Get-ChildItem $PSScriptRoot | Copy-Item -Destination $current -Recurse
 }
 
 & (Join-Path $folder 'hesper-host.exe') doctor

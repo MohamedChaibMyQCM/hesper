@@ -22,11 +22,15 @@ Hesper gives full control of a computer. Treat every report as urgent.
 | A device floods Hesper | Hesper's own small web server: at most 16 KB before a request is understood, 10 seconds to send it, 16 connections for each device and 64 in all | Hesper Host |
 | Another program pretends to be the engine | The Host only accepts a link that belongs to Windows or its administrators, and lets the other side identify it but not act as it | Hesper Host |
 | Someone comes in unnoticed | "What happened" on Hesper's page: devices that asked, were accepted or removed, wrong numbers, streams, files, and switched sharing. It also shows a device that was accepted outside Hesper or while Hesper was closed | Hesper Host |
+| A false or changed update | An update must be signed with the release key, for this kind of PC, and newer than the installed version. An administrator process copies it to a folder that ordinary programs can't change, and checks it there. It starts nothing through settings that ordinary programs can change | Hesper Host |
+| An update breaks Hesper | If the installer fails, or the new version or the engine does not start, the version before is installed again. You can also go back yourself | Hesper Host |
 | A website reads or changes Hesper's page | It listens on 127.0.0.1 only, checks the address, and needs a random key that is new at each start | Hesper Host |
 
 ## What Hesper stores
 
-Settings and the last 500 session summaries, in `%LOCALAPPDATA%\EOSIA\Hesper\hesper.db`. No pictures or keystrokes. The list "What happened" has names of devices and files, and the address of a device without a known name. It keeps up to 500 lines of each kind, and you can clear it. A paired list of names is kept to notice changes. Devices that use the shared folder are kept there with their name, the date, and a fingerprint of their key, not the key itself. Nothing is sent anywhere.
+Settings and the last 500 session summaries, in `%LOCALAPPDATA%\EOSIA\Hesper\hesper.db`. No pictures or keystrokes. The list "What happened" has names of devices and files, and the address of a device without a known name. It keeps up to 500 lines of each kind, and you can clear it. A paired list of names is kept to notice changes. Devices that use the shared folder are kept there with their name, the date, and a fingerprint of their key, not the key itself. Nothing of this is sent anywhere.
+
+Hesper asks GitHub for a new version only when you press "Look for updates", or once a day if you switch that on. GitHub then sees your internet address.
 
 The problem report is made only when you ask for it, and shown before you share it. A test checks that it has no device names, addresses or account name.
 
@@ -39,4 +43,6 @@ The problem report is made only when you ask for it, and shown before you share 
 - **The page for shared files uses http, not https.** Tailscale encrypts the connection between the devices, but the browser says "Not secure". Another program on the same device could still read it.
 - **Every device you let into the shared folder sees all files in it.** It could also fill the disk, down to the last 2 GB.
 - No review by an outside expert has been done yet. An [internal one](test/RESULTS.md#internal-security-review-26-december-2026-1045) by a second AI reader found eight problems, all fixed.
-- Builds are not signed yet, so Windows will warn about them.
+- **Updates are not active yet:** the [release key](RELEASING.md) does not exist. Whoever gets that key and its password can install programs on every PC with Hesper.
+- Someone who controls the connection can hide a new version, but can't deliver a false one.
+- Programs have no Windows signature yet, so Windows will warn about them.

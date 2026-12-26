@@ -21,6 +21,7 @@ flowchart LR
 | `hesper-telemetry` | Live figures, session summary, advice in plain words | No |
 | `hesper-engine` | Messages to and from the engine | Opens the local pipe |
 | `hesper-network` | Finds the path: home, direct or relay | Runs `tailscale status` |
+| `hesper-update` | Signed updates: check, install, put the version before back | Only the updater's folder, with administrator rights |
 | `hesper-files` | Shared folder: who may use it, safe names, receiving in pieces | Only its one folder |
 | `hesper-device` | Graphics, screens, power, services, clipboard | Reads Windows, and writes only the clipboard |
 | `hesper-config` | Settings and history | One SQLite file |

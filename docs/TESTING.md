@@ -13,6 +13,7 @@ cargo test --workspace
 | Copied text: cut, joined, replaced, broken | `apps/host/src/clips.rs` |
 | The web server: limits, unclear requests, slow and silent connections | `apps/host/src/http.rs` |
 | Shared files: names, broken transfers, devices, attacks on the page | `crates/hesper-files/src/`, `apps/host/src/files_tests.rs` |
+| Updates: installed, undone, forged, damaged, old, two at once | `crates/hesper-update/tests/updates.rs`, `apps/host/src/updates.rs` |
 | The Windows clipboard and private marks | `crates/hesper-device/src/clipboard.rs`, in a hidden session with its own clipboard |
 | Messages, including broken ones | `crates/hesper-engine/src/lib.rs` |
 | Real encoders changing bitrate | Intel: `engine/tests/`. NVIDIA: `test_hesper_nvenc.cpp` in patch 0003. [Results](test/ENCODERS.md) |
@@ -30,6 +31,14 @@ In a second terminal. The variable makes the Host accept an engine that is not a
 
 ```powershell
 $env:HESPER_TEST_ENGINE = 1; cargo run -p hesper-host
+```
+
+## Updates with a real package
+
+The usual tests use small packages. With these variables they also use a package from `package.ps1`, the signing tool `rsign`, and the internet. Nothing is installed.
+
+```powershell
+$env:HESPER_PACKAGE = "$PWD\dist\Hesper-0.1.0-windows-x64.zip"; $env:RSIGN = 'rsign'; $env:HESPER_INTERNET = 1; cargo test -p hesper-update
 ```
 
 ## Pair devices with the real engine

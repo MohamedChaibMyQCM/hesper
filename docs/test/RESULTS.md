@@ -272,3 +272,25 @@ The first five came from the library `tiny_http`, which has no such limits. Hesp
 **After the change:** 122 automatic tests pass. All 12 pairing checks pass with our real Windows engine. 315 MB went both ways through a browser, identical. **Not tested:** the check of the engine's owner with the engine installed as a service.
 
 **File speed during a stream,** measured for the first time, with a stand-in for the engine: 3 MB took 8.4 seconds to send and 11.4 to get while the picture adapted to a weak connection. Its exact share was not measured.
+
+## Updates, 26 December 2026, 10:35
+
+Real signatures, zip files, `tar` and PowerShell on the Legion, with throwaway keys. The installer inside the test packages only copies a version file.
+
+| Case | Result |
+| --- | --- |
+| Install an update, go back, go forward again | Works, without a second download |
+| The installer fails after it removed the old version | The version before is installed again |
+| The installer says nothing, but the new version does not run | The same |
+| Signed by another key, one byte changed, version in the signature changed | Refused. Nothing was changed |
+| Real, but older or the same version | Refused |
+| Signed for another kind of device, or with another version inside | Refused |
+| Two updates at once | The second is refused |
+| Our real package, signed for the test | Checked and unpacked. The Hesper in it starts and says its version |
+| A signature made with `sign.ps1` and `rsign` | Accepted. A key that does not fit is noticed before publishing |
+| Download over plain http, or from an address that does not exist | Refused, with a clear message |
+| Our own release address | "There is no published release yet", which is right |
+
+The installer runs with a clean set of variables. A test shows that it finds what it needs there, and nothing from the person's own folders.
+
+**Not tested:** the whole way on an installed Hesper: Windows' question for permission, the real installer replacing the app and the engine, and Hesper opening again. That needs an administrator, a release key and a published release.

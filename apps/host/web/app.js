@@ -260,6 +260,34 @@ function showSessions(list) {
   }));
 }
 
+let streaming = false;
+
+function showUpdate({ update, version, streams }) {
+  if (!update) return;
+  streaming = !!streams.length;
+  const { cannot, doing, newest, looked, problem, previous } = update;
+  const DOING = {
+    looking: 'Looking for a new version.',
+    downloading: 'Downloading and checking the new version.',
+    asking: 'Windows asks for your permission now.',
+    installing: 'Installing. Hesper stops for a moment and then opens again.',
+  };
+  setText('update-said', cannot ?? DOING[doing] ?? problem ?? (newest ? `Hesper ${newest} is ready. You have ${version}.` : looked ? `Hesper ${version} is the newest version.` : `You have Hesper ${version}.`));
+  $('update-said').classList.toggle('bad', !doing && !cannot && !!problem);
+  $('update-buttons').hidden = $('updating').hidden = !!cannot;
+  $('update-install').hidden = !newest;
+  $('update-back').hidden = !previous;
+  setText('update-install', newest ? `Install ${newest}` : '');
+  setText('update-back', previous ? `${previous.localeCompare(version, 'en', { numeric: true }) > 0 ? 'Return' : 'Go back'} to ${previous}` : '');
+  for (const id of ['update-look', 'update-install', 'update-back']) $(id).disabled = !!doing;
+}
+
+async function aboutUpdate(what) {
+  if (what !== 'look' && !confirm(`${$(`update-${what}`).textContent}? Windows will ask for permission.${streaming ? ' The stream stops for about a minute.' : ''}`)) return;
+  await ask('/api/update', 'POST', { do: what }).catch(() => {});
+  look();
+}
+
 const EVENTS = {
   started: () => 'Hesper started',
   asked: e => `${e.who} asked to connect`,
@@ -275,6 +303,7 @@ const EVENTS = {
   'file-received': e => `${e.who} sent ${e.what}`,
   'file-taken': e => `${e.who} got ${e.what}`,
   setting: e => ({ 'files-on': 'File sharing was switched on', 'files-off': 'File sharing was switched off', 'clipboard-on': 'Clipboard sharing was switched on', 'clipboard-off': 'Clipboard sharing was switched off' }[e.what]),
+  updated: e => `Hesper is now version ${e.what}`,
   cleared: () => 'This list was cleared',
 };
 const SERIOUS = ['paired', 'wrong-number', 'wrong-code'];
@@ -331,6 +360,7 @@ function showSettings(s) {
   $('awake').checked = s.keep_awake;
   $('clipboard').checked = s.share_clipboard;
   $('files').checked = s.share_files;
+  $('daily').checked = s.look_for_updates;
   let option = [...$('limit').options].find(o => +o.value === s.limit_kbps);
   if (!option) {
     option = new Option(`${mbps(s.limit_kbps)} Mbps`, s.limit_kbps);
@@ -369,15 +399,16 @@ function show(state, upToDate) {
   showSessions(state.sessions);
   showEvents(state.events);
   showPc(state);
+  showUpdate(state);
 }
 
 async function save(event) {
   editing++;
   saves++;
   explainLimit();
-  const said = $({ away: 'saved-away', copying: 'saved-copying', sharing: 'saved-sharing' }[event.currentTarget.id] ?? 'saved');
+  const said = $({ away: 'saved-away', copying: 'saved-copying', sharing: 'saved-sharing', updating: 'saved-updating' }[event.currentTarget.id] ?? 'saved');
   try {
-    await ask('/api/settings', 'PUT', { adaptive: $('adaptive').checked, adapt_frames: $('frames').checked, limit_kbps: +$('limit').value, keep_awake: $('awake').checked, share_clipboard: $('clipboard').checked, share_files: $('files').checked });
+    await ask('/api/settings', 'PUT', { adaptive: $('adaptive').checked, adapt_frames: $('frames').checked, limit_kbps: +$('limit').value, keep_awake: $('awake').checked, share_clipboard: $('clipboard').checked, share_files: $('files').checked, look_for_updates: $('daily').checked });
     said.className = '';
     said.textContent = 'Saved.';
   } catch (e) {
@@ -387,7 +418,7 @@ async function save(event) {
   editing--;
 }
 
-for (const id of ['settings', 'copying', 'sharing', 'away']) {
+for (const id of ['settings', 'copying', 'sharing', 'away', 'updating']) {
   $(id).addEventListener('change', save);
   $(id).addEventListener('submit', e => e.preventDefault());
 }
@@ -420,6 +451,7 @@ $('clear').addEventListener('click', async () => {
   look();
 });
 
+for (const what of ['look', 'install', 'back']) $(`update-${what}`).addEventListener('click', () => aboutUpdate(what));
 $('more-events').addEventListener('click', () => {
   allEvents = true;
   look();
