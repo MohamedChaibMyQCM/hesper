@@ -1,0 +1,112 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EOSIA Hesper <hesper@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 17:19:13 +0100
+Subject: [PATCH] Reopen the stream at once when its network is gone
+
+Leaving Wi-Fi ended the stream only after ten seconds of silence.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../java/com/eosia/hesper/NetworkWatch.java   | 49 +++++++++++++++++++
+ app/src/main/java/com/limelight/Game.java     | 11 +++++
+ 2 files changed, 60 insertions(+)
+ create mode 100644 app/src/main/java/com/eosia/hesper/NetworkWatch.java
+
+diff --git a/app/src/main/java/com/eosia/hesper/NetworkWatch.java b/app/src/main/java/com/eosia/hesper/NetworkWatch.java
+new file mode 100644
+index 0000000..9641083
+--- /dev/null
++++ b/app/src/main/java/com/eosia/hesper/NetworkWatch.java
+@@ -0,0 +1,49 @@
++// Part of EOSIA Hesper. SPDX-License-Identifier: GPL-3.0-only
++package com.eosia.hesper;
++
++import android.content.Context;
++import android.net.ConnectivityManager;
++import android.net.Network;
++import android.net.NetworkCapabilities;
++import android.net.NetworkRequest;
++import android.os.Build;
++
++/**
++ * Says when the network a stream runs on is gone, for example after leaving
++ * the house. A connection can't move to another network, so waiting for an
++ * answer would only waste ten seconds. With Tailscale the stream runs on the
++ * VPN, which stays and moves by itself, and nothing is reported.
++ */
++public class NetworkWatch extends ConnectivityManager.NetworkCallback {
++    private final ConnectivityManager manager;
++    private final Runnable gone;
++    private final Network used;
++    private boolean watching;
++
++    public NetworkWatch(Context context, Runnable gone) {
++        this.manager = (ConnectivityManager) context.getApplicationContext().getSystemService(Context.CONNECTIVITY_SERVICE);
++        this.gone = gone;
++        this.used = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? manager.getActiveNetwork() : null;
++        if (used != null) {
++            manager.registerNetworkCallback(new NetworkRequest.Builder()
++                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
++                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_TRUSTED)
++                    .build(), this);
++            watching = true;
++        }
++    }
++
++    @Override
++    public void onLost(Network network) {
++        if (network.equals(used)) {
++            gone.run();
++        }
++    }
++
++    public synchronized void stop() {
++        if (watching) {
++            watching = false;
++            manager.unregisterNetworkCallback(this);
++        }
++    }
++}
+diff --git a/app/src/main/java/com/limelight/Game.java b/app/src/main/java/com/limelight/Game.java
+index 89db58d..c6593b9 100644
+--- a/app/src/main/java/com/limelight/Game.java
++++ b/app/src/main/java/com/limelight/Game.java
+@@ -3,6 +3,7 @@ package com.limelight;
+ 
+ import com.eosia.hesper.StreamControls;
+ import com.eosia.hesper.FindPc;
++import com.eosia.hesper.NetworkWatch;
+ import com.eosia.hesper.Reconnect;
+ import com.eosia.hesper.SharedClipboard;
+ import com.limelight.binding.PlatformBinding;
+@@ -129,6 +130,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+     private static final String STATE_HOST = "HesperHost";
+     private static final String STATE_PORT = "HesperPort";
+     private Reconnect reconnect = new Reconnect();
++    private NetworkWatch networkWatch;
++    private static final int NETWORK_GONE = 100; // ENETDOWN
+     private boolean rebuilding = false;
+     private String host;
+     private int port;
+@@ -2200,6 +2203,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+     private void stopConnection() {
+         if (connecting || connected) {
+             connecting = connected = false;
++            if (networkWatch != null) {
++                networkWatch.stop();
++                networkWatch = null;
++            }
+             updatePipAutoEnter();
+ 
+             clipboard.close();
+@@ -2387,6 +2394,10 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+                 connected = true;
+                 connecting = false;
+                 reconnect.connected(SystemClock.elapsedRealtime());
++                networkWatch = new NetworkWatch(Game.this, () -> {
++                    LimeLog.info("The network of this stream is gone");
++                    connectionTerminated(NETWORK_GONE);
++                });
+                 updatePipAutoEnter();
+ 
+                 // Hide the mouse cursor now after a short delay.

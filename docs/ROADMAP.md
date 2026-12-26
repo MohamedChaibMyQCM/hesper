@@ -11,13 +11,13 @@ Updated 26 December 2026. "Tested" says exactly what was tested.
 | 3 | A Client on another device | **Works** with Moonlight on a real phone. Our own Android app is tested on an emulated phone only. Our Windows app is tested on the Legion against a Linux test PC, not yet from a second computer |
 | 4 | Pair securely | **Works** from Hesper's own page, without Sunshine's page or password. Tested with the real engine and both our apps (the phone emulated), not yet with the installed service ([results](test/RESULTS.md#pairing-from-hespers-page-26-december-2026-0700)) |
 | 5 | Connect over another network | **Works.** Tested once on mobile data, through a relay |
-| 6 | Desktop at 1080p, 60 fps | **Works at home.** Not on mobile data yet: 20 to 35 fps, before our bitrate control |
+| 6 | Desktop at 1080p, 60 fps | **Works at home.** On mobile data Hesper chose a steady 30 fps (see 10) |
 | 7 | Mouse, keyboard and sound | Part of Sunshine and Moonlight. Not measured |
 | 8 | Live figures and connection type | **Works** with real streams from our engine on a Linux test PC. Not yet with the Windows engine |
-| 9 | Recover after an interruption | **Works in our apps.** They reopen the stream by themselves, tested against plain Sunshine, on an emulated phone and on Windows ([Windows results](test/RESULTS.md#the-hesper-windows-app-26-december-2026-0730), [Android results](test/RESULTS.md#the-hesper-android-app-26-december-2026-0645)). Not tested on a real phone, or when the phone changes network |
+| 9 | Recover after an interruption | **Works in our apps.** They reopen the stream by themselves, tested against plain Sunshine, on an emulated phone and on Windows ([Windows results](test/RESULTS.md#the-hesper-windows-app-26-december-2026-0730), [Android results](test/RESULTS.md#the-hesper-android-app-26-december-2026-0645)). Moving from Wi-Fi to mobile data takes about 5 seconds on an emulated phone ([results](test/RESULTS.md#changing-networks-26-december-2026-1717)). Not tested on a real phone |
 | 10 | Keep moving on mobile data | **Works in the lab.** Real video from our engine on a Linux test PC, through a connection cut from 40 to 5 Mbps: moving again after about 1.5 seconds, then about 29 fps. On 1.5 Mbps Hesper also sends a smaller picture, and both apps follow it ([results](test/RESULTS.md#a-smaller-picture-on-a-very-weak-connection-26-december-2026-0900)). A fixed bitrate froze until the connection returned ([results](test/RESULTS.md#real-video-through-a-weak-connection-26-december-2026-0830)). **On real mobile data,** through a relay: 0.1% lost and a steady 30 fps for 84 seconds, until the phone stopped answering ([results](test/RESULTS.md#real-mobile-data-with-hesper-26-december-2026-1625)) |
 
-**Next step:** open the laptop lid and run the [stream test](TESTING.md#stream-this-pc-to-itself). Then repeat the mobile data test with a real phone.
+**Next step:** our own Android app on a real phone, at home and on mobile data, with the newest Host installed.
 
 ## After that
 

@@ -548,3 +548,15 @@ Now Hesper remembers the bitrate from before a jam that only delayed. Once the d
 | ... pictures lost | 0.28% | 0.26% |
 
 **Not tried yet** on real mobile data.
+
+## Changing networks, 26 December 2026, 17:17
+
+Our Android app on an emulated phone, streaming from our engine on Linux, Wi-Fi switched off in the middle. The phone still had mobile data.
+
+| | Before | With patch 0010 |
+| --- | --- | --- |
+| From Wi-Fi off to connected again over mobile data | 14 s, one run | 5.3 s, one run |
+
+Before, the app waited for ten seconds of silence. Now Android tells it that the network is gone. When Wi-Fi came back, the stream stayed on mobile data for the 24 seconds that were watched; when Android moves it back was not tested. Also not tested: a real phone, and a stream through Tailscale, which should move by itself.
+
+The same run showed that two buttons of the control bar were cut off in Arabic. Fixed.
