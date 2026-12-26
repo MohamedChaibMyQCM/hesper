@@ -148,7 +148,7 @@ impl Pc {
                 if self.virtual_screen {
                     "Hesper is turning the virtual screen on. If this stays, open the lid or connect a monitor."
                 } else {
-                    "Open the laptop lid, wake the screen, or connect a monitor. To stream with the lid closed, install the virtual screen: run install.ps1 -VirtualScreen from the Hesper folder."
+                    "Open the laptop lid, wake the screen, or connect a monitor. To stream with the lid closed, install the virtual screen: run install.ps1 -VirtualScreen from Program Files, EOSIA, Hesper Updates, current."
                 },
             );
         }

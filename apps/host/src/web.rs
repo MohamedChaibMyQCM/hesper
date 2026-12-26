@@ -22,7 +22,9 @@ const MAX_BODY: u64 = 4 * 1024;
 const PAGE: &str = include_str!("../web/index.html");
 const STYLE: &str = include_str!("../web/style.css");
 const SCRIPT: &str = include_str!("../web/app.js");
+const ARABIC: &str = include_str!("../web/arabic.js");
 const ICON: &str = include_str!("../../../logo/svg/hesper-app-icon.svg");
+const ARABIC_FONT: &[u8] = include_bytes!("../../../site/fonts/plex-arabic-500.woff2");
 const FONT: &[u8] = include_bytes!("../../../site/fonts/hanken-grotesk-400-800-latin.woff2");
 
 /// What both pages use.
@@ -31,6 +33,8 @@ pub struct Page;
 impl Page {
     pub const STYLE: (&[u8], &str) = (STYLE.as_bytes(), "text/css; charset=utf-8");
     pub const ICON: (&[u8], &str) = (ICON.as_bytes(), "image/svg+xml");
+    pub const ARABIC: (&[u8], &str) = (ARABIC.as_bytes(), "text/javascript; charset=utf-8");
+    pub const ARABIC_FONT: (&[u8], &str) = (ARABIC_FONT, "font/woff2");
     pub const FONT: (&[u8], &str) = (FONT, "font/woff2");
 }
 
@@ -63,6 +67,8 @@ fn answer(request: &mut Request, port: u16, key: &str, shared: &Arc<Shared>) -> 
             ("GET", "/") => answer_with(PAGE.as_bytes(), "text/html; charset=utf-8"),
             ("GET", "/style.css") => answer_with(Page::STYLE.0, Page::STYLE.1),
             ("GET", "/app.js") => answer_with(SCRIPT.as_bytes(), "text/javascript; charset=utf-8"),
+            ("GET", "/arabic.js") => answer_with(Page::ARABIC.0, Page::ARABIC.1),
+            ("GET", "/arabic.woff2") => answer_with(Page::ARABIC_FONT.0, Page::ARABIC_FONT.1),
             ("GET", "/icon.svg") => answer_with(Page::ICON.0, Page::ICON.1),
             ("GET", "/hanken.woff2") => answer_with(Page::FONT.0, Page::FONT.1),
             _ => problem(404, "Not found."),

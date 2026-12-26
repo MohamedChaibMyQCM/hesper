@@ -6,13 +6,14 @@ Subject: [PATCH] Hesper link: choose which apps devices may start
 The Host sees the list of apps, and an administrator can add or remove one.
 Only a program without arguments or a Steam game is accepted.
 ---
- src/hesper_link.cpp             | 164 +++++++++++++++++++++++++++++++-
+ src/hesper_link.cpp             | 160 +++++++++++++++++++++++++++++++-
  src/hesper_link.h               |  36 +++++++
- tests/unit/test_hesper_link.cpp |  52 ++++++++++
- 3 files changed, 250 insertions(+), 2 deletions(-)
+ src/nvhttp.cpp                  |   3 +
+ tests/unit/test_hesper_link.cpp |  52 +++++++++++
+ 4 files changed, 249 insertions(+), 2 deletions(-)
 
 diff --git a/src/hesper_link.cpp b/src/hesper_link.cpp
-index b2d1539..9181788 100644
+index b2d1539..7a6f3cc 100644
 --- a/src/hesper_link.cpp
 +++ b/src/hesper_link.cpp
 @@ -7,6 +7,8 @@
@@ -193,23 +194,19 @@ index b2d1539..9181788 100644
  #ifdef _WIN32
    namespace {
      constexpr auto PIPE_NAME = L"\\\\.\\pipe\\hesper-engine";
-@@ -671,6 +810,15 @@ namespace hesper {
+@@ -671,6 +810,11 @@ namespace hesper {
          }
        }
  
 +      void handle(HANDLE pipe, const app_command_t &command) {
 +        const auto why = host_is_administrator(pipe) ? change_apps(config::stream.file_apps, command) : "not-allowed";
-+        if (why.empty()) {
-+          // A removed app must not start any more, also from an old list on a device.
-+          proc::refresh(config::stream.file_apps);
-+        }
 +        answer({.kind = {}, .id = "app"}, why.empty(), why.c_str());
 +      }
 +
        /**
         * @brief Check whether this Host may use the shared clipboard. Call after reading from the pipe.
         *
-@@ -699,6 +847,14 @@ namespace hesper {
+@@ -699,6 +843,14 @@ namespace hesper {
          auto lines = std::exchange(answers, {});
          if (const auto now = std::chrono::steady_clock::now(); !lines.empty() || now >= next_look) {
            next_look = now + 500ms;
@@ -224,7 +221,7 @@ index b2d1539..9181788 100644
            for (auto [last, current] : {std::pair {&last_waiting, waiting_devices()}, std::pair {&last_paired, paired_devices()}}) {
              if (*last != current) {
                *last = current;
-@@ -721,6 +877,8 @@ namespace hesper {
+@@ -721,6 +873,8 @@ namespace hesper {
        std::vector<std::string> answers;
        std::string last_waiting;
        std::string last_paired;
@@ -233,7 +230,7 @@ index b2d1539..9181788 100644
        std::chrono::steady_clock::time_point next_look {};
        device_command_t asked {};
        std::future<bool> pairing;
-@@ -751,6 +909,8 @@ namespace hesper {
+@@ -751,6 +905,8 @@ namespace hesper {
          const auto line = std::string_view {pending}.substr(0, end);
          if (const auto command = read_device_command(line)) {
            desk.handle(pipe, *command);
@@ -289,6 +286,20 @@ index 09b8396..3208979 100644
    /**
     * @brief Register a stream so that the Host can see it.
     *
+diff --git a/src/nvhttp.cpp b/src/nvhttp.cpp
+index b98c1a9..8dff544 100644
+--- a/src/nvhttp.cpp
++++ b/src/nvhttp.cpp
+@@ -1462,6 +1462,9 @@ namespace nvhttp {
+     }
+ 
+     if (appid > 0) {
++      // An app that was removed since must not start, also from an old list on a device. Here and
++      // not when it is removed, because this thread also reads the list.
++      proc::refresh(config::stream.file_apps);
+       auto err = proc::proc.execute((int) appid, launch_session);
+       if (err) {
+         tree.put("root.<xmlattr>.status_code", err);
 diff --git a/tests/unit/test_hesper_link.cpp b/tests/unit/test_hesper_link.cpp
 index a31db16..63e3be1 100644
 --- a/tests/unit/test_hesper_link.cpp

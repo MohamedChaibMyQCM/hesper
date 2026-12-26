@@ -1,17 +1,21 @@
 //! Installing the driver of the virtual screen. This needs an administrator.
 //! The installer script has downloaded and checked the files before.
 
-use crate::{Graphics, Maker};
-use std::path::Path;
-use windows::core::{w, BOOL, GUID, HSTRING};
+use crate::{folders, windows_pc, Graphics, Maker};
+use std::path::{Path, PathBuf};
+use windows::core::{w, BOOL, GUID, HSTRING, PCWSTR};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     SetupDiCallClassInstaller, SetupDiCreateDeviceInfoList, SetupDiCreateDeviceInfoW, SetupDiDestroyDeviceInfoList,
     SetupDiEnumDeviceInfo, SetupDiGetClassDevsW, SetupDiGetDeviceRegistryPropertyW, SetupDiSetDeviceRegistryPropertyW,
     UpdateDriverForPlugAndPlayDevicesW, DICD_GENERATE_ID, DIF_REGISTERDEVICE, DIF_REMOVE, HDEVINFO, INSTALLFLAG_FORCE,
     SETUP_DI_GET_CLASS_DEVS_FLAGS, SPDRP_HARDWAREID, SP_DEVINFO_DATA,
 };
+use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegSetKeyValueW, HKEY_LOCAL_MACHINE, REG_SZ};
 
 const HARDWARE: &str = r"Root\MttVDD";
+/// Where the driver reads which folder has its settings.
+const KEY: PCWSTR = w!(r"SOFTWARE\MikeTheTech\VirtualDisplayDriver");
+const PLACE: PCWSTR = w!("VDDPATH");
 const DISPLAY: GUID = GUID::from_u128(0x4d36e968_e325_11ce_bfc1_08002be10318);
 
 /// Sizes that people stream in, for desks, laptops and tablets.
@@ -61,6 +65,56 @@ pub fn settings(chip: Option<&str>) -> String {
 </vdd_settings>
 "
     )
+}
+
+/// Not the driver's usual `C:\VirtualDisplayDriver`: every account may make a
+/// folder there, and so own it before an administrator writes in it.
+fn home() -> Result<PathBuf, String> {
+    let programs = folders::programs().ok_or("Windows did not say where programs are.")?;
+    Ok(programs.join("EOSIA").join("Virtual Screen"))
+}
+
+/// Whether the driver uses the settings from Hesper, and not somebody's own.
+pub fn uses_our_settings() -> bool {
+    let place = windows_pc::registry(KEY, PLACE);
+    home().is_ok_and(|home| place.is_some_and(|p| home == Path::new(&p)))
+}
+
+pub fn write_settings(chip: Option<&str>) -> Result<(), String> {
+    let home = home()?;
+    std::fs::create_dir_all(&home)
+        .and_then(|()| std::fs::write(home.join("vdd_settings.xml"), settings(chip)))
+        .map_err(|e| format!("The settings of the virtual screen could not be written: {e}"))?;
+    let place = HSTRING::from(home.as_path());
+    let bytes = (place.len() + 1) * 2;
+    // SAFETY: the text has a zero after its end, which is counted too.
+    unsafe {
+        RegSetKeyValueW(
+            HKEY_LOCAL_MACHINE,
+            KEY,
+            PLACE,
+            REG_SZ.0,
+            Some(place.as_ptr().cast()),
+            bytes as u32,
+        )
+    }
+    .ok()
+    .map_err(|e| format!("The driver could not be told where its settings are: {}", e.message()))
+}
+
+pub fn remove_settings() {
+    if !uses_our_settings() {
+        return;
+    }
+    // SAFETY: both texts are constants.
+    let _ = unsafe { RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, KEY, PLACE) };
+    if let Ok(home) = home() {
+        let _ = std::fs::remove_dir_all(home);
+    }
+}
+
+pub fn is_installed() -> Result<bool, String> {
+    Ok(!installed()?.1.is_empty())
 }
 
 struct Devices(HDEVINFO);
@@ -219,7 +273,8 @@ mod tests {
         let other: Vec<u8> = "PCI\\VEN_10DE\0\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
         assert!(!is_ours(&other));
         // Reading the real list works without an administrator.
-        installed().unwrap();
+        is_installed().unwrap();
+        assert!(!uses_our_settings() || home().unwrap().is_dir());
         assert!(install(Path::new(r"C:\no\such.inf")).unwrap_err().contains("missing"));
     }
 }

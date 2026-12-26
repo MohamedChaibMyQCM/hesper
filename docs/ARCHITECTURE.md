@@ -49,10 +49,18 @@ Files don't use the stream. The Host opens a second small page on port 47801, on
 
 A laptop with a closed lid has no screen, and Windows then has nothing to capture. An optional driver, [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver), adds one.
 
-- `install.ps1 -VirtualScreen` installs it. Nothing else does.
+- `install.ps1 -VirtualScreen` installs it. Nothing else does. After Hesper is installed, run the copy that ordinary programs can't change, in PowerShell as administrator:
+
+  ```powershell
+  & "$env:ProgramFiles\EOSIA\Hesper Updates\current\install.ps1" -VirtualScreen
+  ```
 - The fastest chip draws it. On a laptop with an NVIDIA chip, NVENC should then encode the stream, because the engine uses the encoder of the chip that draws the screen.
 - When no real screen is on, Windows uses the virtual one. If it doesn't, Hesper turns it on.
 - When a real screen comes back, Hesper turns the virtual one off, but never during a stream. If you turn it on yourself, it stays.
+
+## Languages
+
+Hesper's page and the page for shared files are in English and Arabic. The first time they follow the browser, and a button at the bottom changes it. The Host always speaks English; `apps/host/web/arabic.js` has the Arabic for each sentence, also for the Host's own messages. A sentence without Arabic stays English. The tray menu, the two apps and the installer are in English only (Moonlight's own screens have their own translations).
 
 ## Specification parts covered by Sunshine and Moonlight
 

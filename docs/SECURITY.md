@@ -21,11 +21,12 @@ Hesper gives full control of a computer. Treat every report as urgent.
 | A received file does harm | Windows gets the same warning mark as for a download, where the disk can keep it. Shortcuts and similar files, which Windows reads as soon as a folder is shown, get a "_" at the end of their name. Hesper never opens a received file. It does not scan for viruses | Hesper Host |
 | A device floods Hesper | Hesper's own small web server: at most 16 KB before a request is understood, 10 seconds to send it, 16 connections for each device and 64 in all | Hesper Host |
 | Another program pretends to be the engine | The Host only accepts a link that belongs to Windows or its administrators, and lets the other side identify it but not act as it | Hesper Host |
-| An approved app hides something else | Hesper offers only programs from the Start menu and the desktop that start without arguments, and Steam games. The engine refuses anything else, and starts them as you, not as administrator | Hesper Host and patch |
+| An approved app hides something else | Hesper offers only programs from the Start menu and the desktop that start without arguments, and Steam games, and shows which file each one starts. The engine refuses anything else, and starts them as you, not as administrator | Hesper Host and patch |
 | Someone comes in unnoticed | "What happened" on Hesper's page: devices that asked, were accepted or removed, wrong numbers, streams, files, and switched sharing. It also shows a device that was accepted outside Hesper or while Hesper was closed | Hesper Host |
 | A false or changed update | An update must be signed with the release key, for this kind of PC, and newer than the installed version. An administrator process copies it to a folder that ordinary programs can't change, and checks it there. It starts nothing through settings that ordinary programs can change | Hesper Host |
 | An update breaks Hesper | If the installer fails, or the new version or the engine does not start, the version before is installed again. You can also go back yourself | Hesper Host |
-| A false driver for the virtual screen | The installer accepts one exact file, by its SHA-256, and checks it where ordinary programs can't change it. Windows checks the signature and asks you about the publisher | Installer |
+| A false driver for the virtual screen | The installer accepts one exact file, by its SHA-256, and checks it where ordinary programs can't change it. Windows checks the signature and asks you about the publisher. Its settings are in Program Files, because every account may make a folder directly on C: | Installer |
+| Another account changes the files that the installer runs | The installer stops if other accounts can change its folder. For later steps, run the copy that it keeps in Program Files | Installer |
 | A website reads or changes Hesper's page | It listens on 127.0.0.1 only, checks the address, and needs a random key that is new at each start | Hesper Host |
 
 ## What Hesper stores
@@ -47,7 +48,9 @@ The problem report is made only when you ask for it, and shown before you share 
 - **While the clipboard is shared, a paired device sees each text you copy on the PC,** also one that you didn't mean to share. Not every password manager marks its text as private. The switch is on Hesper's page and in both apps.
 - **The page for shared files uses http, not https.** Tailscale encrypts the connection between the devices, but the browser says "Not secure". Another program on the same device could still read it.
 - **Every device you let into the shared folder sees all files in it.** It could also fill the disk, down to the last 2 GB.
-- No review by an outside expert has been done yet. An [internal one](test/RESULTS.md#internal-security-review-26-december-2026-1045) by a second AI reader found eight problems, all fixed.
+- No review by an outside expert has been done yet. An [internal one](test/RESULTS.md#internal-security-review-26-december-2026-1045) by a second AI reader found eight problems, and a [second one](test/RESULTS.md#arabic-and-a-second-security-review-26-december-2026-1145), of the newer parts, found nine. All are fixed.
 - **Updates are not active yet:** the [release key](RELEASING.md) does not exist. Whoever gets that key and its password can install programs on every PC with Hesper.
+- Another account on the PC can keep an update from being installed, by holding one of its files open. The page then says so. It can't change the update.
+- A program already running as you can change the unpacked files, or your PowerShell profile, before you run the installer as administrator.
 - Someone who controls the connection can hide a new version, but can't deliver a false one.
 - Programs have no Windows signature yet, so Windows will warn about them.

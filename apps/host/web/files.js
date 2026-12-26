@@ -11,18 +11,18 @@ async function ask(path, method = 'GET', body) {
 
 const size = b => {
   for (const [unit, step] of [['GB', 1e9], ['MB', 1e6], ['KB', 1e3]]) {
-    if (b >= step) return `${(b / step).toFixed(b < step * 10 ? 1 : 0)} ${unit}`;
+    if (b >= step) return t(`${(b / step).toFixed(b < step * 10 ? 1 : 0)} ${unit}`);
   }
-  return b === 1 ? '1 byte' : `${b} bytes`;
+  return t(b === 1 ? '1 byte' : `${b} bytes`);
 };
 
 function say(text, bad) {
-  $('said').textContent = text;
+  $('said').textContent = t(text);
   $('said').classList.toggle('bad', !!bad);
 }
 
 function button(text, action) {
-  const b = Object.assign(document.createElement('button'), { type: 'button', textContent: text });
+  const b = Object.assign(document.createElement('button'), { type: 'button', textContent: t(text) });
   b.addEventListener('click', action);
   return b;
 }
@@ -35,7 +35,7 @@ function showJoin() {
 
 async function join(code) {
   $('join-said').className = '';
-  $('join-said').textContent = 'One moment.';
+  $('join-said').textContent = t('One moment.');
   try {
     await ask('/api/join', 'POST', { code: code.replace(/\D/g, '') });
     $('join-said').textContent = $('code').value = '';
@@ -43,7 +43,7 @@ async function join(code) {
   } catch (e) {
     showJoin();
     $('join-said').className = 'bad';
-    $('join-said').textContent = e.status ? e.message : 'Your PC does not answer.';
+    $('join-said').textContent = t(e.status ? e.message : 'Your PC does not answer.');
   }
 }
 $('join').addEventListener('submit', e => {
@@ -73,11 +73,11 @@ async function look() {
       const get = document.createElement('a');
       name.textContent = f.name;
       name.dir = 'auto';
-      about.textContent = `${size(f.size)}, ${new Date(f.modified * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
+      about.textContent = `${size(f.size)}${arabic ? '،' : ','} ${new Date(f.modified * 1000).toLocaleString(LOCALE, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
       get.href = `/files/${encodeURIComponent(f.name)}`;
       get.download = f.name;
-      get.textContent = 'Get';
-      get.setAttribute('aria-label', `Get ${f.name}`);
+      get.textContent = t('Get');
+      get.setAttribute('aria-label', t(`Get ${f.name}`));
       const words = document.createElement('div');
       words.append(name, about);
       li.append(words, get);
@@ -105,12 +105,12 @@ function add(files) {
     const bar = Object.assign(document.createElement('progress'), { max: file.size || 1, value: 0 });
     name.textContent = file.name;
     name.dir = 'auto';
-    state.textContent = 'Waiting';
-    bar.setAttribute('aria-label', `Sent of ${file.name}`);
+    state.textContent = t('Waiting');
+    bar.setAttribute('aria-label', t(`Sent of ${file.name}`));
     words.append(name, state);
     const item = { file, li, state, bar, stopped: false };
     item.stop = button('Stop', () => stop(item));
-    item.stop.setAttribute('aria-label', `Stop sending ${file.name}`);
+    item.stop.setAttribute('aria-label', t(`Stop sending ${file.name}`));
     li.append(words, item.stop, bar);
     $('sending').append(li);
     queue.push(item);
@@ -127,7 +127,7 @@ function stop(item) {
 }
 
 function finish(item, text, bad) {
-  item.state.textContent = text;
+  item.state.textContent = t(text);
   item.li.classList.toggle('bad', !!bad);
   item.bar.remove();
   item.stop.remove();
@@ -135,7 +135,7 @@ function finish(item, text, bad) {
 
 function sent(item, bytes) {
   item.bar.value = bytes;
-  item.state.textContent = `${size(bytes)} of ${size(item.file.size)}`;
+  item.state.textContent = t(`${size(bytes)} of ${size(item.file.size)}`);
 }
 
 // XMLHttpRequest, because fetch can't tell how much was sent.
@@ -190,7 +190,7 @@ async function send(item) {
       // These would fail again. Everything else is worth another try.
       if ([400, 403, 410, 500, 507].includes(e.status)) return finish(item, e.message, true);
       if (!(await readable(file))) return finish(item, 'This file changed or is gone. Choose it again.', true);
-      item.state.textContent = 'Waiting for the connection';
+      item.state.textContent = t('Waiting for the connection');
       await new Promise(r => {
         item.wake = r;
         setTimeout(r, wait * 1000);
@@ -232,7 +232,7 @@ addEventListener('beforeunload', e => {
   if (working) e.preventDefault();
 });
 $('leave').addEventListener('click', async () => {
-  if (!confirm('Disconnect this device? It needs a new code to come back.')) return;
+  if (!confirm(t('Disconnect this device? It needs a new code to come back.'))) return;
   await ask('/api/leave', 'POST').catch(() => {});
   look();
 });

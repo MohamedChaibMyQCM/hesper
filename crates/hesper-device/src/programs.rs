@@ -6,7 +6,8 @@
 use serde::Serialize;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use windows::core::{Interface, GUID, PCWSTR};
+use windows::core::{Interface, GUID, HSTRING, PCWSTR};
+use windows::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile, CLSCTX_INPROC_SERVER,
     COINIT_APARTMENTTHREADED, STGM_READ,
@@ -33,16 +34,15 @@ pub fn list() -> Vec<Program> {
 
 fn look() -> Vec<Program> {
     let mut files = Vec::new();
-    for folder in [
-        &FOLDERID_CommonPrograms,
-        &FOLDERID_Programs,
-        &FOLDERID_PublicDesktop,
-        &FOLDERID_Desktop,
+    // A desktop can hold whole projects. Only shortcuts right on it count.
+    for (folder, deeper) in [
+        (&FOLDERID_CommonPrograms, DEEPEST),
+        (&FOLDERID_Programs, DEEPEST),
+        (&FOLDERID_PublicDesktop, 0),
+        (&FOLDERID_Desktop, 0),
     ] {
         if let Some(folder) = known(folder) {
-            // A desktop can hold whole projects. Only shortcuts right on it count.
-            let desktop = folder.file_name().is_some_and(|n| n.eq_ignore_ascii_case("desktop"));
-            shortcuts(&folder, if desktop { 0 } else { DEEPEST }, &mut files);
+            shortcuts(&folder, deeper, &mut files);
         }
     }
     // SAFETY: a new thread, and balanced below.
@@ -115,7 +115,15 @@ fn target(shortcut: &Path) -> Option<String> {
         link.GetArguments(&mut arguments).ok()?;
     }
     let path = crate::windows_pc::text(&path);
-    (arguments[0] == 0 && is_program(&path) && Path::new(&path).is_file()).then_some(path)
+    (arguments[0] == 0 && is_program(&path) && is_on_this_pc(&path) && Path::new(&path).is_file()).then_some(path)
+}
+
+/// A network drive that is away would keep us waiting for each shortcut.
+fn is_on_this_pc(path: &str) -> bool {
+    // 4: a network drive.
+    // SAFETY: the text lives until the call returns.
+    path.get(..3)
+        .is_some_and(|drive| unsafe { GetDriveTypeW(&HSTRING::from(drive)) } != 4)
 }
 
 /// What the engine accepts too.
@@ -128,6 +136,8 @@ fn is_program(path: &str) -> bool {
         && extension(Path::new(path), "exe")
         && !path.contains(['"', '$', '/'])
         && !path.contains(r"\..\")
+        // Windows Installer gives the picture of some shortcuts, not their program.
+        && !path.to_lowercase().contains(r":\windows\installer\")
 }
 
 fn tidy(mut found: Vec<Program>) -> Vec<Program> {
@@ -161,6 +171,7 @@ mod tests {
             r"C:\a.bat",
             r"\\server\share\a.exe",
             r"C:\x\..\a.exe",
+            r"C:\WINDOWS\Installer\{0AF7}\app.exe",
             r"C:\$(X)\a.exe",
             "C:/dir/a.exe",
             r"%windir%\explorer.exe",

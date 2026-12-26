@@ -3,11 +3,9 @@
 use crate::Shared;
 use hesper_device::screens::{self, Kind};
 use hesper_device::{virtual_driver, Pc};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
-/// Where the driver looks for its settings. It is fixed in the driver.
-const SETTINGS: &str = r"C:\VirtualDisplayDriver\vdd_settings.xml";
 const TICK: Duration = Duration::from_secs(3);
 /// Turning screens on is tried this often, then left to the person.
 const TRIES: u32 = 3;
@@ -59,7 +57,10 @@ impl Watch {
 pub fn follow(shared: &Shared) {
     let mut watch = Watch::default();
     loop {
-        let on = screens::active();
+        std::thread::sleep(TICK);
+        let Ok(on) = screens::active() else {
+            continue;
+        };
         let has = |wanted| on.iter().any(|(_, kind)| *kind == wanted);
         let (real, is_virtual) = (has(Kind::Real), has(Kind::Virtual));
         let installed = is_virtual || (!real && screens::has_virtual());
@@ -72,7 +73,6 @@ pub fn follow(shared: &Shared) {
         if let Err(e) = result {
             eprintln!("Screens: {e}");
         }
-        std::thread::sleep(TICK);
     }
 }
 
@@ -81,16 +81,15 @@ pub fn install(driver: Option<&str>) -> Result<(), String> {
     let driver = PathBuf::from(driver.ok_or("Say where the driver is.")?);
     let pc = Pc::look();
     let chip = virtual_driver::best_chip(&pc.graphics).map(|g| g.name.as_str());
-    let settings = Path::new(SETTINGS);
     // Somebody who uses this driver already keeps their own settings.
-    if !settings.exists() {
-        if let Some(folder) = settings.parent() {
-            let _ = std::fs::create_dir_all(folder);
-        }
-        std::fs::write(settings, virtual_driver::settings(chip))
-            .map_err(|e| format!("{SETTINGS} could not be written: {e}"))?;
+    if !virtual_driver::is_installed()? || virtual_driver::uses_our_settings() {
+        virtual_driver::write_settings(chip)?;
     }
-    let restart = virtual_driver::install(&driver)?;
+    let restart = virtual_driver::install(&driver).inspect_err(|_| {
+        if virtual_driver::is_installed() == Ok(false) {
+            virtual_driver::remove_settings();
+        }
+    })?;
     println!(
         "The virtual screen is installed. {} draws it.",
         chip.unwrap_or("Windows chooses what")
@@ -100,17 +99,15 @@ pub fn install(driver: Option<&str>) -> Result<(), String> {
     }
     // Windows adds it to the desktop when it is new.
     std::thread::sleep(Duration::from_secs(5));
-    screens::rest_virtual()
+    if let Err(e) = screens::rest_virtual() {
+        println!("It is still on next to your real screen. You can turn it off in Windows Settings, Display. ({e})");
+    }
+    Ok(())
 }
 
 pub fn remove() -> Result<(), String> {
     virtual_driver::remove()?;
-    let settings = Path::new(SETTINGS);
-    if std::fs::read_to_string(settings).is_ok_and(|s| s.contains("Written by EOSIA Hesper")) {
-        let _ = std::fs::remove_file(settings);
-        // Only if nothing else is in it.
-        let _ = settings.parent().map(std::fs::remove_dir);
-    }
+    virtual_driver::remove_settings();
     println!("The virtual screen is removed.");
     Ok(())
 }

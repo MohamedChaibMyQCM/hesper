@@ -39,10 +39,11 @@ impl Kind {
 }
 
 /// Screens that are on: the name that Windows gives them, such as
-/// `\\.\DISPLAY1`, and their kind.
-pub fn active() -> Vec<(String, Kind)> {
-    let (paths, _) = ask(QDC_ONLY_ACTIVE_PATHS).unwrap_or_default();
-    paths.iter().map(|p| (name(p), kind(p))).collect()
+/// `\\.\DISPLAY1`, and their kind. Windows may refuse to say, for example
+/// while another person is signed in. That does not mean that none is on.
+pub fn active() -> Result<Vec<(String, Kind)>, String> {
+    let (paths, _) = ask(QDC_ONLY_ACTIVE_PATHS)?;
+    Ok(paths.iter().map(|p| (name(p), kind(p))).collect())
 }
 
 /// Whether the virtual screen is there, on or off.
@@ -244,7 +245,7 @@ mod tests {
 
     #[test]
     fn looking_changes_nothing_and_works() {
-        let on = active();
+        let on = active().unwrap_or_default();
         assert!(on
             .iter()
             .all(|(name, kind)| *kind == Kind::Placeholder || name.starts_with(r"\\.\DISPLAY")));

@@ -215,6 +215,25 @@ fn nothing_changes_for_a_forged_old_or_damaged_update() {
     t.shelf.update(&good, &signature, &t.key(), v("0.2.0"), &t).unwrap();
 }
 
+#[cfg(windows)]
+#[test]
+fn a_blocked_update_says_so_and_does_not_look_busy() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let t = Trial::new().with_current("0.1.0");
+    let (zip, signature) = t.release("0.2.0", None);
+    // Any account can read this file, and so keep others from it.
+    let path = t.shelf.root().join("lock");
+    fs::write(&path, "").unwrap();
+    let held = fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+    assert!(!t.shelf.busy());
+    let update = || t.shelf.update(&zip, &signature, &t.key(), v("0.1.0"), &t);
+    let why = update().unwrap_err();
+    assert_eq!(t.shelf.outcome().unwrap().why, why);
+    assert!(why.contains("Restart this PC") && !t.shelf.busy());
+    drop(held);
+    update().unwrap();
+}
+
 #[test]
 fn only_one_updater_works_at_a_time() {
     struct Slow<'a>(&'a Trial);

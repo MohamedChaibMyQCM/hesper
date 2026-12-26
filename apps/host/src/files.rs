@@ -262,6 +262,8 @@ fn serve(mut request: Request, shared: &Shared, open: &Open) {
         ("GET", "/files.js") => Some((SCRIPT.as_bytes(), "text/javascript; charset=utf-8")),
         ("GET", "/files.css") => Some((STYLE.as_bytes(), "text/css; charset=utf-8")),
         ("GET", "/style.css") => Some(Page::STYLE),
+        ("GET", "/arabic.js") => Some(Page::ARABIC),
+        ("GET", "/arabic.woff2") => Some(Page::ARABIC_FONT),
         ("GET", "/icon.svg") => Some(Page::ICON),
         ("GET", "/hanken.woff2") => Some(Page::FONT),
         _ => None,

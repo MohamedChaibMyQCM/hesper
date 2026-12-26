@@ -32,10 +32,36 @@ if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Open PowerShell as administrator, then run this again.'
 }
 
+# What runs here gets administrator rights, so other accounts must not be able to
+# change it. A new folder directly on a disk can be changed by everyone.
+function Test-OthersCanChange([string]$Path, [int64]$Rights) {
+    $everyone = 'S-1-1-0', 'S-1-5-4', 'S-1-5-7', 'S-1-5-11', 'S-1-5-32-545', 'S-1-5-32-546'
+    foreach ($rule in (Get-Acl -LiteralPath $Path).GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        $here = -not ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)
+        if ($here -and $rule.AccessControlType -eq 'Allow' -and $everyone -contains $rule.IdentityReference.Value -and
+            ([int64]$rule.FileSystemRights -band $Rights)) { return $true }
+    }
+    $false
+}
+if (-not $Remove) {
+    # Take away or take over; and for the package itself also write.
+    $take = 0x100D0040L
+    $open = Test-OthersCanChange $PSScriptRoot ($take -bor 0x40000006L)
+    foreach ($item in Get-ChildItem -LiteralPath $PSScriptRoot -Recurse -Force) {
+        $open = $open -or (Test-OthersCanChange $item.FullName ($take -bor 0x40000006L))
+    }
+    for ($above = Split-Path $PSScriptRoot; $above -and (Split-Path $above); $above = Split-Path $above) {
+        $open = $open -or (Test-OthersCanChange $above $take)
+    }
+    if ($open) {
+        throw "Other accounts on this PC can change the files in $PSScriptRoot. Unpack Hesper again in your own Downloads folder, and run it from there."
+    }
+}
+
 # The virtual screen. We read the source of this version. Only this exact file is accepted.
 $driverUrl = 'https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download/26.12.3/VirtualDisplayDriver-x64.Driver.Only.zip'
 $driverHash = '9238068c6288e05445381e7bfb111d71e1a554d44f5f9293d5156d181c83c066'
-$driverSettings = 'C:\VirtualDisplayDriver'
+$screenSettings = Join-Path $env:ProgramFiles 'EOSIA\Virtual Screen'
 
 if ($VirtualScreen) {
     $app = Join-Path $PSScriptRoot 'hesper-host.exe'
@@ -56,12 +82,6 @@ if ($VirtualScreen) {
         Expand-Archive $zip (Join-Path $setup 'driver')
         $inf = @(Get-ChildItem (Join-Path $setup 'driver') -Recurse -Filter MttVDD.inf)
         if ($inf.Count -ne 1) { throw 'The driver was not found in the download. Nothing was installed.' }
-        if (-not (Test-Path $driverSettings)) {
-            New-Item -ItemType Directory $driverSettings | Out-Null
-            # Everyone may read the settings, and only administrators may change them.
-            icacls $driverSettings /inheritance:r /grant '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' '*S-1-5-19:(OI)(CI)RX' | Out-Null
-            if ($LASTEXITCODE) { throw "The folder $driverSettings could not be protected." }
-        }
         Write-Host 'Windows may now ask whether you trust the publisher of the driver.'
         & $app install-screen $inf[0].FullName
         if ($LASTEXITCODE) { throw 'The virtual screen was not installed.' }
@@ -85,7 +105,7 @@ Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue | Remove-NetFirewa
 if ($Remove) {
     # The virtual screen goes too, if it came from Hesper.
     $app = Join-Path $folder 'hesper-host.exe'
-    if ((Test-Path $app) -and (Select-String -Quiet 'Written by EOSIA Hesper' (Join-Path $driverSettings 'vdd_settings.xml') -ErrorAction SilentlyContinue)) {
+    if ((Test-Path $app) -and ((Get-ItemProperty 'HKLM:\SOFTWARE\MikeTheTech\VirtualDisplayDriver' -ErrorAction SilentlyContinue).VDDPATH -eq $screenSettings)) {
         & $app remove-screen
     }
     foreach ($link in $links.Keys) { if (Test-Path $link) { Remove-Item $link } }

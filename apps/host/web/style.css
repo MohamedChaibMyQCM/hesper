@@ -1,8 +1,9 @@
 @font-face{font-family:'Hanken Grotesk';src:url(/hanken.woff2) format('woff2');font-weight:400 800;font-display:swap}
+@font-face{font-family:'Plex Arabic';src:url(/arabic.woff2) format('woff2');font-weight:400 700;font-display:swap;unicode-range:U+0600-06FF,U+0750-077F,U+FB50-FDFF,U+FE70-FEFF}
 :root{--night:#07080E;--panel:#10111C;--text:#F1F2F6;--soft:#A3A8BA;--line:#23253A;--rose:#F472B6;--ember:#FB923C;--violet:#A855F7}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-body{margin:0;background:var(--night);color:var(--text);font:400 16px/1.5 'Hanken Grotesk',system-ui,sans-serif}
+body{margin:0;background:var(--night);color:var(--text);font:400 16px/1.5 'Hanken Grotesk','Plex Arabic',system-ui,sans-serif}
 main{max-width:960px;margin:0 auto;padding:48px 24px 80px;display:grid;grid-template-columns:minmax(0,1fr);gap:56px}
 h1,h2,p,dl,dd,ul{margin:0;padding:0}
 h1{font-size:clamp(32px,5vw,48px);font-weight:600;line-height:1.1;letter-spacing:-.02em;text-wrap:balance}
@@ -53,11 +54,12 @@ button.main{background:#ECEEF6;border-color:#ECEEF6;color:var(--night);font-weig
 button:disabled{opacity:.5;cursor:default}
 #paired,.list{list-style:none}
 #paired li,.list li{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#paired button,.list button{flex:none;overflow-wrap:normal}
 #no-sessions{color:var(--soft)}
 .scroll{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;white-space:nowrap}
-th{font-weight:400;color:var(--soft);font-size:15px;text-align:left}
-th,td{padding:10px 20px 10px 0;border-bottom:1px solid var(--line)}
+th{font-weight:400;color:var(--soft);font-size:15px;text-align:start}
+th,td{padding-block:10px;padding-inline:0 20px;border-bottom:1px solid var(--line)}
 .facts{display:grid;grid-template-columns:max-content 1fr;gap:10px 28px}
 .facts dd{overflow-wrap:anywhere}
 
@@ -96,3 +98,12 @@ input[type=time],input[type=search]{color-scheme:dark}
 #screens{display:flex;flex-wrap:wrap;gap:8px}
 button[aria-pressed=true]{background:var(--text);color:var(--night);border-color:var(--text)}
 #screens-said{min-height:1.5em}
+.language{display:flex;justify-content:center}
+/* Arabic: letters must not be pulled apart or together, and lines need more air. */
+[dir=rtl] body{line-height:1.7}
+[dir=rtl] h1{letter-spacing:0;line-height:1.35}
+[dir=rtl] .signal{transform:scaleX(-1)}
+[dir=rtl] input[role=switch]:checked::after{transform:translateX(-22px)}
+[dir=rtl] input[role=switch]::after{inset:4px 4px 4px auto}
+[dir=rtl] :is(#folder,#report-text,#invitation-address,#invitation-code,.number,#code){direction:ltr}
+[dir=rtl] :is(#folder,#invitation-address,#invitation-code,.facts dd,#programs small){text-align:right}

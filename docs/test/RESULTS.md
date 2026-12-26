@@ -361,3 +361,23 @@ Real video from our engine on the Linux test PC with two screens: a busy one of 
 | Back to 40 Mbps | 60 after 7 seconds, 120 allowed again after 14 |
 
 The RTX and Intel encoders were not used here.
+
+## Arabic and a second security review, 26 December 2026, 11:45
+
+**Arabic.** A tool compares both pages, their scripts and the Host's messages with the translation: 406 sentences, none missing. Looked at in the browser on 1100 and 375 pixels wide, with a pretend stream and with the real Windows engine: nothing is cut off or runs over the side. The page for shared files was checked with sample answers. An AI wrote the Arabic; no native reader has checked it.
+
+**Security review.** A second AI reader, without our conclusions, read the four newest parts: updates, wake-up, screens and approved apps. It ran no attack. All nine findings were right and are fixed:
+
+| Found | Now |
+| --- | --- |
+| The settings folder of the virtual screen, directly on C:, could be prepared by another account, which could then trick the administrator's installer into deleting a file | The settings are in Program Files |
+| The installer could run files that another account had changed | It stops if other accounts can change its folder. Tried with a protected folder, an open one, and one open file |
+| Any account could block updates without the page saying why, or make it say "installing" for ever | The page gives the reason after 5 seconds, and "installing" ends after 15 minutes at most. A test holds the file |
+| Allowing an app at the moment a device reads the list could crash the engine | The list is only changed by the part of the engine that reads it. Sunshine's own settings page still has this rare problem |
+| On a PC in another language, the whole desktop was searched for programs | Only shortcuts right on it count, whatever its name. The page now also shows the file |
+| "Windows does not answer" was taken for "no screen is on" | That round is skipped |
+| A network drive that is away could freeze the list of programs | Programs on network drives are not offered |
+| The installer could say "not installed" although the virtual screen was | It now warns about the last step only |
+| Some shortcuts led to a picture, not a program | They are not offered |
+
+After the changes: 160 Rust tests pass. The Windows engine passes 1055 tests, and the same 3 as before fail, because they need an active screen. The pairing and apps test passes. A real stream from our engine on the Linux test PC still starts and adapts. **Not tried:** the installer as administrator, the driver with its new settings folder, and the race in the engine itself.

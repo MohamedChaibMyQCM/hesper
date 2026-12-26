@@ -13,6 +13,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 mod feed;
 
@@ -25,6 +26,8 @@ const KEY: &str = include_str!("../hesper.pub");
 /// What every signature must say, before the version.
 const WHAT: &str = "hesper-windows-x64";
 const MOST: u64 = 500 << 20;
+/// No installation takes longer. After it, the updater must have been stopped.
+const LONGEST: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version(u32, u32, u32);
@@ -144,10 +147,15 @@ impl Shelf {
         version_of(&self.root.join("previous"))
     }
 
-    /// Whether an updater is at work now.
+    /// Whether an updater is at work now. Not from the lock: any account could
+    /// hold that, and looking at it could stop the updater.
     pub fn busy(&self) -> bool {
-        // 32: another process has it open.
-        self.root.is_dir() && File::open(self.root.join("lock")).is_err_and(|e| e.raw_os_error() == Some(32))
+        let age = fs::metadata(self.root.join("outcome.json"))
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok());
+        age.is_some_and(|age| age < LONGEST && age < since_start())
+            && self.outcome().is_some_and(|o| o.state == State::Working)
     }
 
     /// Install an update that someone downloaded. `installed` is the version now.
@@ -160,6 +168,8 @@ impl Shelf {
         system: &dyn System,
     ) -> Result<Version, String> {
         let _lock = self.lock()?;
+        let claim = claimed(signature).map(|v| v.to_string()).unwrap_or_default();
+        self.note(State::Working, &claim, "");
         let (new, zip) = (self.root.join("new"), self.root.join("new.zip"));
         let result = (|| {
             remove(&new)?;
@@ -185,7 +195,6 @@ impl Shelf {
         let _ = fs::remove_file(&zip);
         // Until here nothing was changed.
         let version = result.inspect_err(|why| {
-            let claim = claimed(signature).map(|v| v.to_string()).unwrap_or_default();
             self.note(State::Failed, &claim, why);
             let _ = remove(&new);
         })?;
@@ -269,9 +278,32 @@ impl Shelf {
         how.write(true).create(true).truncate(false);
         #[cfg(windows)]
         std::os::windows::fs::OpenOptionsExt::share_mode(&mut how, 0);
-        how.open(self.root.join("lock"))
-            .map_err(|_| "Another update is still being installed.".into())
+        let mut tries = 0;
+        loop {
+            match how.open(self.root.join("lock")) {
+                Ok(lock) => return Ok(lock),
+                Err(_) if self.busy() => return Err("Another update is still being installed.".into()),
+                Err(_) if tries < 20 => {
+                    tries += 1;
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+                Err(_) => {
+                    // Nobody would see it otherwise: the updater has no window.
+                    let why =
+                        "Another program keeps the updates of Hesper from starting. Restart this PC, then try again.";
+                    self.note(State::Failed, "", why);
+                    return Err(why.into());
+                }
+            }
+        }
     }
+}
+
+fn since_start() -> Duration {
+    #[cfg(windows)]
+    return Duration::from_secs(hesper_device::power::since_start());
+    #[cfg(not(windows))]
+    Duration::MAX
 }
 
 /// A package says its version in a file.
@@ -323,7 +355,7 @@ fn rename(from: &Path, to: &Path) -> Result<(), String> {
             Ok(()) => return Ok(()),
             Err(_) if tries < 20 => {
                 tries += 1;
-                std::thread::sleep(std::time::Duration::from_millis(250));
+                std::thread::sleep(Duration::from_millis(250));
             }
             Err(e) => return Err(format!("{} can't be renamed: {e}", from.display())),
         }

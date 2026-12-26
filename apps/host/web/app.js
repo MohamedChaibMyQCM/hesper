@@ -27,7 +27,8 @@ const PATH = {
   unknown: ['', 'Not known'],
 };
 
-function setText(id, text) {
+function setText(id, english) {
+  const text = t(english);
   if ($(id).textContent !== text) $(id).textContent = text;
 }
 
@@ -35,7 +36,7 @@ function figure(id, value, unit, bad) {
   const dd = $(id);
   dd.textContent = value;
   const small = document.createElement('small');
-  small.textContent = ` ${unit}`;
+  small.textContent = ` ${t(unit)}`;
   dd.append(small);
   dd.classList.toggle('bad', !!bad);
 }
@@ -87,8 +88,8 @@ function showAdvice(list) {
     const what = document.createElement('b');
     const action = document.createElement('small');
     li.className = a.level;
-    what.textContent = a.what;
-    action.textContent = a.action;
+    what.textContent = t(a.what);
+    action.textContent = t(a.action);
     li.append(what, action);
     return li;
   }));
@@ -112,12 +113,12 @@ function sayDevice(text, bad) {
 function field(name, attributes) {
   const label = document.createElement('label');
   const input = Object.assign(document.createElement('input'), attributes);
-  label.append(name, input);
+  label.append(t(name), input);
   return [label, input];
 }
 
 function button(text, attributes) {
-  return Object.assign(document.createElement('button'), { type: 'button', textContent: text }, attributes);
+  return Object.assign(document.createElement('button'), { type: 'button', textContent: t(text) }, attributes);
 }
 
 function waitingDevice(device) {
@@ -125,9 +126,9 @@ function waitingDevice(device) {
   form.className = 'device';
   form.dataset.id = device.id;
   const from = document.createElement('small');
-  from.textContent = device.address ? `From ${device.address}` : 'From an unknown address';
+  from.textContent = t(device.address ? `From ${device.address}` : 'From an unknown address');
   const [numberLabel, number] = field('Number on the device', { className: 'number', inputMode: 'numeric', autocomplete: 'off', maxLength: 4, pattern: '[0-9]{4}', required: true });
-  const [nameLabel, name] = field('Name', { value: device.name || 'My device', maxLength: 40, autocomplete: 'off', required: true });
+  const [nameLabel, name] = field('Name', { value: device.name || t('My device'), maxLength: 40, autocomplete: 'off', required: true });
   const refuse = button('Refuse');
   refuse.addEventListener('click', () => answerDevice({ do: 'refuse', id: device.id }));
   form.addEventListener('submit', e => {
@@ -165,11 +166,11 @@ function showDevices({ waiting, paired, asked, answer }) {
   $('paired').replaceChildren(...paired.map(device => {
     const li = document.createElement('li');
     const name = document.createElement('span');
-    name.textContent = device.name || 'Unnamed device';
+    name.textContent = device.name || t('Unnamed device');
     const remove = button('Remove');
-    remove.setAttribute('aria-label', `Remove ${name.textContent}`);
+    remove.setAttribute('aria-label', t(`Remove ${name.textContent}`));
     remove.addEventListener('click', () => {
-      if (confirm(`Remove ${name.textContent}? If it is connected now, it is cut off. It needs a new number to come back.`)) answerDevice({ do: 'forget', id: device.id });
+      if (confirm(t(`Remove ${name.textContent}? If it is connected now, it is cut off. It needs a new number to come back.`))) answerDevice({ do: 'forget', id: device.id });
     });
     li.append(name, remove);
     return li;
@@ -226,19 +227,19 @@ function showFiles(files) {
   }
   list('arriving', files.arriving, f => {
     const li = document.createElement('li');
-    li.textContent = `${f.name} from ${f.from}, ${Math.floor(f.received / f.size * 100)}%`;
+    li.textContent = t(`${f.name} from ${f.from}, ${Math.floor(f.received / f.size * 100)}%`);
     return li;
   });
   list('file-devices', files.devices, device => {
     const li = document.createElement('li');
     const words = document.createElement('div');
     const added = document.createElement('small');
-    added.textContent = `Connected ${new Date(device.added * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`;
+    added.textContent = t(`Connected ${new Date(device.added * 1000).toLocaleDateString(LOCALE, { day: 'numeric', month: 'short', year: 'numeric' })}`);
     words.append(device.name, added);
     const remove = button('Remove');
-    remove.setAttribute('aria-label', `Remove ${device.name} from file sharing`);
+    remove.setAttribute('aria-label', t(`Remove ${device.name} from file sharing`));
     remove.addEventListener('click', () => {
-      if (confirm(`Remove ${device.name}? It can't use the folder any more, and needs a new code to come back.`)) aboutFiles({ do: 'remove', id: device.id });
+      if (confirm(t(`Remove ${device.name}? It can't use the folder any more, and needs a new code to come back.`))) aboutFiles({ do: 'remove', id: device.id });
     });
     li.append(words, remove);
     return li;
@@ -252,9 +253,9 @@ function showSessions(list) {
   $('no-sessions').hidden = !!list.length;
   $('sessions').replaceChildren(...list.map(s => {
     const tr = document.createElement('tr');
-    const when = new Date(s.started * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    const when = new Date(s.started * 1000).toLocaleString(LOCALE, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     for (const text of [when, length(s.seconds), PATH[s.path][1], `${mbps(s.average_kbps)} Mbps`, `${percent(s.loss)}%`, `${s.average_rtt_ms} ms`]) {
-      tr.insertCell().textContent = text;
+      tr.insertCell().textContent = t(text);
     }
     return tr;
   }));
@@ -278,12 +279,12 @@ function showUpdate({ update, version, streams }) {
   $('update-install').hidden = !newest;
   $('update-back').hidden = !previous;
   setText('update-install', newest ? `Install ${newest}` : '');
-  setText('update-back', previous ? `${previous.localeCompare(version, 'en', { numeric: true }) > 0 ? 'Return' : 'Go back'} to ${previous}` : '');
+  setText('update-back', !previous ? '' : previous.localeCompare(version, 'en', { numeric: true }) > 0 ? `Return to ${previous}` : `Go back to ${previous}`);
   for (const id of ['update-look', 'update-install', 'update-back']) $(id).disabled = !!doing;
 }
 
 async function aboutUpdate(what) {
-  if (what !== 'look' && !confirm(`${$(`update-${what}`).textContent}? Windows will ask for permission.${streaming ? ' The stream stops for about a minute.' : ''}`)) return;
+  if (what !== 'look' && !confirm($(`update-${what}`).textContent + t('? Windows will ask for permission.') + (streaming ? t(' The stream stops for about a minute.') : ''))) return;
   await ask('/api/update', 'POST', { do: what }).catch(() => {});
   look();
 }
@@ -320,9 +321,9 @@ function showEvents(events) {
     const li = document.createElement('li');
     const what = document.createElement('span');
     const when = document.createElement('small');
-    what.textContent = EVENTS[e.kind]?.({ ...e, who: e.who || 'A device' }) ?? e.kind;
+    what.textContent = t(EVENTS[e.kind]?.({ ...e, who: e.who || t('A device') }) ?? e.kind);
     what.classList.toggle('serious', SERIOUS.includes(e.kind));
-    when.textContent = new Date(e.at * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    when.textContent = new Date(e.at * 1000).toLocaleString(LOCALE, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
     li.append(what, when);
     return li;
   });
@@ -334,8 +335,8 @@ function showPc(state) {
   const facts = [
     ['Processor', pc.processor],
     ['Memory', `${pc.memory_gb} GB`],
-    ['Graphics', pc.graphics.map(g => g.encodes.length ? `${g.name} (${g.encodes.join(', ')})` : g.name).join(' and ')],
-    ['Screen', pc.screens.map(s => `${s.width} x ${s.height}, ${s.hz} Hz${s.is_virtual ? ' (virtual)' : ''}`).join(' and ') || 'None'],
+    ['Graphics', pc.graphics.map(g => g.encodes.length ? `${g.name} (${g.encodes.join(', ')})` : g.name).join(t(' and '))],
+    ['Screen', pc.screens.map(s => `${s.width} x ${s.height}, ${s.hz} Hz${s.is_virtual ? t(' (virtual)') : ''}`).join(t(' and ')) || 'None'],
     ['Private network', { ready: `Tailscale, ${network.address}`, 'signed-out': 'Tailscale is signed out', off: 'Tailscale is off', 'not-installed': 'Tailscale is not installed' }[network.status] || 'Not known'],
     ['Engine', state.engine ? `Hesper ${state.engine}` : 'Not the Hesper version'],
     ['Hesper', state.version],
@@ -346,8 +347,9 @@ function showPc(state) {
   $('pc').replaceChildren(...facts.flatMap(([name, value]) => {
     const dt = document.createElement('dt');
     const dd = document.createElement('dd');
-    dt.textContent = name;
-    dd.textContent = value;
+    dt.textContent = t(name);
+    dd.textContent = t(value);
+    dd.dir = 'auto';
     return [dt, dd];
   }));
 }
@@ -398,11 +400,12 @@ function showApps({ list: apps, busy, problem }) {
   list('apps', apps, app => {
     const li = document.createElement('li');
     const name = document.createElement('span');
-    name.textContent = app.name;
+    name.textContent = app.desktop ? t(app.name) : app.name;
+    name.dir = 'auto';
     li.append(name);
     if (!app.desktop) {
       const remove = button('Remove');
-      remove.setAttribute('aria-label', `Remove ${app.name}`);
+      remove.setAttribute('aria-label', t(`Remove ${app.name}`));
       remove.addEventListener('click', () => aboutApp({ do: 'remove', name: app.name }));
       li.append(remove);
     }
@@ -422,11 +425,17 @@ function showPrograms() {
     const li = document.createElement('li');
     const name = document.createElement('span');
     name.textContent = program.name;
-    name.title = program.path;
+    name.dir = 'auto';
+    // A shortcut can have any name, so show what it really starts.
+    const path = document.createElement('small');
+    path.textContent = program.path;
+    path.dir = 'ltr';
+    const words = document.createElement('div');
+    words.append(name, path);
     const add = button('Allow');
-    add.setAttribute('aria-label', `Allow ${program.name}`);
+    add.setAttribute('aria-label', t(`Allow ${program.name}`));
     add.addEventListener('click', () => aboutApp({ do: 'allow', path: program.path }));
-    li.append(name, add);
+    li.append(words, add);
     return li;
   });
   setText('programs-said', found.length > 6 ? `${found.length - 6} more. Type part of the name.` : found.length ? '' : 'Nothing found. Hesper looks in the Start menu and on the desktop. Apps from the Microsoft Store are not included.');
@@ -447,7 +456,7 @@ $('add-app').addEventListener('click', async () => {
   const open = $('add-app-box').hidden;
   $('add-app-box').hidden = !open;
   $('add-app').setAttribute('aria-expanded', open);
-  $('add-app').textContent = open ? 'Close' : 'Add an app';
+  setText('add-app', open ? 'Close' : 'Add an app');
   if (!open) return;
   $('find-app').focus();
   setText('programs-said', 'Looking for programs.');
@@ -474,7 +483,7 @@ function showScreens({ streams, screens, pc }) {
   $('screens').replaceChildren(...screens.names.map((name, i) => {
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = labels[i];
+    button.textContent = t(labels[i]);
     button.dataset.screen = name;
     button.setAttribute('aria-pressed', i === screens.now);
     button.addEventListener('click', () => chooseScreen(name));
@@ -486,9 +495,9 @@ function showScreens({ streams, screens, pc }) {
 async function chooseScreen(name) {
   try {
     await ask('/api/screen', 'POST', { name });
-    $('screens-said').textContent = '';
+    setText('screens-said', '');
   } catch (e) {
-    $('screens-said').textContent = e.message;
+    setText('screens-said', e.message);
   }
   look();
 }
@@ -497,11 +506,11 @@ let switching = false;
 
 function showPower(power) {
   if (!power) return;
-  const next = power.next_wake && new Date(power.next_wake * 1000).toLocaleString('en-GB', { weekday: 'long', hour: '2-digit', minute: '2-digit' });
+  const next = power.next_wake && new Date(power.next_wake * 1000).toLocaleString(LOCALE, { weekday: 'long', hour: '2-digit', minute: '2-digit' });
   setText('next-wake', next ? `At other times it sleeps when Windows wants. If it is asleep then, it wakes itself on ${next}. It can't switch itself on after a shutdown.` : '');
   $('restart').hidden = power.before_sign_in == null;
   if (!switching) $('before-sign-in').checked = !!power.before_sign_in;
-  const by = [power.cable && 'cable', power.wifi && 'Wi-Fi'].filter(Boolean).join(' or ');
+  const by = [power.cable && 'cable', power.wifi && 'Wi-Fi'].filter(Boolean).map(t).join(t(' or '));
   setText('wake-help', by ? `Asleep, and you're at home? Open this PC's menu in the Hesper app on another device, and wake it there. Windows allows this PC to be woken by ${by}. From away, only something that is awake at home can wake it.` : "Windows doesn't let any network card wake this PC from sleep.");
 }
 
@@ -511,10 +520,10 @@ async function switchRestart() {
   try {
     await ask('/api/power', 'POST', { before_sign_in: $('before-sign-in').checked });
     said.className = '';
-    said.textContent = 'Saved.';
+    said.textContent = t('Saved.');
   } catch (e) {
     said.className = 'bad';
-    said.textContent = e.message;
+    said.textContent = t(e.message);
   }
   switching = false;
   look();
@@ -532,7 +541,7 @@ function show(state, upToDate) {
   setText('headline', title);
   setText('explain', explain);
   setText('there', deviceName(state, stream));
-  document.title = stream ? `${title} · Hesper` : 'Hesper';
+  document.title = stream ? `${t(title)} · Hesper` : 'Hesper';
   drawFlow(stream);
   $('figures').hidden = !stream;
   if (stream) {
@@ -565,10 +574,10 @@ async function save(event) {
     if (!$('from').value || !$('to').value) throw new Error('Choose both times.');
     await ask('/api/settings', 'PUT', { adaptive: $('adaptive').checked, adapt_frames: $('frames').checked, limit_kbps: +$('limit').value, keep_awake: $('awake').checked, awake_hours: !!$('when').value, awake_from: minutes($('from').value), awake_to: minutes($('to').value), share_clipboard: $('clipboard').checked, share_files: $('files').checked, look_for_updates: $('daily').checked });
     said.className = '';
-    said.textContent = 'Saved.';
+    said.textContent = t('Saved.');
   } catch (e) {
     said.className = 'bad';
-    said.textContent = e.message;
+    said.textContent = t(e.message);
   }
   editing--;
 }
@@ -586,24 +595,24 @@ $('report').addEventListener('click', async () => {
   const open = $('report-box').hidden;
   if (open) {
     const reply = await fetch('/api/report', { headers: { Authorization: `Bearer ${key}` } }).catch(() => null);
-    $('report-text').textContent = reply?.ok ? await reply.text() : 'The report could not be made. Open Hesper again on this PC.';
+    $('report-text').textContent = reply?.ok ? await reply.text() : t('The report could not be made. Open Hesper again on this PC.');
     $('copied').textContent = '';
   }
   $('report-box').hidden = !open;
-  $('report').textContent = open ? 'Hide the report' : 'Show a report';
+  setText('report', open ? 'Hide the report' : 'Show a report');
   $('report').setAttribute('aria-expanded', open);
 });
 $('copy').addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText($('report-text').textContent);
-    $('copied').textContent = 'Copied.';
+    setText('copied', 'Copied.');
   } catch {
     getSelection().selectAllChildren($('report-text'));
-    $('copied').textContent = 'Press Ctrl+C to copy.';
+    setText('copied', 'Press Ctrl+C to copy.');
   }
 });
 $('clear').addEventListener('click', async () => {
-  if (!confirm('Clear the session history? This cannot be undone.')) return;
+  if (!confirm(t('Clear the session history? This cannot be undone.'))) return;
   await ask('/api/sessions', 'DELETE').catch(() => {});
   look();
 });
@@ -614,7 +623,7 @@ $('more-events').addEventListener('click', () => {
   look();
 });
 $('clear-events').addEventListener('click', async () => {
-  if (!confirm('Clear this list? This cannot be undone.')) return;
+  if (!confirm(t('Clear this list? This cannot be undone.'))) return;
   await ask('/api/events', 'DELETE').catch(() => {});
   look();
 });

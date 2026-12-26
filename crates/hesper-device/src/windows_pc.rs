@@ -30,12 +30,13 @@ const WINDOWS: PCWSTR = w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
 pub fn look() -> Pc {
     let (mut graphics, mut screens) = graphics_and_screens().unwrap_or_default();
     // Windows also lists a placeholder when no screen is on.
-    let on = super::screens::active();
-    screens.retain_mut(|s| {
-        let kind = on.iter().find(|(name, _)| *name == s.name).map(|(_, kind)| *kind);
-        s.is_virtual = kind == Some(Kind::Virtual);
-        matches!(kind, Some(Kind::Real | Kind::Virtual))
-    });
+    if let Ok(on) = super::screens::active() {
+        screens.retain_mut(|s| {
+            let kind = on.iter().find(|(name, _)| *name == s.name).map(|(_, kind)| *kind);
+            s.is_virtual = kind == Some(Kind::Virtual);
+            matches!(kind, Some(Kind::Real | Kind::Virtual))
+        });
+    }
     for g in &mut graphics {
         g.drives_screen = screens.iter().any(|s| s.graphics == g.name);
     }
@@ -138,7 +139,7 @@ fn encodes(adapter: &IDXGIAdapter1) -> Vec<&'static str> {
         .collect()
 }
 
-fn registry(key: PCWSTR, value: PCWSTR) -> Option<String> {
+pub fn registry(key: PCWSTR, value: PCWSTR) -> Option<String> {
     let mut buffer = [0u16; 256];
     let mut size = size_of_val(&buffer) as u32;
     // SAFETY: `size` is the size of `buffer` in bytes; the API never writes more.

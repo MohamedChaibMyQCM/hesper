@@ -18,6 +18,7 @@ cargo test --workspace
 | The Windows clipboard and private marks | `crates/hesper-device/src/clipboard.rs`, in a hidden session with its own clipboard |
 | Virtual screen: when it goes on and off, its settings, which chip draws it | `apps/host/src/screens.rs`, `crates/hesper-device/src/{screens,virtual_driver}.rs` |
 | Approved apps | `apps/host/src/apps.rs`, `crates/hesper-device/src/programs.rs`, and the pairing test below with the real engine |
+| Arabic: every sentence on both pages and from the Host has one | `python tools/arabic.py` |
 | Messages, including broken ones | `crates/hesper-engine/src/lib.rs` |
 | Real encoders changing bitrate | Intel: `engine/tests/`. NVIDIA: `test_hesper_nvenc.cpp` in patch 0003. [Results](test/ENCODERS.md) |
 | The engine patch | `tests/unit/test_hesper_link.cpp` in the patch, run by the engine build |
