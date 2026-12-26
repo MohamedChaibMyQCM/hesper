@@ -485,3 +485,20 @@ Patch 0013 spreads out pictures that are too large for the bitrate, and sends on
 | Pictures lost | 0.01% |
 
 The user said it worked well. These are Hesper's own figures; the phone was not filmed.
+
+## Real mobile data with Hesper, 26 December 2026, 16:25
+
+The same Galaxy S23 Ultra with plain Moonlight, Wi-Fi off, through a Tailscale relay ("mad"), to the Hesper installed on the Legion. Hesper's own live figures, read once a second.
+
+| | Last night: Sunshine, fixed bitrate | Now: Hesper, the 84 s in which the phone answered |
+| --- | --- | --- |
+| Pictures lost while a video played | mostly 45 to 65% | 0.1% on average; seen in 2 of 84 seconds, 6% at most |
+| Pictures a second | mostly 20 to 35 | 31 on average, steady at 30 from second 13 on, which Hesper chose |
+| Sent | fixed 20 Mbps setting | 3.5 Mbps on average, target from 1.1 to 7.6 |
+| Delay | 62 to 76 ms | 95 ms on average, up to 505 ms twice for a moment |
+
+This is not an exact comparison: another moment, and we did not check that the same video played. Hesper counts what the phone reports; the phone was not filmed this time.
+
+**The stream then ended badly.** About 85 seconds in, the phone stopped answering, and ten seconds later the engine closed the stream ("Ping Timeout"). It is not known yet whether the phone lost its connection or the app was left. **A fault of ours:** in those last seconds Hesper kept raising the bitrate, from 4.3 to 8.3 Mbps, because nothing reported a loss. Silence should make it careful instead.
+
+**Also seen:** it often stays at 30 pictures a second although short moments carried 6 to 8 Mbps.
