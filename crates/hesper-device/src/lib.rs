@@ -112,8 +112,8 @@ impl Pc {
         if self.screens.is_empty() {
             add(
                 Level::Problem,
-                "No screen is active, so there is nothing to stream.".into(),
-                "Open the laptop lid or connect a screen.",
+                "No screen is on, so there is nothing to stream.".into(),
+                "Open the laptop lid, wake the screen, or connect a monitor. A closed laptop can't stream yet.",
             );
         }
         if let Some(m) = self.sleep_minutes.filter(|m| *m > 0) {

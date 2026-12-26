@@ -1,6 +1,11 @@
 use super::{Graphics, Maker, Pc, Screen, Service};
 use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::Foundation::ERROR_SERVICE_DOES_NOT_EXIST;
+use windows::Win32::Devices::Display::{
+    DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
+    DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
+    DISPLAYCONFIG_TARGET_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS,
+};
+use windows::Win32::Foundation::{ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SUCCESS};
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
 use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS};
 use windows::Win32::System::Power::{
@@ -18,7 +23,11 @@ const CPU: PCWSTR = w!(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0");
 const WINDOWS: PCWSTR = w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
 
 pub fn look() -> Pc {
-    let (graphics, screens) = graphics_and_screens().unwrap_or_default();
+    let (mut graphics, mut screens) = graphics_and_screens().unwrap_or_default();
+    if !a_screen_is_on() {
+        screens.clear();
+        graphics.iter_mut().for_each(|g| g.drives_screen = false);
+    }
     Pc {
         processor: registry(CPU, w!("ProcessorNameString")).unwrap_or_else(|| "Unknown".into()),
         memory_gb: memory_gb(),
@@ -32,6 +41,43 @@ pub fn look() -> Pc {
         engine: service("SunshineService"),
         private_network: service("Tailscale"),
     }
+}
+
+/// With the lid closed or the screen off, Windows still lists a placeholder
+/// screen, but nothing can be captured from it. Only this call tells.
+fn a_screen_is_on() -> bool {
+    let (mut paths, mut modes) = (0, 0);
+    // SAFETY: both counts are valid for writing.
+    let result = unsafe { GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths, &mut modes) };
+    if result != ERROR_SUCCESS {
+        return false;
+    }
+    let mut path_list = vec![DISPLAYCONFIG_PATH_INFO::default(); paths as usize];
+    let mut mode_list = vec![DISPLAYCONFIG_MODE_INFO::default(); modes as usize];
+    // SAFETY: the counts are the lengths of the two lists.
+    let result = unsafe {
+        QueryDisplayConfig(
+            QDC_ONLY_ACTIVE_PATHS,
+            &mut paths,
+            path_list.as_mut_ptr(),
+            &mut modes,
+            mode_list.as_mut_ptr(),
+            None,
+        )
+    };
+    result == ERROR_SUCCESS && path_list.iter().take(paths as usize).any(is_a_real_monitor)
+}
+
+/// The placeholder is "active" and even has a name, but no device behind it.
+fn is_a_real_monitor(path: &DISPLAYCONFIG_PATH_INFO) -> bool {
+    let mut about = DISPLAYCONFIG_TARGET_DEVICE_NAME::default();
+    about.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+    about.header.size = size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32;
+    about.header.adapterId = path.targetInfo.adapterId;
+    about.header.id = path.targetInfo.id;
+    // SAFETY: the header is the first field and says the full size.
+    let result = unsafe { DisplayConfigGetDeviceInfo(&mut about.header) };
+    result == 0 && about.monitorDevicePath[0] != 0
 }
 
 fn text(wide: &[u16]) -> String {
@@ -133,7 +179,7 @@ fn sleep_minutes() -> Option<u32> {
             &mut seconds,
         );
         windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(scheme.cast())));
-        (result == windows::Win32::Foundation::ERROR_SUCCESS).then_some(seconds.div_ceil(60))
+        (result == ERROR_SUCCESS).then_some(seconds.div_ceil(60))
     }
 }
 

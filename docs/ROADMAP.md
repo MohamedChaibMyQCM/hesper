@@ -6,29 +6,29 @@ Updated 26 December 2026. "Tested" says exactly what was tested.
 
 | # | Alpha 0.1 needs | Status |
 | --- | --- | --- |
-| 1 | Install the Host on the Legion | **Not done.** Plain Sunshine and Tailscale are installed. Ours has no installer yet |
+| 1 | Install the Host on the Legion | **Ready, not installed.** The package is built. Installing it needs administrator approval |
 | 2 | Detect the RTX 5070 and its codecs | **Partly.** The card, the screen and which chip draws it are detected. Codecs are chosen by the engine and not shown yet |
 | 3 | A Client on another device | **Works** with Moonlight on Android |
 | 4 | Pair securely | **Works** (Sunshine and Moonlight) |
 | 5 | Connect over another network | **Works.** Tested once on mobile data, through a relay |
 | 6 | Desktop at 1080p, 60 fps | **Works at home.** Not on mobile data yet: 20 to 35 fps, before our bitrate control |
 | 7 | Mouse, keyboard and sound | Part of Sunshine and Moonlight. Not measured |
-| 8 | Live figures and connection type | **Built.** Tested with a simulated stream only |
+| 8 | Live figures and connection type | **Built.** The real engine and the Host connect. Figures tested with a simulated stream only |
 | 9 | Recover after an interruption | **Partly.** The Host shows it. Moonlight must be reopened by hand |
-| 10 | Keep moving on mobile data | **Built, not proven.** The controller passes seven simulated networks. The patched engine has not run yet |
+| 10 | Keep moving on mobile data | **Built, not proven.** The controller passes seven simulated networks. The patched engine compiles, starts and accepts the Host, but has not streamed a picture yet |
 
-**Next step:** compile the patched engine, install it on the Legion, and repeat the mobile data test.
+**Next step:** open the laptop lid and run the [stream test](TESTING.md#stream-this-pc-to-itself). Then install the package on the Legion and repeat the mobile data test.
 
 ## After that
 
 | Phase | What | Status |
 | --- | --- | --- |
-| 0. Research | Prototype, measurements, decisions | Done, except encoder tests on the patched engine |
-| 1. Host | Host app, page, diagnostics, history | Built. Missing: installer, starting with Windows, tray icon |
+| 0. Research | Prototype, measurements, decisions | Done for Intel. NVIDIA encoding with changing bitrate is not tested |
+| 1. Host | Host app, page, diagnostics, history | Built, with an install script that also starts it with Windows. The script has not been run. Missing: tray icon |
 | 2. Remote and adaptive | Path detection, real-time bitrate | Built, waiting for the real test |
 | 3. Client | Our own app, from Moonlight | Not started |
 | 4. Games | RTX encoding when Intel draws the screen, 120 fps, controllers | Not started. The RTX reached 86 fps at 2560 x 1600 in a separate test |
-| 5. Work | Virtual display, clipboard, files, several screens | Not started |
+| 5. Work | Virtual display (also needed to stream with the lid closed), clipboard, files, several screens | Not started |
 | 6. Release | Signed installers, updates, licence and patent check, security review | Not started |
 
 The full plan is in [the specification](SPEC.md), section 21.

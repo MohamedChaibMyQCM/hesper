@@ -85,3 +85,16 @@ From this PC, Sunshine answered on its Tailscale address: its four TCP ports ope
 2. Test 4, `away-drop`: lose the connection for 20 seconds, then return.
 3. Test 2, `home-game`: a game with a controller.
 4. Test 5, `lock-screen`: Win + L, then try to sign in from the phone.
+
+## The Hesper engine on the Legion, 26 December 2026, 05:15
+
+| Check | Result |
+| --- | --- |
+| Compiles, with warnings treated as errors | Yes |
+| Engine tests for our link, NVENC and streaming | 57 passed. The full Sunshine test suite was not run |
+| Starts next to the installed Sunshine | Yes, on its own ports |
+| The real Host connects to the real engine | Yes |
+| Streams a picture | **Not tested.** Windows refused the capture (0x80070005) because no screen was on |
+| Installer | Built, not installed |
+
+**Found on the way:** without a real screen, Windows still lists a placeholder of 2560 x 1600, so the Host said everything was fine. It now recognises the placeholder and says that no screen is on.

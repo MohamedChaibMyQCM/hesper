@@ -17,7 +17,10 @@ In an MSYS2 UCRT64 shell, with Node.js, uv, Python 3.14 and the .NET SDK install
 pacman -S --needed $(cat engine/packages.txt)
 bash engine/prepare.sh build/sunshine
 bash engine/build.sh build/sunshine
+cd build/sunshine/build && cpack -G WIX    # makes cpack_artifacts/Sunshine.msi
 ```
+
+If the compiler reports "Invalid argument" while reading files, run it again with `JOBS=10`. That happened on the Legion with 34 files at once.
 
 On a slow connection, run `engine/fetch-deps.sh` first and pass the options it prints to `engine/build.sh`. GitHub Actions uses the same scripts (`.github/workflows/engine.yml`).
 
