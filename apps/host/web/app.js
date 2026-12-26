@@ -138,6 +138,7 @@ let editing = 0; // Don't overwrite a choice that is still being saved.
 function showSettings(s) {
   if (editing) return;
   $('adaptive').checked = s.adaptive;
+  $('awake').checked = s.keep_awake;
   let option = [...$('limit').options].find(o => +o.value === s.limit_kbps);
   if (!option) {
     option = new Option(`${mbps(s.limit_kbps)} Mbps`, s.limit_kbps);
@@ -175,12 +176,12 @@ function show(state) {
   showPc(state);
 }
 
-async function save() {
+async function save(event) {
   editing++;
   explainLimit();
-  const said = $('saved');
+  const said = $(event.currentTarget.id === 'away' ? 'saved-away' : 'saved');
   try {
-    await ask('/api/settings', 'PUT', { adaptive: $('adaptive').checked, limit_kbps: +$('limit').value });
+    await ask('/api/settings', 'PUT', { adaptive: $('adaptive').checked, limit_kbps: +$('limit').value, keep_awake: $('awake').checked });
     said.className = '';
     said.textContent = 'Saved.';
   } catch (e) {
@@ -190,8 +191,30 @@ async function save() {
   editing--;
 }
 
-$('settings').addEventListener('change', save);
-$('settings').addEventListener('submit', e => e.preventDefault());
+for (const id of ['settings', 'away']) {
+  $(id).addEventListener('change', save);
+  $(id).addEventListener('submit', e => e.preventDefault());
+}
+$('report').addEventListener('click', async () => {
+  const open = $('report-box').hidden;
+  if (open) {
+    const reply = await fetch('/api/report', { headers: { Authorization: `Bearer ${key}` } }).catch(() => null);
+    $('report-text').textContent = reply?.ok ? await reply.text() : 'The report could not be made. Open Hesper again on this PC.';
+    $('copied').textContent = '';
+  }
+  $('report-box').hidden = !open;
+  $('report').textContent = open ? 'Hide the report' : 'Show a report';
+  $('report').setAttribute('aria-expanded', open);
+});
+$('copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('report-text').textContent);
+    $('copied').textContent = 'Copied.';
+  } catch {
+    getSelection().selectAllChildren($('report-text'));
+    $('copied').textContent = 'Press Ctrl+C to copy.';
+  }
+});
 $('clear').addEventListener('click', async () => {
   if (!confirm('Clear the session history? This cannot be undone.')) return;
   await ask('/api/sessions', 'DELETE').catch(() => {});

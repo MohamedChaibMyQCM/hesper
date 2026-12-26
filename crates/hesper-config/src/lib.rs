@@ -18,6 +18,8 @@ pub struct Settings {
     pub adaptive: bool,
     /// Never go above this, for a data plan. 0 = no limit.
     pub limit_kbps: u32,
+    /// No sleep while plugged in, so this PC can always be reached.
+    pub keep_awake: bool,
 }
 
 impl Default for Settings {
@@ -25,6 +27,7 @@ impl Default for Settings {
         Self {
             adaptive: true,
             limit_kbps: 0,
+            keep_awake: true,
         }
     }
 }
@@ -149,6 +152,7 @@ mod tests {
         let wanted = Settings {
             adaptive: false,
             limit_kbps: 8_000,
+            keep_awake: false,
         };
         {
             let s = Store::open(&file).unwrap();
@@ -165,6 +169,18 @@ mod tests {
         assert!(s.sessions(10).unwrap().is_empty());
         drop(s);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn settings_from_an_older_version_still_count() {
+        let s = Store::in_memory().unwrap();
+        s.db.execute(
+            r#"INSERT INTO settings VALUES (1, '{"adaptive":false,"limit_kbps":8000}')"#,
+            [],
+        )
+        .unwrap();
+        let read = s.settings();
+        assert_eq!((read.adaptive, read.limit_kbps, read.keep_awake), (false, 8_000, true));
     }
 
     #[test]

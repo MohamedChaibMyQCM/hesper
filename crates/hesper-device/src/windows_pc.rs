@@ -198,7 +198,7 @@ fn memory_gb() -> u64 {
     }
 }
 
-fn on_battery() -> bool {
+pub fn on_battery() -> bool {
     let mut s = SYSTEM_POWER_STATUS::default();
     // SAFETY: `s` is valid for writing.
     unsafe { GetSystemPowerStatus(&mut s) }.is_ok() && s.ACLineStatus == 0

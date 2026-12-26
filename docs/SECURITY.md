@@ -20,6 +20,8 @@ Hesper gives full control of a computer. Treat every report as urgent.
 
 Settings and the last 500 session summaries, in `%LOCALAPPDATA%\EOSIA\Hesper\hesper.db`. No pictures, keystrokes, device names or addresses. Nothing is sent anywhere.
 
+The problem report is made only when you ask for it, and shown before you share it. A test checks that it has no device names, addresses or account name.
+
 ## Known limits
 
 - **A program already running as you** can use the engine link, or read the page's key from the browser. It could also control your PC directly, so Hesper can't defend against it.

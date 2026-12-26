@@ -62,6 +62,17 @@
     </form>
   </section>
 
+  <section aria-labelledby="away-title">
+    <h2 id="away-title">While you're away</h2>
+    <form id="away">
+      <label class="switch">
+        <input type="checkbox" id="awake" role="switch">
+        <span><b>Keep this PC awake</b><small>Only while it's plugged in. A sleeping PC can't be reached. The screen can still turn off.</small></span>
+      </label>
+      <p id="saved-away" role="status"></p>
+    </form>
+  </section>
+
   <section aria-labelledby="sessions-title">
     <div class="row"><h2 id="sessions-title">Last sessions</h2><button id="clear" type="button" hidden>Clear history</button></div>
     <p id="no-sessions">Nothing yet. Sessions stay on this PC.</p>
@@ -76,6 +87,14 @@
   <section aria-labelledby="pc-title">
     <h2 id="pc-title">This PC</h2>
     <dl id="pc" class="facts"></dl>
+    <div class="report">
+      <button id="report" type="button" aria-expanded="false" aria-controls="report-box">Show a report</button>
+      <div id="report-box" hidden>
+        <p>Send this when you ask for help. It has no names or addresses.</p>
+        <pre id="report-text" tabindex="0" aria-label="Report"></pre>
+        <button id="copy" type="button">Copy</button> <span id="copied" role="status"></span>
+      </div>
+    </div>
   </section>
 </main>
 <noscript>Hesper's page needs JavaScript.</noscript>

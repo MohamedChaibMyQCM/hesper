@@ -3,8 +3,11 @@
 use hesper_telemetry::{Advice, Level};
 use serde::Serialize;
 
+mod awake;
 #[cfg(windows)]
 mod windows_pc;
+
+pub use awake::Awake;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -73,8 +76,15 @@ impl Pc {
         windows_pc::look()
     }
 
+    /// Quicker than `look`, for asking often.
+    #[cfg(windows)]
+    pub fn on_battery_now() -> bool {
+        windows_pc::on_battery()
+    }
+
     /// Everything that stops Hesper, or could make it better.
-    pub fn advice(&self) -> Vec<Advice> {
+    /// `kept_awake`: Hesper is running and holds off sleep while plugged in.
+    pub fn advice(&self, kept_awake: bool) -> Vec<Advice> {
         let mut out = Vec::new();
         let mut add = |level, what: String, action: &str| out.push(Advice::new(level, what, action));
 
@@ -130,18 +140,18 @@ impl Pc {
                 "Update its graphics driver. Until then the processor does the work, which is slower.",
             );
         }
-        if let Some(m) = self.sleep_minutes.filter(|m| *m > 0) {
+        if let Some(m) = self.sleep_minutes.filter(|m| *m > 0 && !kept_awake) {
             add(
                 Level::Problem,
                 format!("This PC sleeps after {m} minutes, and you can't reach it while it sleeps."),
-                "In Windows Settings, Power, set sleep to Never while plugged in.",
+                "Turn on Keep this PC awake in Hesper, or set sleep to Never in Windows Settings, Power.",
             );
         }
         if self.on_battery {
             add(
                 Level::Improve,
                 "This PC is running on its battery.".into(),
-                "Plug it in before you leave. Games will be faster too.",
+                "Plug it in before you leave. On battery it may go to sleep, and games are slower.",
             );
         }
         let nvidia_idle = self
@@ -199,7 +209,7 @@ mod tests {
 
     #[test]
     fn a_ready_laptop_has_no_problems() {
-        let a = legion().advice();
+        let a = legion().advice(false);
         assert_eq!(a.len(), 1);
         assert_eq!(a[0].level, Level::Note);
         assert!(a[0].what.contains("UHD"));
@@ -210,7 +220,7 @@ mod tests {
         let mut pc = legion();
         pc.graphics.remove(1);
         pc.graphics[0].drives_screen = true;
-        assert_eq!(pc.advice(), vec![]);
+        assert_eq!(pc.advice(false), vec![]);
     }
 
     #[test]
@@ -221,7 +231,7 @@ mod tests {
         pc.sleep_minutes = Some(30);
         pc.on_battery = true;
         pc.screens.clear();
-        let a = pc.advice();
+        let a = pc.advice(false);
         assert_eq!(a.len(), 6);
         assert!(a.windows(2).all(|w| w[0].level <= w[1].level));
         assert!(a.iter().any(|a| a.what.contains("30 minutes")));
@@ -231,16 +241,30 @@ mod tests {
     fn a_chip_without_an_encoder_is_reported_only_if_it_draws_the_screen() {
         let mut pc = legion();
         pc.graphics[0].encodes.clear();
-        assert_eq!(pc.advice().len(), 1);
+        assert_eq!(pc.advice(false).len(), 1);
         pc.graphics[1].encodes.clear();
-        assert!(pc.advice()[0].what.contains("no video encoder"));
+        assert!(pc.advice(false)[0].what.contains("no video encoder"));
+    }
+
+    #[test]
+    fn sleep_is_no_problem_while_hesper_holds_it_off() {
+        let mut pc = legion();
+        pc.sleep_minutes = Some(30);
+        assert_eq!(pc.advice(true).len(), 1);
+        assert_eq!(pc.advice(false).len(), 2);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_accepts_the_request_to_stay_awake() {
+        drop(Awake::hold().unwrap());
     }
 
     #[test]
     fn unknown_sleep_time_is_not_reported_as_a_problem() {
         let mut pc = legion();
         pc.sleep_minutes = None;
-        assert_eq!(pc.advice().len(), 1);
+        assert_eq!(pc.advice(false).len(), 1);
     }
 
     #[cfg(windows)]

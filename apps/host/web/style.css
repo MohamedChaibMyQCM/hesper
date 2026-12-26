@@ -34,8 +34,8 @@ input[role=switch]:checked::after{transform:translateX(22px)}
 select,button{font:inherit;color:var(--text);background:#1B1D2E;border:1px solid #3A3D55;border-radius:9px;min-height:44px;padding:0 14px;cursor:pointer}
 button:hover,select:hover{border-color:var(--soft)}
 :focus-visible{outline:3px solid var(--rose);outline-offset:3px}
-#saved{min-height:24px;padding-bottom:12px;color:var(--soft);font-size:15px}
-#saved.bad{color:var(--ember)}
+#saved,#saved-away{min-height:24px;padding-bottom:12px;color:var(--soft);font-size:15px}
+#saved.bad,#saved-away.bad{color:var(--ember)}
 
 .row{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
 .row h2{margin:0}
@@ -46,6 +46,11 @@ th{font-weight:400;color:var(--soft);font-size:15px;text-align:left}
 th,td{padding:10px 20px 10px 0;border-bottom:1px solid var(--line)}
 .facts{display:grid;grid-template-columns:max-content 1fr;gap:10px 28px}
 .facts dd{overflow-wrap:anywhere}
+
+.report{margin-top:28px}
+#report-box{margin-top:20px}
+#report-box p,#copied{color:var(--soft)}
+pre{background:var(--panel);border-radius:16px;padding:20px 24px;margin:12px 0;font:400 14px/1.6 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 
 @media (max-width:640px){
   main{padding-top:24px;gap:44px}

@@ -432,6 +432,7 @@ mod tests {
         b.set_settings(Settings {
             adaptive: false,
             limit_kbps: 0,
+            ..Settings::default()
         })
         .unwrap();
         assert_eq!(f.step(&mut b), None); // Already at the Client's own value.
@@ -445,6 +446,7 @@ mod tests {
         b.set_settings(Settings {
             adaptive: true,
             limit_kbps: 5_000,
+            ..Settings::default()
         })
         .unwrap();
         f.step(&mut b);
@@ -454,7 +456,8 @@ mod tests {
         assert!(b
             .set_settings(Settings {
                 adaptive: true,
-                limit_kbps: 3
+                limit_kbps: 3,
+                ..Settings::default()
             })
             .is_err());
         assert_eq!(b.settings().limit_kbps, 5_000);

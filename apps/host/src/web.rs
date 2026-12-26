@@ -60,6 +60,7 @@ fn answer(request: &mut Request, port: u16, key: &str, shared: &Shared) -> Reply
     }
     match (request.method().clone(), path.as_str()) {
         (Method::Get, "/api/state") => json(200, &shared.state()),
+        (Method::Get, "/api/report") => file(crate::report::write(shared).as_bytes(), "text/plain; charset=utf-8"),
         (Method::Put, "/api/settings") => {
             let mut body = Vec::new();
             if request.as_reader().take(MAX_BODY).read_to_end(&mut body).is_err() {
@@ -151,6 +152,7 @@ mod tests {
         assert!(ask(port, "GET /api/state", &us, "secret", "").starts_with("HTTP/1.1 200"));
         for key in ["", "secre", "Secret", "secret1"] {
             assert!(ask(port, "GET /api/state", &us, key, "").starts_with("HTTP/1.1 401"));
+            assert!(ask(port, "GET /api/report", &us, key, "").starts_with("HTTP/1.1 401"));
         }
         for host in ["evil.example", "localhost", &format!("evil.example:{port}")] {
             assert!(ask(port, "GET /api/state", host, "secret", "").starts_with("HTTP/1.1 403"));

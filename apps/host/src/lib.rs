@@ -1,13 +1,14 @@
 //! Hesper Host: the Hesper app on the computer at home.
 
 mod brain;
+mod report;
 #[cfg(windows)]
 mod tray;
 mod web;
 
 use brain::Brain;
 use hesper_config::Store;
-use hesper_device::Pc;
+use hesper_device::{Awake, Pc};
 use hesper_network::{Provider, Tailscale};
 use hesper_telemetry::Level;
 use serde_json::json;
@@ -22,6 +23,7 @@ const HELP: &str = "Hesper Host
   hesper-host             Start Hesper and open its page
   hesper-host --no-open   Start without opening the page
   hesper-host doctor      Check this PC and explain what to fix
+  hesper-host report      Write a report to send when asking for help
   hesper-host sessions    Show the last sessions
   hesper-host version     Show the version";
 
@@ -58,7 +60,7 @@ impl Shared {
             "network": brain.network(),
             "settings": brain.settings(),
             "sessions": brain.store().sessions(20).unwrap_or_default(),
-            "advice": pc.as_ref().map(Pc::advice).unwrap_or_default(),
+            "advice": pc.as_ref().map(|pc| pc.advice(brain.settings().keep_awake)).unwrap_or_default(),
             "pc": pc,
         })
     }
@@ -77,6 +79,13 @@ pub fn run(word: &str, look: Look) -> Result<ExitCode, String> {
         "" => serve(true, look),
         "--no-open" => serve(false, look),
         "doctor" => doctor(),
+        "report" => {
+            let shared = Shared::new(open_store()?);
+            shared.brain().set_network(Tailscale::find().look());
+            *shared.pc() = Some(Pc::look());
+            print!("{}", report::write(&shared));
+            Ok(ExitCode::SUCCESS)
+        }
         "sessions" => sessions(),
         "version" | "--version" => {
             println!("Hesper Host {}", env!("CARGO_PKG_VERSION"));
@@ -126,7 +135,7 @@ fn doctor() -> Result<ExitCode, String> {
         }
         Err(_) => println!("Engine link: in use, so Hesper is already running"),
     }
-    let advice = pc.advice();
+    let advice = pc.advice(false);
     println!();
     for a in &advice {
         let mark = match a.level {
@@ -257,7 +266,21 @@ fn follow_engine(shared: &Shared) {
 fn follow_pc(shared: &Shared) {
     let tailscale = Tailscale::find();
     let mut round = 0u64;
+    let mut awake: Option<Awake> = None;
+    let mut refused = false;
     loop {
+        let wanted = shared.brain().settings().keep_awake && !Pc::on_battery_now();
+        if !wanted {
+            awake = None;
+        } else if awake.is_none() && !refused {
+            match Awake::hold() {
+                Ok(a) => awake = Some(a),
+                Err(e) => {
+                    refused = true;
+                    eprintln!("Windows would not keep this PC awake: {e}");
+                }
+            }
+        }
         // Asked often enough to notice a new route during a stream.
         let busy = !shared.brain().streams().is_empty();
         if busy || round.is_multiple_of(5) {

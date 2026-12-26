@@ -24,11 +24,12 @@ Updated 26 December 2026. "Tested" says exactly what was tested.
 | Phase | What | Status |
 | --- | --- | --- |
 | 0. Research | Prototype, measurements, decisions | Done. Bitrate changes are tested on the real Intel and NVIDIA encoders |
-| 1. Host | Host app, page, diagnostics, history | Built, with a tray icon and an install script that also starts it with Windows. The script has not been run |
+| 1. Host | Host app, page, diagnostics, history | Built, with a tray icon, keeping the PC awake while plugged in, a problem report, and an install script that also starts it with Windows. The script has not been run |
 | 2. Remote and adaptive | Path detection, real-time bitrate | Built, waiting for the real test |
 | 3. Client | Our own app, from Moonlight | Not started |
 | 4. Games | RTX encoding when Intel draws the screen, 120 fps, controllers | Not started, but the RTX encoder already obeys our bitrate control. The RTX reached 86 fps at 2560 x 1600 in a separate test |
 | 5. Work | Virtual display (also needed to stream with the lid closed), clipboard, files, several screens | Not started |
+| Power (FR-012) | Wake-up from sleep, recovery after a restart | Not started. Hesper starts when you sign in, not before |
 | 6. Release | Signed installers, updates, licence and patent check, security review | Not started |
 
 The full plan is in [the specification](SPEC.md), section 21.
