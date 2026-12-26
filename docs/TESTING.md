@@ -13,6 +13,7 @@ cargo test --workspace
 | Copied text: cut, joined, replaced, broken | `apps/host/src/clips.rs` |
 | The web server: limits, unclear requests, slow and silent connections | `apps/host/src/http.rs` |
 | Shared files: names, broken transfers, devices, attacks on the page | `crates/hesper-files/src/`, `apps/host/src/files_tests.rs` |
+| Sleep, wake-up times, restarts | `apps/host/src/power.rs`, `crates/hesper-device/src/power.rs` |
 | Updates: installed, undone, forged, damaged, old, two at once | `crates/hesper-update/tests/updates.rs`, `apps/host/src/updates.rs` |
 | The Windows clipboard and private marks | `crates/hesper-device/src/clipboard.rs`, in a hidden session with its own clipboard |
 | Messages, including broken ones | `crates/hesper-engine/src/lib.rs` |

@@ -1,5 +1,5 @@
 use super::{Graphics, Maker, Pc, Screen, Service};
-use windows::core::{w, Interface, HSTRING, PCWSTR};
+use windows::core::{w, Interface, GUID, HSTRING, PCWSTR};
 use windows::Win32::Devices::Display::{
     DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
     DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
@@ -86,7 +86,7 @@ fn is_a_real_monitor(path: &DISPLAYCONFIG_PATH_INFO) -> bool {
     result == 0 && about.monitorDevicePath[0] != 0
 }
 
-fn text(wide: &[u16]) -> String {
+pub(crate) fn text(wide: &[u16]) -> String {
     let end = wide.iter().position(|c| *c == 0).unwrap_or(wide.len());
     String::from_utf16_lossy(&wide[..end]).trim().to_owned()
 }
@@ -205,20 +205,19 @@ pub fn on_battery() -> bool {
 }
 
 fn sleep_minutes() -> Option<u32> {
+    sleep_setting(&GUID_STANDBY_TIMEOUT).map(|seconds| seconds.div_ceil(60))
+}
+
+/// One of Windows' own settings about sleep, for when the PC is plugged in.
+pub(crate) fn sleep_setting(which: &GUID) -> Option<u32> {
     let mut scheme = std::ptr::null_mut();
-    let mut seconds = 0u32;
+    let mut value = 0u32;
     // SAFETY: Windows allocates `scheme`; it is used once and then freed.
     unsafe {
         PowerGetActiveScheme(None, &mut scheme).ok().ok()?;
-        let result = PowerReadACValueIndex(
-            None,
-            Some(scheme),
-            Some(&GUID_SLEEP_SUBGROUP),
-            Some(&GUID_STANDBY_TIMEOUT),
-            &mut seconds,
-        );
+        let result = PowerReadACValueIndex(None, Some(scheme), Some(&GUID_SLEEP_SUBGROUP), Some(which), &mut value);
         windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(scheme.cast())));
-        (result == ERROR_SUCCESS).then_some(seconds.div_ceil(60))
+        (result == ERROR_SUCCESS).then_some(value)
     }
 }
 

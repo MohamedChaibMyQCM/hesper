@@ -22,6 +22,11 @@ pub struct Settings {
     pub limit_kbps: u32,
     /// No sleep while plugged in, so this PC can always be reached.
     pub keep_awake: bool,
+    /// Only at certain times of the day. This PC wakes itself for them.
+    pub awake_hours: bool,
+    /// In minutes since midnight. The end can be on the next day.
+    pub awake_from: u16,
+    pub awake_to: u16,
     /// Text copied on one side can be pasted on the other.
     pub share_clipboard: bool,
     /// Chosen devices can send files to one folder and take files from it.
@@ -37,6 +42,9 @@ impl Default for Settings {
             adapt_frames: true,
             limit_kbps: 0,
             keep_awake: true,
+            awake_hours: false,
+            awake_from: 8 * 60,
+            awake_to: 22 * 60,
             share_clipboard: true,
             share_files: false,
             look_for_updates: false,
@@ -54,9 +62,26 @@ impl Settings {
         serde_json::from_value(saved.into()).ok()
     }
 
+    /// Whether this PC should stay awake at this minute of the day.
+    pub fn awake_at(&self, minute: u16) -> bool {
+        let (from, to) = (self.awake_from, self.awake_to);
+        let inside = if from < to {
+            (from..to).contains(&minute)
+        } else {
+            minute >= from || minute < to
+        };
+        self.keep_awake && (!self.awake_hours || inside)
+    }
+
     pub fn check(&self) -> Result<(), &'static str> {
         if self.limit_kbps != 0 && !(1_000..=500_000).contains(&self.limit_kbps) {
             return Err("The limit must be between 1 and 500 Mbps.");
+        }
+        if self.awake_from >= 24 * 60 || self.awake_to >= 24 * 60 {
+            return Err("Those times could not be read.");
+        }
+        if self.awake_from == self.awake_to {
+            return Err("The two times must be different.");
         }
         Ok(())
     }
@@ -282,6 +307,8 @@ macro_rules! kinds {
 
 kinds! {
     Started = "started",
+    Restarted = "restarted",
+    Slept = "slept",
     Asked = "asked",
     Paired = "paired",
     WrongNumber = "wrong-number",
@@ -355,6 +382,36 @@ mod tests {
     }
 
     #[test]
+    fn hours_can_go_past_midnight() {
+        let hours = |awake_from, awake_to| Settings {
+            awake_hours: true,
+            awake_from,
+            awake_to,
+            ..Settings::default()
+        };
+        let day = hours(480, 1320);
+        assert_eq!(
+            [479, 480, 1319, 1320].map(|m| day.awake_at(m)),
+            [false, true, true, false]
+        );
+        let night = hours(1320, 360);
+        assert_eq!(
+            [359, 360, 1319, 1320, 0].map(|m| night.awake_at(m)),
+            [true, false, false, true, true]
+        );
+        assert!(Settings::default().awake_at(0));
+        assert!(!Settings {
+            keep_awake: false,
+            ..day
+        }
+        .awake_at(600));
+        for bad in [hours(480, 480), hours(1440, 0), hours(0, 1440)] {
+            assert!(bad.check().is_err());
+        }
+        night.check().unwrap();
+    }
+
+    #[test]
     fn settings_survive_going_back_to_an_older_version() {
         let s = Store::in_memory().unwrap();
         let newer = r#"{"share_clipboard":false,"limit_kbps":8000,"something_new":{"a":1}}"#;
@@ -374,6 +431,9 @@ mod tests {
             adapt_frames: false,
             limit_kbps: 8_000,
             keep_awake: false,
+            awake_hours: true,
+            awake_from: 22 * 60,
+            awake_to: 6 * 60,
             share_clipboard: false,
             share_files: true,
             look_for_updates: true,

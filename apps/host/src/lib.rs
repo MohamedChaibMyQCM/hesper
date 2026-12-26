@@ -6,6 +6,8 @@ mod devices;
 #[cfg(windows)]
 mod files;
 mod http;
+#[cfg(windows)]
+mod power;
 mod report;
 #[cfg(windows)]
 mod tray;
@@ -15,7 +17,7 @@ mod web;
 
 use brain::Brain;
 use hesper_config::{Kind, Store};
-use hesper_device::{Awake, Pc};
+use hesper_device::Pc;
 use hesper_network::{Provider, Tailscale};
 use hesper_telemetry::Level;
 use serde_json::json;
@@ -32,6 +34,7 @@ const HELP: &str = "Hesper Host
   hesper-host doctor      Check this PC and explain what to fix
   hesper-host report      Write a report to send when asking for help
   hesper-host sessions    Show the last sessions
+  hesper-host wake        Wake another PC at home
   hesper-host version     Show the version";
 
 /// Everything the threads share.
@@ -42,6 +45,8 @@ pub struct Shared {
     files: files::Files,
     #[cfg(windows)]
     updates: updates::Updates,
+    #[cfg(windows)]
+    power: Mutex<power::Power>,
 }
 
 impl Shared {
@@ -51,6 +56,8 @@ impl Shared {
             files: files::Files::new(files::known(&store)),
             #[cfg(windows)]
             updates: updates::Updates::default(),
+            #[cfg(windows)]
+            power: Mutex::default(),
             brain: Mutex::new(Brain::new(store)),
             pc: Mutex::new(None),
         }
@@ -65,6 +72,23 @@ impl Shared {
         self.pc.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    #[cfg(windows)]
+    fn power(&self) -> MutexGuard<'_, power::Power> {
+        self.power.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// What stands in the way on this PC, most urgent first.
+    pub fn advice(&self) -> Vec<hesper_telemetry::Advice> {
+        let Some(pc) = self.pc().clone() else { return Vec::new() };
+        #[cfg(windows)]
+        let power = self.power().clone();
+        let brain = self.brain();
+        #[cfg(windows)]
+        return power::all_advice(&pc, &power, brain.settings(), brain.network().status);
+        #[cfg(not(windows))]
+        pc.advice(brain.settings().keep_awake)
+    }
+
     /// Write something down for later. Don't call it while the brain is locked.
     pub fn note(&self, kind: Kind, who: &str, what: &str) {
         self.brain().note(now(), kind, who, what);
@@ -73,13 +97,19 @@ impl Shared {
     pub fn state(&self) -> serde_json::Value {
         let pc = self.pc().clone();
         #[cfg(windows)]
-        let (files, update) = (self.files.view(), self.updates.view());
+        let (files, update, power) = (self.files.view(), self.updates.view(), self.power().view());
         #[cfg(not(windows))]
-        let (files, update) = (serde_json::Value::Null, serde_json::Value::Null);
+        let (files, update, power) = (
+            serde_json::Value::Null,
+            serde_json::Value::Null,
+            serde_json::Value::Null,
+        );
+        let advice = self.advice();
         let brain = self.brain();
         json!({
             "files": files,
             "update": update,
+            "power": power,
             "version": env!("CARGO_PKG_VERSION"),
             "engine": brain.engine(),
             "streams": brain.streams(),
@@ -88,7 +118,7 @@ impl Shared {
             "settings": brain.settings(),
             "sessions": brain.store().sessions(20).unwrap_or_default(),
             "events": brain.store().events(50).unwrap_or_default(),
-            "advice": pc.as_ref().map(|pc| pc.advice(brain.settings().keep_awake)).unwrap_or_default(),
+            "advice": advice,
             "pc": pc,
         })
     }
@@ -116,12 +146,21 @@ pub fn run(word: &str, look: Look) -> Result<ExitCode, String> {
             let shared = Shared::new(open_store()?);
             shared.brain().set_network(Tailscale::find().look());
             *shared.pc() = Some(Pc::look());
+            #[cfg(windows)]
+            {
+                *shared.power() = power::Power::look(&Tailscale::find());
+            }
             print!("{}", report::write(&shared));
             Ok(ExitCode::SUCCESS)
         }
         "sessions" => sessions(),
         "version" | "--version" => {
             println!("Hesper Host {}", env!("CARGO_PKG_VERSION"));
+            Ok(ExitCode::SUCCESS)
+        }
+        #[cfg(windows)]
+        "wake" => {
+            power::wake_another(std::env::args().nth(2).as_deref())?;
             Ok(ExitCode::SUCCESS)
         }
         // Started by Hesper itself, with administrator rights.
@@ -175,6 +214,17 @@ fn doctor() -> Result<ExitCode, String> {
         }
         Err(_) => println!("Engine link: in use, so Hesper is already running"),
     }
+    #[cfg(windows)]
+    let advice = power::all_advice(
+        &pc,
+        &power::Power::look(&Tailscale::find()),
+        &hesper_config::Settings {
+            keep_awake: false,
+            ..Default::default()
+        },
+        network.status,
+    );
+    #[cfg(not(windows))]
     let advice = pc.advice(false);
     println!();
     for a in &advice {
@@ -237,6 +287,8 @@ fn serve(open_page: bool, look: Look) -> Result<ExitCode, String> {
     let key: String = random.iter().map(|b| format!("{b:02x}")).collect();
     let shared = Arc::new(Shared::new(open_store()?));
 
+    #[cfg(windows)]
+    power::note_restart(&shared);
     shared.note(Kind::Started, "", "");
     let for_engine = shared.clone();
     std::thread::spawn(move || follow_engine(&for_engine));
@@ -253,6 +305,8 @@ fn serve(open_page: bool, look: Look) -> Result<ExitCode, String> {
     {
         let for_files = shared.clone();
         std::thread::spawn(move || files::follow(&for_files));
+        let for_power = shared.clone();
+        std::thread::spawn(move || power::follow(&for_power));
         let for_updates = shared.clone();
         std::thread::spawn(move || updates::follow(&for_updates));
     }
@@ -368,21 +422,7 @@ fn follow_clipboard(shared: &Shared) {
 fn follow_pc(shared: &Shared) {
     let tailscale = Tailscale::find();
     let mut round = 0u64;
-    let mut awake: Option<Awake> = None;
-    let mut refused = false;
     loop {
-        let wanted = shared.brain().settings().keep_awake && !Pc::on_battery_now();
-        if !wanted {
-            awake = None;
-        } else if awake.is_none() && !refused {
-            match Awake::hold() {
-                Ok(a) => awake = Some(a),
-                Err(e) => {
-                    refused = true;
-                    eprintln!("Windows would not keep this PC awake: {e}");
-                }
-            }
-        }
         // Asked often enough to notice a new route during a stream.
         let busy = !shared.brain().streams().is_empty();
         if busy || round.is_multiple_of(5) {

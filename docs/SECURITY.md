@@ -38,6 +38,7 @@ The problem report is made only when you ask for it, and shown before you share 
 
 - **A program already running as you** can use the engine link, or read the page's key from the browser. If you are an administrator, that includes pairing a device of its own, without the password Sunshine's page asks for. A paired device can also use the administrator prompts that Windows shows on the screen. So check "Your devices" on Hesper's page now and then.
 - A program with administrator rights can still pretend to be the engine, and change the list "What happened". Any program running as you can change that list too, because it is a file of yours.
+- **"Connect before sign-in" lets paired devices reach the Windows sign-in screen** after a restart. It is off until you switch it on. Windows still asks for the password or PIN.
 - On your home network without Tailscale, Sunshine encrypts control messages. Whether video is encrypted depends on its settings.
 - **While the clipboard is shared, a paired device sees each text you copy on the PC,** also one that you didn't mean to share. Not every password manager marks its text as private. The switch is on Hesper's page and in both apps.
 - **The page for shared files uses http, not https.** Tailscale encrypts the connection between the devices, but the browser says "Not secure". Another program on the same device could still read it.

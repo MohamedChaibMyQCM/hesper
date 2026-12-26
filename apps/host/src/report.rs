@@ -15,6 +15,9 @@ fn service(s: Service) -> &'static str {
 
 pub fn write(shared: &Shared) -> String {
     let pc = shared.pc().clone();
+    let advice = shared.advice();
+    #[cfg(windows)]
+    let power = shared.power().clone();
     let brain = shared.brain();
     let mut out = format!("Hesper {} report\n", env!("CARGO_PKG_VERSION"));
     let mut add = |name: &str, value: String| {
@@ -48,6 +51,13 @@ pub fn write(shared: &Shared) -> String {
         add("Engine service", service(pc.engine).into());
         add("Tailscale service", service(pc.private_network).into());
     }
+    #[cfg(windows)]
+    {
+        let word = |known: Option<bool>| known.map_or("not known", |yes| if yes { "yes" } else { "no" });
+        add("Connects before sign-in", word(power.before_sign_in).into());
+        add("Can wake itself", word(power.may_wake_itself).into());
+        add("Network cards that can wake it", power.cards.len().to_string());
+    }
     add("Hesper engine", brain.engine().unwrap_or("not connected").into());
     if let Some(count) = brain.devices().paired_count() {
         add("Paired devices", count.to_string());
@@ -66,8 +76,8 @@ pub fn write(shared: &Shared) -> String {
     add(
         "Settings",
         format!(
-            "adapt {}, frames {}, limit {} kbps, keep awake {}, clipboard {}",
-            s.adaptive, s.adapt_frames, s.limit_kbps, s.keep_awake, s.share_clipboard
+            "adapt {}, frames {}, limit {} kbps, keep awake {}, at set times {}, clipboard {}",
+            s.adaptive, s.adapt_frames, s.limit_kbps, s.keep_awake, s.awake_hours, s.share_clipboard
         ),
     );
     for s in brain.streams() {
@@ -107,7 +117,7 @@ pub fn write(shared: &Shared) -> String {
             ),
         );
     }
-    for a in pc.iter().flat_map(|pc| pc.advice(brain.settings().keep_awake)) {
+    for a in advice {
         add("Advice", a.what);
     }
     out

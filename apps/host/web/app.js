@@ -290,6 +290,8 @@ async function aboutUpdate(what) {
 
 const EVENTS = {
   started: () => 'Hesper started',
+  restarted: () => 'Windows started',
+  slept: e => `This PC woke up after ${length(+e.what)} of sleep`,
   asked: e => `${e.who} asked to connect`,
   paired: e => `${e.who} was accepted as a new device`,
   'wrong-number': e => `Wrong number for ${e.who}`,
@@ -358,6 +360,10 @@ function showSettings(s) {
   $('frames').checked = s.adapt_frames;
   $('frames').disabled = !s.adaptive;
   $('awake').checked = s.keep_awake;
+  $('when').value = s.awake_hours ? 'hours' : '';
+  $('from').value = clock(s.awake_from);
+  $('to').value = clock(s.awake_to);
+  showHours();
   $('clipboard').checked = s.share_clipboard;
   $('files').checked = s.share_files;
   $('daily').checked = s.look_for_updates;
@@ -368,6 +374,42 @@ function showSettings(s) {
   }
   $('limit').value = option.value;
   explainLimit();
+}
+
+// Between minutes since midnight and what a time field uses.
+const clock = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+const minutes = text => { const [h, m] = text.split(':'); return h * 60 + +m; };
+
+function showHours() {
+  $('hours').hidden = !$('awake').checked;
+  $('times').hidden = !$('when').value;
+}
+
+let switching = false;
+
+function showPower(power) {
+  if (!power) return;
+  const next = power.next_wake && new Date(power.next_wake * 1000).toLocaleString('en-GB', { weekday: 'long', hour: '2-digit', minute: '2-digit' });
+  setText('next-wake', next ? `At other times it sleeps when Windows wants. If it is asleep then, it wakes itself on ${next}. It can't switch itself on after a shutdown.` : '');
+  $('restart').hidden = power.before_sign_in == null;
+  if (!switching) $('before-sign-in').checked = !!power.before_sign_in;
+  const by = [power.cable && 'cable', power.wifi && 'Wi-Fi'].filter(Boolean).join(' or ');
+  setText('wake-help', by ? `Asleep, and you're at home? Open this PC's menu in the Hesper app on another device, and wake it there. Windows allows this PC to be woken by ${by}. From away, only something that is awake at home can wake it.` : "Windows doesn't let any network card wake this PC from sleep.");
+}
+
+async function switchRestart() {
+  switching = true;
+  const said = $('saved-restart');
+  try {
+    await ask('/api/power', 'POST', { before_sign_in: $('before-sign-in').checked });
+    said.className = '';
+    said.textContent = 'Saved.';
+  } catch (e) {
+    said.className = 'bad';
+    said.textContent = e.message;
+  }
+  switching = false;
+  look();
 }
 
 function explainLimit() {
@@ -399,6 +441,7 @@ function show(state, upToDate) {
   showSessions(state.sessions);
   showEvents(state.events);
   showPc(state);
+  showPower(state.power);
   showUpdate(state);
 }
 
@@ -406,9 +449,11 @@ async function save(event) {
   editing++;
   saves++;
   explainLimit();
+  showHours();
   const said = $({ away: 'saved-away', copying: 'saved-copying', sharing: 'saved-sharing', updating: 'saved-updating' }[event.currentTarget.id] ?? 'saved');
   try {
-    await ask('/api/settings', 'PUT', { adaptive: $('adaptive').checked, adapt_frames: $('frames').checked, limit_kbps: +$('limit').value, keep_awake: $('awake').checked, share_clipboard: $('clipboard').checked, share_files: $('files').checked, look_for_updates: $('daily').checked });
+    if (!$('from').value || !$('to').value) throw new Error('Choose both times.');
+    await ask('/api/settings', 'PUT', { adaptive: $('adaptive').checked, adapt_frames: $('frames').checked, limit_kbps: +$('limit').value, keep_awake: $('awake').checked, awake_hours: !!$('when').value, awake_from: minutes($('from').value), awake_to: minutes($('to').value), share_clipboard: $('clipboard').checked, share_files: $('files').checked, look_for_updates: $('daily').checked });
     said.className = '';
     said.textContent = 'Saved.';
   } catch (e) {
@@ -422,6 +467,8 @@ for (const id of ['settings', 'copying', 'sharing', 'away', 'updating']) {
   $(id).addEventListener('change', save);
   $(id).addEventListener('submit', e => e.preventDefault());
 }
+$('restart').addEventListener('change', switchRestart);
+$('restart').addEventListener('submit', e => e.preventDefault());
 $('invite').addEventListener('click', () => aboutFiles({ do: 'invite' }));
 $('close-invitation').addEventListener('click', () => aboutFiles({ do: 'close' }));
 $('show-folder').addEventListener('click', () => aboutFiles({ do: 'show' }));

@@ -101,6 +101,11 @@ fn answer(request: &mut Request, port: u16, key: &str, shared: &Arc<Shared>) -> 
             Some(AboutUpdate::Back) => done(crate::updates::go_back(shared)),
             None => problem(400, "That request could not be read."),
         },
+        #[cfg(windows)]
+        ("POST", "/api/power") => match read_json::<AboutPower>(request) {
+            Some(about) => done(crate::power::set_before_sign_in(shared, about.before_sign_in)),
+            None => problem(400, "That request could not be read."),
+        },
         ("DELETE", "/api/sessions") => match shared.brain().store().clear_sessions() {
             Ok(()) => json(200, &json!({ "ok": true })),
             Err(e) => problem(500, &format!("The history could not be cleared: {e}")),
@@ -138,6 +143,12 @@ enum AboutUpdate {
     Look,
     Install,
     Back,
+}
+
+#[cfg(windows)]
+#[derive(Deserialize)]
+struct AboutPower {
+    before_sign_in: bool,
 }
 
 pub fn read_json<T: DeserializeOwned>(request: &mut Request) -> Option<T> {

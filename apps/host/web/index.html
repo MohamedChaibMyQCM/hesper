@@ -125,8 +125,22 @@
         <input type="checkbox" id="awake" role="switch">
         <span><b>Keep this PC awake</b><small>Only while it's plugged in. A sleeping PC can't be reached. The screen can still turn off.</small></span>
       </label>
+      <div class="choice" id="hours">
+        <label for="when"><b>When</b></label>
+        <select id="when"><option value="">All day</option><option value="hours">Only at these times</option></select>
+        <span id="times" hidden><input type="time" id="from" aria-label="From" required> to <input type="time" id="to" aria-label="To" required></span>
+      </div>
+      <p id="next-wake" class="quiet"></p>
       <p id="saved-away" role="status"></p>
     </form>
+    <form id="restart" hidden>
+      <label class="switch">
+        <input type="checkbox" id="before-sign-in" role="switch">
+        <span><b>Connect before sign-in</b><small>After a restart, or when nobody is signed in, this PC still joins your private network. This changes "Run unattended" in Tailscale.</small></span>
+      </label>
+      <p id="saved-restart" role="status"></p>
+    </form>
+    <p id="wake-help" class="quiet"></p>
   </section>
 
   <section aria-labelledby="sessions-title">

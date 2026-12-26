@@ -4,7 +4,7 @@
 //! [`Provider`] and [`Path`], so it can be replaced.
 
 use serde::{Deserialize, Serialize};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -98,18 +98,78 @@ impl Tailscale {
     }
 }
 
-impl Provider for Tailscale {
-    fn look(&self) -> Network {
-        let Some(program) = &self.program else {
-            return Network::only(Status::NotInstalled);
-        };
-        let mut command = Command::new(program);
-        command.args(["status", "--json"]);
+impl Tailscale {
+    fn command(&self, words: &[&str]) -> Option<Command> {
+        let mut command = Command::new(self.program.as_ref()?);
+        command.args(words);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             command.creation_flags(0x0800_0000); // No console window.
         }
+        Some(command)
+    }
+
+    /// Whether Tailscale connects when nobody is signed in, for example after a
+    /// restart. `None` = not known.
+    pub fn before_sign_in(&self) -> Option<bool> {
+        let out = self.command(&["get", "unattended"])?.output().ok()?;
+        String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+    }
+
+    pub fn set_before_sign_in(&self, on: bool) -> Result<(), String> {
+        let missing = "Tailscale is not installed.";
+        let out = self
+            .command(&["set", &format!("--unattended={on}")])
+            .ok_or(missing)?
+            .output()
+            .map_err(|_| missing)?;
+        if out.status.success() {
+            return Ok(());
+        }
+        let why = String::from_utf8_lossy(&out.stderr);
+        Err(format!("Tailscale did not accept that: {}", why.trim()))
+    }
+}
+
+/// Wake a PC in the same home, with the usual "magic packet". It is sent from
+/// each of these addresses, because Windows would only choose one.
+pub fn wake(mac: &str, from: &[Ipv4Addr]) -> Result<(), String> {
+    let packet = wake_packet(mac).ok_or("The address of a network card looks like AA-BB-CC-DD-EE-FF.")?;
+    let sent = from
+        .iter()
+        .filter(|ip| send(&packet, **ip, Ipv4Addr::BROADCAST, 9).is_ok());
+    if sent.count() == 0 {
+        return Err("This PC is not connected to a home network.".into());
+    }
+    Ok(())
+}
+
+fn send(packet: &[u8], from: Ipv4Addr, to: Ipv4Addr, port: u16) -> std::io::Result<()> {
+    let socket = UdpSocket::bind((from, 0))?;
+    socket.set_broadcast(true)?;
+    // One can get lost. A second and third do no harm.
+    for _ in 0..3 {
+        socket.send_to(packet, (to, port))?;
+    }
+    Ok(())
+}
+
+fn wake_packet(mac: &str) -> Option<Vec<u8>> {
+    let parts: Vec<&str> = mac.trim().split(['-', ':']).collect();
+    let plain = |p: &&str| p.len() == 2 && p.bytes().all(|b| b.is_ascii_hexdigit());
+    if parts.len() != 6 || !parts.iter().all(plain) {
+        return None;
+    }
+    let mac: Vec<u8> = parts.iter().filter_map(|p| u8::from_str_radix(p, 16).ok()).collect();
+    Some([vec![0xff; 6], mac.repeat(16)].concat())
+}
+
+impl Provider for Tailscale {
+    fn look(&self) -> Network {
+        let Some(mut command) = self.command(&["status", "--json"]) else {
+            return Network::only(Status::NotInstalled);
+        };
         match command.output() {
             Ok(out) => read_status(&out.stdout),
             Err(_) => Network::only(Status::Unreadable),
@@ -216,6 +276,40 @@ fn is_home(ip: IpAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wake_signal_arrives_complete() {
+        let here = UdpSocket::bind("127.0.0.1:0").unwrap();
+        here.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+        let packet = wake_packet("0A:1b:2C:3d:4E:5f").unwrap();
+        send(
+            &packet,
+            Ipv4Addr::LOCALHOST,
+            Ipv4Addr::LOCALHOST,
+            here.local_addr().unwrap().port(),
+        )
+        .unwrap();
+        let mut got = [0; 200];
+        let (size, _) = here.recv_from(&mut got).unwrap();
+        assert_eq!(size, 102);
+        assert_eq!(got[..6], [0xff; 6]);
+        assert!(got[6..102].chunks(6).all(|m| m == [0x0a, 0x1b, 0x2c, 0x3d, 0x4e, 0x5f]));
+    }
+
+    #[test]
+    fn only_real_card_addresses_are_accepted() {
+        for bad in [
+            "",
+            "0A-1B-2C-3D-4E",
+            "0A-1B-2C-3D-4E-5G",
+            "0A-1B-2C-3D-4E-5F-60",
+            "+A-1B-2C-3D-4E-5F",
+            "0A1B2C3D4E5F",
+        ] {
+            assert_eq!(wake_packet(bad), None, "{bad}");
+        }
+        assert!(wake("0A-1B-2C-3D-4E-5F", &[]).unwrap_err().contains("not connected"));
+    }
 
     fn status(cur_addr: &str, active: bool) -> Network {
         read_status(

@@ -9,6 +9,8 @@ pub mod clipboard;
 #[cfg(windows)]
 pub mod folders;
 #[cfg(windows)]
+pub mod power;
+#[cfg(windows)]
 mod windows_pc;
 
 pub use awake::Awake;

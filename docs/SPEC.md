@@ -671,7 +671,7 @@ Work with versioning, reproducible builds, automated tests, technical documentat
 | D-2 | Will users accept a Tailscale account? | It adds a sign-in during setup | Accept it for Alpha 0.1, then measure the setup time |
 | D-3 | Will Hesper ever have its own accounts? | Multi-factor authentication needs an account to protect | No accounts in the first release |
 | D-4 | May Hesper be open source? | Using Sunshine or Moonlight code brings GPL-3.0 duties | **Decided: yes.** GPL-3.0, built on Sunshine and Moonlight. See [decision 0001](adr/0001-open-source-on-sunshine-and-moonlight.md) |
-| D-5 | How does a sleeping Host wake up? | A sleeping computer isn't connected to the private network, so something awake at home must send the wake signal | Keep the Host awake while plugged in for Alpha 0.1; test wake-up later |
+| D-5 | How does a sleeping Host wake up? | A sleeping computer isn't connected to the private network, so something awake at home must send the wake signal | **Decided:** awake while plugged in, or a wake-up by its own clock at set times. At home the apps send a wake signal. From away, another PC at home can send it with `hesper-host wake` |
 | D-6 | Which games will accept remote input? | Some anti-cheat systems may block virtual controllers or injected input | Keep a tested games list and publish it |
 
 ## 25. Changes from version 1.0

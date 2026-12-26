@@ -294,3 +294,21 @@ Real signatures, zip files, `tar` and PowerShell on the Legion, with throwaway k
 The installer runs with a clean set of variables. A test shows that it finds what it needs there, and nothing from the person's own folders.
 
 **Not tested:** the whole way on an installed Hesper: Windows' question for permission, the real installer replacing the app and the engine, and Hesper opening again. That needs an administrator, a release key and a published release.
+
+## Sleep, wake-up and restarts, 26 December 2026, 10:43
+
+On the Legion, with a stand-in for Tailscale where a setting is changed.
+
+| Case | Result |
+| --- | --- |
+| Network cards that may wake the PC | Cable and Wi-Fi, the same two that Windows' own `powercfg` lists |
+| Set times, also past midnight | Windows accepts the wake-up time. It is right for every day of a year, tested in this PC's time zone only |
+| Same start and end, or an empty time | Refused, with a clear message |
+| Awake while streaming, also on battery and outside the set times | Yes (automatic test) |
+| "Connect before sign-in" on and off | Works. If Tailscale refuses, the page says why |
+| Wake-up signal | Complete, checked by receiving it on the same PC |
+| A new start of Windows | Written down once in "What happened" (automatic test) |
+
+**A mistake during this test:** the first run reached the real Tailscale instead of the stand-in. "Run unattended" was on for a moment, then off again as before.
+
+**Not tested:** a real sleep and wake-up, by clock or by signal, a real restart, and streaming the Windows sign-in screen. They would have stopped other work on this PC. Many Wi-Fi networks don't pass the wake-up signal to a sleeping PC, so a cable is safer.
