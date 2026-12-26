@@ -363,3 +363,14 @@ fn a_sudden_drop_is_followed_within_a_second() {
     assert!(r.lost(32, 60) < 0.02, "lost {}", r.lost(32, 60));
     assert!(r.kbps(40, 60) > 2_700.0, "used {}", r.kbps(40, 60));
 }
+
+/// Asking for more room at a known limit loses a few frames. That is not a drop.
+#[test]
+fn testing_a_known_limit_costs_little() {
+    let r = run(&steady(1_600.0, 0.0, 60), &video(), &mut hesper(15_000), 120);
+    show("1.6 Mbps", &r);
+    let low = r.targets.iter().filter(|(t, _)| *t > 40_000).map(|(_, k)| *k);
+    let low = low.fold(f64::MAX, f64::min);
+    println!("lowest {low}");
+    assert!(low > 700.0, "fell to {low}");
+}

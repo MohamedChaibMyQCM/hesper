@@ -62,9 +62,10 @@ const HEAVY_LOSS: f64 = 0.10;
 /// So many frames lost in the last moments mean that most of what we send does
 /// not fit. A Client waits for a fresh picture after a loss and stays silent
 /// about the frames in between, so the real loss is far higher.
-const FLOOD: f64 = 0.25;
+const FLOOD: f64 = 0.20;
 const FLOOD_WINDOW_MS: u64 = 300;
 const FLOOD_CUT: f64 = 0.5;
+const MOST_DEEP_CUTS: u32 = 2;
 /// Smallest cut, and the headroom left under a measured limit.
 const CUT: f64 = 0.80;
 /// Clean time needed before the first raise after a cut.
@@ -120,6 +121,8 @@ pub struct Controller {
     ceiling: Option<(f64, u64)>,
     useless_cuts: u32,
     loss_before_cut: f64,
+    /// Deep cuts since the last calm moment.
+    deep_cuts: u32,
     ignore_loss_until: u64,
     started: bool,
 }
@@ -148,6 +151,7 @@ impl Controller {
             ceiling: None,
             useless_cuts: 0,
             loss_before_cut: 0.0,
+            deep_cuts: 0,
             ignore_loss_until: 0,
             started: false,
         }
@@ -214,6 +218,7 @@ impl Controller {
             return None;
         }
         if loss <= LOSS_LIMIT {
+            self.deep_cuts = 0;
             self.useless_cuts = 0;
         }
         self.maybe_raise(s.at_ms, sent_kbps)
@@ -246,11 +251,14 @@ impl Controller {
     /// Whether the connection suddenly carries far less than before. The usual
     /// window still holds good moments then, which hide how bad it is.
     fn is_flooded(&self, now: u64) -> bool {
+        // Count from the first loss: what came before it was another connection.
         let recent = self.window.iter().filter(|s| s.at_ms + FLOOD_WINDOW_MS > now);
-        let (sent, lost) = recent.fold((0u64, 0u64), |(sent, lost), s| {
-            (sent + u64::from(s.frames_sent), lost + u64::from(s.frames_lost))
-        });
-        lost >= 3 && lost as f64 >= sent as f64 * FLOOD
+        let (sent, lost) = recent
+            .skip_while(|s| s.frames_lost == 0)
+            .fold((0u64, 0u64), |(sent, lost), s| {
+                (sent + u64::from(s.frames_sent), lost + u64::from(s.frames_lost))
+            });
+        lost >= 2 && lost as f64 >= sent as f64 * FLOOD
     }
 
     fn rtt_is_high(&mut self, s: Sample) -> bool {
@@ -362,7 +370,17 @@ impl Controller {
         // A queue that grows by 40 ms every 100 ms means that 40% of what we
         // send does not fit. Never cut to less than 40% in one step.
         let keep = 1.0 - lost.max(self.rtt_growth(s));
-        let most = if losing && self.is_flooded(s.at_ms) {
+        // Two deep cuts leave a quarter. After that, some of the losses we still
+        // hear about are older than the last cut.
+        // A loss while we test a known limit is our own doing, not a sudden drop.
+        let testing = self.ceiling.is_some_and(|(bad, _)| self.target > bad * 0.8);
+        let heavy = if self.deep_cuts > 0 {
+            loss > HEAVY_LOSS
+        } else {
+            !testing && self.is_flooded(s.at_ms)
+        };
+        let most = if losing && heavy && self.deep_cuts < MOST_DEEP_CUTS {
+            self.deep_cuts += 1;
             FLOOD_CUT
         } else {
             CUT
