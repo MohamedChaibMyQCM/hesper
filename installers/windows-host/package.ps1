@@ -23,6 +23,9 @@ try {
     git archive --format=zip --output (Join-Path $out 'source.zip') HEAD
     if ($LASTEXITCODE) { throw 'The source could not be packed.' }
     Compress-Archive -Path $out -DestinationPath "$out.zip" -Force
-    Get-FileHash "$out.zip" -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $name.zip" } | Tee-Object "$out.zip.sha256"
+    $line = "$((Get-FileHash "$out.zip" -Algorithm SHA256).Hash.ToLower())  $name.zip"
+    # Not Out-File: Windows PowerShell would write UTF-16, which sha256sum can't read.
+    [IO.File]::WriteAllText("$out.zip.sha256", "$line`n")
+    $line
 }
 finally { Pop-Location }
