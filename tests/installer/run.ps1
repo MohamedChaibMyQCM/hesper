@@ -3,7 +3,7 @@
   Runs the install window against a pretend install.ps1, off the screen, and saves pictures of it.
   Nothing is installed.
 #>
-param([string]$Pictures)
+param([string]$Pictures, [string[]]$Languages = @('en', 'fr', 'ar'))
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $setup = Join-Path $PSScriptRoot '..\..\installers\window\setup.ps1'
@@ -17,7 +17,7 @@ $cases = @(
     ,@('host', "throw 'The engine is installed but does not start. Close the Windows Services window if it is open, restart the PC, then run this again. Your settings and paired devices are kept. Details: C:\Users\someone\AppData\Local\Temp\hesper-engine-install.log'", 'failed')
 )
 $bad = 0
-foreach ($language in 'en', 'fr', 'ar') {
+foreach ($language in $Languages) {
     foreach ($case in $cases) {
         $folder = Join-Path ([IO.Path]::GetTempPath()) "Hesper it's a test $(Get-Random)"
         New-Item -ItemType Directory $folder | Out-Null
@@ -39,7 +39,7 @@ foreach ($language in 'en', 'fr', 'ar') {
                 }
                 if ($when -eq 'done') { $form.Close() }
             }.GetNewClosure()
-            . "$folder\setup.ps1" -Language $language -Look $look
+            . "$folder\setup.ps1" -Language $language -Look $look -Theme $(if ($case[0] -eq 'host') { 'dark' } else { 'light' })
             $right = $texts[$language][$case[2]] -and $seen['open'] -eq $texts[$language].wait -and $seen['done'].Contains($texts[$language][$case[2]])
             if (-not $right) { $bad++ }
             "$(if ($right) { 'ok ' } else { 'BAD' }) $language $($case[2])"

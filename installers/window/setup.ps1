@@ -4,11 +4,13 @@
 .DESCRIPTION
   English, French or Arabic, like Windows. Both packages use it. The Hesper app for this PC
   needs an administrator, so Windows asks first; the app to open another PC does not.
+.PARAMETER Theme
+  dark or light. Left out, it follows Windows.
 .PARAMETER Look
   For the tests: called with the window when it opens and when it is done. Windows is not asked then.
 #>
 [CmdletBinding()]
-param([string]$Language = (Get-UICulture).TwoLetterISOLanguageName, [scriptblock]$Look)
+param([string]$Language = (Get-UICulture).TwoLetterISOLanguageName, [scriptblock]$Look, [ValidateSet('', 'dark', 'light')][string]$Theme = '')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 
@@ -66,24 +68,76 @@ if ($isHost -and -not $Look) {
 }
 
 [Windows.Forms.Application]::EnableVisualStyles()
+$dark = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -ErrorAction SilentlyContinue).AppsUseLightTheme -eq 0
+if ($Theme) { $dark = $Theme -eq 'dark' }
+function Get-Color([string]$Dark, [string]$Light) { [Drawing.ColorTranslator]::FromHtml($(if ($script:dark) { $Dark } else { $Light })) }
+$night = Get-Color '#07080E' '#F4F3F8'; $stem = Get-Color '#ECEEF6' '#131736'; $text = Get-Color '#F1F2F6' '#131736'
+$dim = Get-Color '#4A4E63' '#B9BACB'; $onStem = Get-Color '#07080E' '#FFFFFF'
+
 $form = New-Object Windows.Forms.Form -Property @{
-    Text = $t.title; ClientSize = '460,240'; StartPosition = 'CenterScreen'; FormBorderStyle = 'FixedDialog'
-    MaximizeBox = $false; MinimizeBox = $false; BackColor = 'White'; Font = (New-Object Drawing.Font 'Segoe UI', 10)
-    AutoScaleMode = 'Dpi'
+    Text = $t.title; ClientSize = '520,330'; StartPosition = 'CenterScreen'; FormBorderStyle = 'FixedDialog'
+    MaximizeBox = $false; MinimizeBox = $false; BackColor = $night; ForeColor = $text
+    Font = (New-Object Drawing.Font 'Segoe UI', 11); AutoScaleMode = 'Dpi'
 }
 if ($Language -eq 'ar') { $form.RightToLeft = 'Yes'; $form.RightToLeftLayout = $true }
 $exe = Get-ChildItem -LiteralPath $PSScriptRoot -Filter *.exe | Select-Object -First 1
 if ($exe) { $form.Icon = [Drawing.Icon]::ExtractAssociatedIcon($exe.FullName) }
-$label = New-Object Windows.Forms.Label -Property @{ Text = $t.wait; Location = '24,24'; Size = '412,150' }
-$bar = New-Object Windows.Forms.ProgressBar -Property @{ Style = 'Marquee'; Location = '24,190'; Size = '412,8' }
-$button = New-Object Windows.Forms.Button -Property @{ Text = $t.close; Location = '336,192'; Size = '100,32'; Visible = $false }
-$button.Add_Click({ $form.Close() })
-$form.Controls.AddRange(@($label, $bar, $button))
-$form.AcceptButton = $button
+if ($dark) {
+    # A dark title bar. Windows versions without it keep a light one.
+    Add-Type -Namespace Hesper -Name Title -MemberDefinition '[DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr w, int a, ref int v, int s);'
+    $form.Add_HandleCreated({ $on = 1; $null = [Hesper.Title]::DwmSetWindowAttribute($form.Handle, 20, [ref]$on, 4) })
+}
 
-function Show-Result([string]$Text) {
+# The H of the logo, wide enough to join two computers. Its arms reach out while Hesper installs,
+# and it lights up when both sides are there.
+$script:state = 'reach'; $script:step = 0
+$link = New-Object Windows.Forms.PictureBox -Property @{ Location = '32,32'; Size = '456,72'; BackColor = $night }
+$link.Add_Paint({
+    $g = $_.Graphics; $g.SmoothingMode = 'AntiAlias'
+    $w = $link.Width; $h = $link.Height; $side = $h * 0.13; $thin = [Math]::Max(2, $h * 0.05); $r = $h * 0.11
+    $brush = New-Object Drawing.SolidBrush $stem; $off = New-Object Drawing.SolidBrush $dim
+    # The PC is the first side: the right one in Arabic
+    $first = if ($Language -eq 'ar') { $w - $side } else { 0 }
+    $g.FillRectangle($(if ($state -eq 'off') { $off } else { $brush }), [single]$first, [single]0, [single]$side, [single]$h)
+    $g.FillRectangle($brush, [single]($w - $side - $first), [single]0, [single]$side, [single]$h)
+    if ($state -eq 'reach') {
+        $arm = ($w - 2 * $side) * (0.25 - 0.15 * [Math]::Cos($step / 22 * [Math]::PI))
+        $g.FillRectangle($brush, [single]$side, [single](($h - $thin) / 2), [single]$arm, [single]$thin)
+        $g.FillRectangle($brush, [single]($w - $side - $arm), [single](($h - $thin) / 2), [single]$arm, [single]$thin)
+    }
+    if ($state -ne 'off') {
+        $spot = New-Object Drawing.RectangleF ($w / 2 - $r), ($h / 2 - $r), (2 * $r), (2 * $r)
+        $star = New-Object Drawing.Drawing2D.LinearGradientBrush $spot, ([Drawing.ColorTranslator]::FromHtml('#F472B6')), ([Drawing.ColorTranslator]::FromHtml('#FB923C')), 45
+        $g.FillEllipse($star, $spot); $star.Dispose()
+    }
+    $brush.Dispose(); $off.Dispose()
+})
+$label = New-Object Windows.Forms.Label -Property @{ Text = $t.wait; Location = '30,128'; Size = '460,130'; UseMnemonic = $false }
+$button = New-Object Windows.Forms.Button -Property @{ Text = $t.close; Location = '368,268'; Size = '120,40'; Visible = $false; FlatStyle = 'Flat' }
+$button.FlatAppearance.BorderSize = 0
+$button.Add_Paint({
+    $g = $_.Graphics; $g.Clear($night); $g.SmoothingMode = 'AntiAlias'
+    $d = $button.Height * 0.45; $x = $button.Width - $d - 1; $y = $button.Height - $d - 1
+    $path = New-Object Drawing.Drawing2D.GraphicsPath
+    $path.AddArc(0, 0, $d, $d, 180, 90); $path.AddArc($x, 0, $d, $d, 270, 90)
+    $path.AddArc($x, $y, $d, $d, 0, 90); $path.AddArc(0, $y, $d, $d, 90, 90); $path.CloseFigure()
+    $brush = New-Object Drawing.SolidBrush $stem
+    $g.FillPath($brush, $path); $brush.Dispose(); $path.Dispose()
+    [Windows.Forms.TextRenderer]::DrawText($g, $button.Text, $button.Font, $button.ClientRectangle, $onStem, 'HorizontalCenter, VerticalCenter, SingleLine')
+})
+$button.Add_Click({ $form.Close() })
+$form.Controls.AddRange(@($link, $label, $button))
+$form.AcceptButton = $button
+$motion = New-Object Windows.Forms.Timer -Property @{ Interval = 60 }
+$motion.Add_Tick({ $script:step++; $link.Invalidate() })
+# Stands still when animations are off in Windows
+if ([Windows.Forms.SystemInformation]::UIEffectsEnabled) { $motion.Start() }
+
+function Show-Result([string]$Text, [bool]$Good) {
+    $motion.Stop()
+    $script:state = if ($Good) { 'ready' } else { 'off' }
+    $link.Invalidate()
     $label.Text = $Text
-    $bar.Visible = $false
     $button.Visible = $true
     $null = $button.Focus()
 }
@@ -100,7 +154,7 @@ $timer.Add_Tick({
     if ($child.ExitCode -eq 0) {
         $good = if ($isHost) { $t.host } else { $t.client }
         if ($said -match 'needs a restart') { $good += "`n`n" + $t.restart }
-        Show-Result $good
+        Show-Result $good $true
         # Through Explorer, so that Hesper does not get the administrator rights of this window.
         if ($isHost -and -not $Look) { explorer.exe (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Hesper.lnk') }
     }
@@ -128,3 +182,4 @@ $form.Add_Shown({
     $timer.Start()
 })
 $null = $form.ShowDialog()
+$motion.Dispose()
