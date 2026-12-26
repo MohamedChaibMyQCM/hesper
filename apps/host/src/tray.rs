@@ -164,7 +164,7 @@ fn open_page() {
 
 fn quit(window: HWND) {
     // Saves the session that is running.
-    TRAY.with_borrow(|t| t.iter().for_each(|t| t.shared.brain().engine_gone()));
+    TRAY.with_borrow(|t| t.iter().for_each(|t| t.shared.brain().engine_gone(crate::now())));
     // SAFETY: removes our own icon; `about` is a complete description.
     unsafe {
         let _ = Shell_NotifyIconW(NIM_DELETE, &about(window));

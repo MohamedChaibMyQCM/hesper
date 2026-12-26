@@ -11,6 +11,7 @@ cargo test --workspace
 | Page protection: key, address, bad settings | `apps/host/src/web.rs` |
 | Pairing answers, device names | `apps/host/src/devices.rs` |
 | Copied text: cut, joined, replaced, broken | `apps/host/src/clips.rs` |
+| The web server: limits, unclear requests, slow and silent connections | `apps/host/src/http.rs` |
 | Shared files: names, broken transfers, devices, attacks on the page | `crates/hesper-files/src/`, `apps/host/src/files_tests.rs` |
 | The Windows clipboard and private marks | `crates/hesper-device/src/clipboard.rs`, in a hidden session with its own clipboard |
 | Messages, including broken ones | `crates/hesper-engine/src/lib.rs` |
@@ -25,10 +26,10 @@ A stand-in engine plays a connection that falls from 40 to 6 Mbps after 20 secon
 cargo run -p hesper-host --example fake_engine
 ```
 
-In a second terminal:
+In a second terminal. The variable makes the Host accept an engine that is not a Windows service:
 
 ```powershell
-cargo run -p hesper-host
+$env:HESPER_TEST_ENGINE = 1; cargo run -p hesper-host
 ```
 
 ## Pair devices with the real engine

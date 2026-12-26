@@ -251,3 +251,24 @@ The real Host and a real browser (Chromium), both on the Legion. For the weak co
 The attack cases are automatic tests: paths out of the folder, wrong and old codes, another website, another address, more bytes than announced, a device that is removed during a transfer.
 
 **Limits of this test.** Not between two devices, not through Tailscale, not in the browser of a phone (Chrome on the test phone first asks to accept its terms), and not with the installed firewall rule. The speed limit during a stream has its own test, but was not measured with a real stream.
+
+## Internal security review, 26 December 2026, 10:45
+
+A second AI reader, who had not written the code, read everything that other devices, websites and Windows accounts can reach. At the same time the running program was flooded. This does not replace a review by an outside expert.
+
+| Found | Who could do it | Now |
+| --- | --- | --- |
+| One request that promised a huge body could stop Hesper | Any device in the private network | Fixed, tested on the running program |
+| One endless line filled the memory: 570 MB after 300 MB sent | The same | Cut off after 2 MB sent. Hesper stays at 15 MB |
+| 3,000 half requests: 2,750 threads, 179 MB | The same | 28 threads, 14 MB. While it lasts, that one address is kept out and others are not |
+| Slow requests could block sharing, also after it was switched off | The same | Fixed, tested |
+| Hesper's own page could be blocked | Another account on the PC | Fixed, same server |
+| While the engine was stopped, another program could take its place and receive copied text | Another account on the PC | Refused, tested on the running program |
+| A device could start a file just after it was removed, or come back after a restart | A device that had been let in | Fixed. The first is tested, the second is too short a moment to test |
+| A slow disk could freeze the page; shortcut files could make Windows contact another computer | A device that had been let in | Fixed. The names are tested, the slow disk is not |
+
+The first five came from the library `tiny_http`, which has no such limits. Hesper now has its own small server, and one dependency less.
+
+**After the change:** 122 automatic tests pass. All 12 pairing checks pass with our real Windows engine. 315 MB went both ways through a browser, identical. **Not tested:** the check of the engine's owner with the engine installed as a service.
+
+**File speed during a stream,** measured for the first time, with a stand-in for the engine: 3 MB took 8.4 seconds to send and 11.4 to get while the picture had 2.7 to 20 Mbps.

@@ -3,8 +3,8 @@
 //! No pipes, clocks or windows in here: messages go in, commands come out.
 
 use crate::clips::Clips;
-use crate::devices::Desk;
-use hesper_config::{Settings, Store};
+use crate::devices::{self, Desk, Wish};
+use hesper_config::{Event, Kind, Settings, Store};
 use hesper_engine::{codec_name, Command, Message, Sample};
 use hesper_network::{Network, Path, Status};
 use hesper_quality::{Allowed, Controller, Limits, Picture, PictureControl};
@@ -19,6 +19,8 @@ const GONE_MS: u64 = 2_000;
 const STILL_MS: u64 = 2_000;
 /// Shorter streams are not worth a line in the history.
 const WORTH_KEEPING_S: u64 = 5;
+/// The paired devices as we last saw them.
+const PAIRED: &str = "paired-devices";
 /// One point a second, for the last two minutes.
 const HISTORY: usize = 120;
 /// Parts of a copied text sent with each round of the engine, so its figures
@@ -34,6 +36,7 @@ pub struct Point {
 }
 
 struct Stream {
+    who: String,
     last: Sample,
     controller: Controller,
     picture: PictureControl,
@@ -112,6 +115,13 @@ impl Brain {
         self.clips.take_received()
     }
 
+    /// Write something down for later. It must never stop the thing itself.
+    pub fn note(&self, at: u64, kind: Kind, who: &str, what: &str) {
+        if let Err(e) = self.store.add_event(&Event::new(at, kind, who, what)) {
+            eprintln!("What happened could not be written down: {e}");
+        }
+    }
+
     pub fn devices(&self) -> &Desk {
         &self.devices
     }
@@ -137,11 +147,25 @@ impl Brain {
         self.engine.as_deref()
     }
 
-    pub fn set_settings(&mut self, settings: Settings) -> Result<(), String> {
+    pub fn set_settings(&mut self, settings: Settings, now: u64) -> Result<(), String> {
         settings.check()?;
         self.store
             .save_settings(&settings)
             .map_err(|e| format!("The settings could not be saved: {e}"))?;
+        // The ones that change what a device can reach.
+        for (name, before, after) in [
+            ("clipboard", self.settings.share_clipboard, settings.share_clipboard),
+            ("files", self.settings.share_files, settings.share_files),
+        ] {
+            if before != after {
+                self.note(
+                    now,
+                    Kind::Setting,
+                    "",
+                    &format!("{name}-{}", if after { "on" } else { "off" }),
+                );
+            }
+        }
         self.settings = settings;
         for s in &mut self.streams {
             let now = s.controller.target_kbps();
@@ -197,23 +221,38 @@ impl Brain {
                 None
             }
             Message::Idle { at_ms } => {
-                self.end_silent(at_ms);
+                self.end_silent(at_ms, now);
                 None
             }
             Message::Sample(sample) => {
-                self.end_silent(sample.at_ms);
+                self.end_silent(sample.at_ms, now);
                 self.on_sample(sample, now)
             }
             Message::Waiting { devices } => {
+                for d in &devices {
+                    if !self.devices.waiting().iter().any(|w| w.id == d.id) {
+                        self.note(now, Kind::Asked, &self.who(d), "");
+                    }
+                }
                 self.devices.set_waiting(devices);
                 None
             }
             Message::Paired { devices } => {
+                self.compare_paired(&devices, now);
                 self.devices.set_paired(devices);
                 None
             }
             Message::Answer(answer) => {
-                self.devices.on_answer(answer);
+                let (ok, wrong) = (answer.ok, answer.why == "wrong-number");
+                // Paired and removed devices are written down from the engine's own list.
+                if let Some(asked) = self.devices.on_answer(answer) {
+                    let who = self.who(&asked.device);
+                    match asked.wish {
+                        Wish::Refuse if ok => self.note(now, Kind::Refused, &who, ""),
+                        Wish::Pair if wrong => self.note(now, Kind::WrongNumber, &who, ""),
+                        _ => {}
+                    }
+                }
                 None
             }
             Message::Clip { id, part } => {
@@ -226,14 +265,43 @@ impl Brain {
         }
     }
 
-    pub fn engine_gone(&mut self) {
+    fn who(&self, device: &hesper_engine::Device) -> String {
+        match devices::name(device, &self.network) {
+            name if name.is_empty() => device.address.map(|a| a.to_canonical().to_string()).unwrap_or_default(),
+            name => name,
+        }
+    }
+
+    /// Compared with the last list we saw, also from before a restart. So a
+    /// device that was let in without Hesper's page is noticed too.
+    fn compare_paired(&mut self, devices: &[hesper_engine::Device], now: u64) {
+        let list: Vec<(String, String)> = devices.iter().map(|d| (d.id.clone(), d.name.clone())).collect();
+        let before = self.store.kept::<Vec<(String, String)>>(PAIRED);
+        if before.as_ref() == Some(&list) {
+            return;
+        }
+        // The first time, everything would look new.
+        if let Some(before) = before {
+            for (_, name) in list.iter().filter(|(id, _)| !before.iter().any(|(b, _)| b == id)) {
+                self.note(now, Kind::Paired, name, "");
+            }
+            for (_, name) in before.iter().filter(|(id, _)| !list.iter().any(|(l, _)| l == id)) {
+                self.note(now, Kind::Removed, name, "");
+            }
+        }
+        if let Err(e) = self.store.keep(PAIRED, &list) {
+            eprintln!("The list of devices could not be saved: {e}");
+        }
+    }
+
+    pub fn engine_gone(&mut self, now: u64) {
         self.engine = None;
         self.devices = Desk::default();
         self.clips = Clips::default();
-        self.end_silent(u64::MAX);
+        self.end_silent(u64::MAX, now);
     }
 
-    fn end_silent(&mut self, at_ms: u64) {
+    fn end_silent(&mut self, at_ms: u64, now: u64) {
         let ended: Vec<_> = {
             let gone = |s: &Stream| s.last.at_ms.saturating_add(GONE_MS) < at_ms;
             let (ended, live) = std::mem::take(&mut self.streams).into_iter().partition(gone);
@@ -241,6 +309,7 @@ impl Brain {
             ended
         };
         for s in ended {
+            self.note(now, Kind::StreamEnded, &s.who, &s.meter.seconds().to_string());
             if s.meter.seconds() < WORTH_KEEPING_S || s.last.frames_sent == 0 {
                 continue;
             }
@@ -260,7 +329,12 @@ impl Brain {
             Some(i) => i,
             None => {
                 let path = find_path(&self.network, &sample);
-                self.streams.push(Stream::new(sample.clone(), cap, path, now));
+                let who = sample.peer.map_or(String::new(), |peer| {
+                    let known = self.network.device_at(peer).map(|d| d.name.clone());
+                    known.unwrap_or_else(|| peer.to_canonical().to_string())
+                });
+                self.note(now, Kind::StreamBegan, &who, "");
+                self.streams.push(Stream::new(sample.clone(), cap, path, now, who));
                 self.streams.len() - 1
             }
         };
@@ -378,7 +452,7 @@ fn totals(s: &Sample) -> Totals {
 }
 
 impl Stream {
-    fn new(first: Sample, cap: u32, path: Path, now: u64) -> Self {
+    fn new(first: Sample, cap: u32, path: Path, now: u64, who: String) -> Self {
         let mut session = Session::default();
         // The engine only reports a stream after it found and accepted a
         // paired device, so these steps are already behind us.
@@ -393,6 +467,7 @@ impl Stream {
                 .expect("the usual order is always allowed");
         }
         Self {
+            who,
             controller: Controller::new(Limits::for_session(cap)),
             picture: PictureControl::new(first.width, first.height, first.fps, first.codec),
             meter: Meter::new(totals(&first)),
@@ -569,11 +644,14 @@ mod tests {
     #[test]
     fn switched_off_means_the_chosen_bitrate() {
         let (mut b, mut f) = (brain(), Fake::new(1, 50_000.0));
-        b.set_settings(Settings {
-            adaptive: false,
-            limit_kbps: 0,
-            ..Settings::default()
-        })
+        b.set_settings(
+            Settings {
+                adaptive: false,
+                limit_kbps: 0,
+                ..Settings::default()
+            },
+            0,
+        )
         .unwrap();
         assert_eq!(f.step(&mut b), None); // Already at the Client's own value.
     }
@@ -585,10 +663,13 @@ mod tests {
         f.run(&mut b, 20);
         assert_eq!((f.s.now_fps, b.streams()[0].now_fps), (Some(30), 30));
         assert!(b.streams()[0].advice.iter().any(|a| a.what.contains("30 frames")));
-        b.set_settings(Settings {
-            adapt_frames: false,
-            ..Settings::default()
-        })
+        b.set_settings(
+            Settings {
+                adapt_frames: false,
+                ..Settings::default()
+            },
+            0,
+        )
         .unwrap();
         f.run(&mut b, 1);
         assert_eq!(f.s.now_fps, Some(60));
@@ -620,22 +701,28 @@ mod tests {
         let (mut b, mut f) = (brain(), Fake::new(1, 50_000.0));
         f.run(&mut b, 60);
         assert!(f.s.kbps > 12_000, "{}", f.s.kbps);
-        b.set_settings(Settings {
-            adaptive: true,
-            limit_kbps: 5_000,
-            ..Settings::default()
-        })
+        b.set_settings(
+            Settings {
+                adaptive: true,
+                limit_kbps: 5_000,
+                ..Settings::default()
+            },
+            0,
+        )
         .unwrap();
         f.step(&mut b);
         assert_eq!(f.s.kbps, 5_000);
         f.run(&mut b, 60);
         assert_eq!(f.s.kbps, 5_000);
         assert!(b
-            .set_settings(Settings {
-                adaptive: true,
-                limit_kbps: 3,
-                ..Settings::default()
-            })
+            .set_settings(
+                Settings {
+                    adaptive: true,
+                    limit_kbps: 3,
+                    ..Settings::default()
+                },
+                0
+            )
             .is_err());
         assert_eq!(b.settings().limit_kbps, 5_000);
     }
@@ -667,7 +754,7 @@ mod tests {
         assert_eq!((kept.len(), kept[0].started, kept[0].seconds), (1, 1_000, 9));
         // A one-second stream is not.
         Fake::new(2, 50_000.0).run(&mut b, 1);
-        b.engine_gone();
+        b.engine_gone(0);
         assert_eq!(b.store().sessions(10).unwrap().len(), 1);
     }
 
@@ -691,7 +778,7 @@ mod tests {
         b.devices_mut().refuse("a1").unwrap();
         assert_eq!(f.step(&mut b), Some(Command::Refuse { id: "a1".into() }));
         assert!(matches!(f.step(&mut b), Some(Command::Bitrate { .. })));
-        b.engine_gone();
+        b.engine_gone(0);
         assert!(b.devices().view(b.network())["waiting"].as_array().unwrap().is_empty());
     }
 
@@ -722,10 +809,13 @@ mod tests {
         b.on_message(part(1), 0);
         assert_eq!(b.take_received().as_deref(), Some("€"));
 
-        b.set_settings(Settings {
-            share_clipboard: false,
-            ..Settings::default()
-        })
+        b.set_settings(
+            Settings {
+                share_clipboard: false,
+                ..Settings::default()
+            },
+            0,
+        )
         .unwrap();
         b.on_message(part(1), 0);
         assert_eq!(b.take_received(), None);
@@ -749,6 +839,104 @@ mod tests {
             "{} {}",
             good.s.kbps,
             bad.s.kbps
+        );
+    }
+
+    fn events(b: &Brain) -> Vec<(Kind, String, String)> {
+        let list = b.store.events(100).unwrap();
+        list.into_iter().rev().map(|e| (e.kind, e.who, e.what)).collect()
+    }
+
+    fn line(kind: Kind, who: &str, what: &str) -> (Kind, String, String) {
+        (kind, who.into(), what.into())
+    }
+
+    fn device(id: &str, name: &str) -> hesper_engine::Device {
+        hesper_engine::Device {
+            id: id.into(),
+            name: name.into(),
+            address: "::ffff:192.168.1.9".parse().ok(),
+        }
+    }
+
+    #[test]
+    fn who_came_in_is_written_down() {
+        let mut b = Brain::new(Store::in_memory().unwrap());
+        let paired = |list: &[(&str, &str)]| Message::Paired {
+            devices: list.iter().map(|(id, name)| device(id, name)).collect(),
+        };
+        let answer = |ok, why: &str| {
+            Message::Answer(hesper_engine::Answer {
+                id: "w".into(),
+                ok,
+                why: why.into(),
+            })
+        };
+        // What was there before Hesper is not news.
+        b.on_message(paired(&[("1", "Old")]), 0);
+        // Asked twice in the same list: one line. Moonlight's empty name gives the address.
+        for _ in 0..2 {
+            b.on_message(
+                Message::Waiting {
+                    devices: vec![device("w", "roth")],
+                },
+                1,
+            );
+        }
+        b.devices_mut().pair("w", "0412", "Pixel").unwrap();
+        b.on_message(answer(false, "wrong-number"), 2);
+        b.devices_mut().refuse("w").unwrap();
+        b.on_message(answer(true, ""), 3);
+        // An answer nobody asked for changes nothing.
+        b.on_message(answer(true, ""), 3);
+        b.on_message(paired(&[("1", "Old"), ("2", "Pixel")]), 4);
+        // The engine restarts. The same list again is not news either.
+        b.engine_gone(5);
+        b.on_message(paired(&[("1", "Old"), ("2", "Pixel")]), 6);
+        b.on_message(paired(&[("2", "Pixel")]), 7);
+        assert_eq!(
+            events(&b),
+            [
+                line(Kind::Asked, "192.168.1.9", ""),
+                line(Kind::WrongNumber, "192.168.1.9", ""),
+                line(Kind::Refused, "192.168.1.9", ""),
+                line(Kind::Paired, "Pixel", ""),
+                line(Kind::Removed, "Old", ""),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_device_let_in_while_hesper_was_closed_is_noticed() {
+        let folder = std::env::temp_dir().join(format!("hesper-brain-{}", std::process::id()));
+        let file = folder.join("hesper.db");
+        let list = |names: &[&str]| Message::Paired {
+            devices: names.iter().map(|n| device(n, n)).collect(),
+        };
+        Brain::new(Store::open(&file).unwrap()).on_message(list(&["Mine"]), 0);
+        let mut b = Brain::new(Store::open(&file).unwrap());
+        b.on_message(list(&["Mine", "Stranger"]), 9);
+        assert_eq!(events(&b), [line(Kind::Paired, "Stranger", "")]);
+        drop(b);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn sharing_switches_are_written_down_when_they_change() {
+        let mut b = Brain::new(Store::in_memory().unwrap());
+        for share_files in [false, true, true, false] {
+            let wanted = Settings {
+                share_files,
+                ..Settings::default()
+            };
+            b.set_settings(wanted, 0).unwrap();
+        }
+        assert_eq!(
+            events(&b),
+            [
+                line(Kind::Setting, "", "files-on"),
+                line(Kind::Setting, "", "files-off")
+            ]
         );
     }
 }

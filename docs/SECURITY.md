@@ -18,22 +18,25 @@ Hesper gives full control of a computer. Treat every report as urgent.
 | Copied text reaches someone else | It travels only on an encrypted stream to a paired device, and only while sharing is on. On the PC, only the Host of an administrator can use it. Text that a password manager marks as private is not sent. No log contains copied text | Hesper |
 | A device reads or damages other files | File sharing is off until you switch it on. It gives one folder, `Downloads\Hesper`: a device can add files and get files, but not change, replace or delete one. Names from a device are cleaned, and a path never reaches the disk | Hesper Host |
 | Someone else opens the shared folder | The page listens only on this PC's Tailscale address. A device joins with an 8-digit code from Hesper's page, which works once, for 5 minutes, and ends after 5 wrong tries. After that it has its own random key, which its browser keeps. "Remove" also stops a running transfer | Hesper Host |
-| A received file does harm | Windows gets the same warning mark as for a download, where the disk can keep it. Hesper never opens a received file. It does not scan for viruses | Hesper Host |
+| A received file does harm | Windows gets the same warning mark as for a download, where the disk can keep it. Shortcuts and similar files, which Windows reads as soon as a folder is shown, get a "_" at the end of their name. Hesper never opens a received file. It does not scan for viruses | Hesper Host |
+| A device floods Hesper | Hesper's own small web server: at most 16 KB before a request is understood, 10 seconds to send it, 16 connections for each device and 64 in all | Hesper Host |
+| Another program pretends to be the engine | The Host only accepts a link that belongs to Windows or its administrators, and lets the other side identify it but not act as it | Hesper Host |
+| Someone comes in unnoticed | "What happened" on Hesper's page: devices that asked, were accepted or removed, wrong numbers, streams, files, and switched sharing. It also shows a device that was accepted outside Hesper or while Hesper was closed | Hesper Host |
 | A website reads or changes Hesper's page | It listens on 127.0.0.1 only, checks the address, and needs a random key that is new at each start | Hesper Host |
 
 ## What Hesper stores
 
-Settings and the last 500 session summaries, in `%LOCALAPPDATA%\EOSIA\Hesper\hesper.db`. No pictures, keystrokes or addresses. Devices that use the shared folder are kept there with their name, the date, and a fingerprint of their key, not the key itself. Nothing is sent anywhere.
+Settings and the last 500 session summaries, in `%LOCALAPPDATA%\EOSIA\Hesper\hesper.db`. No pictures or keystrokes. The list "What happened" has names of devices and files, and the address of a device without a known name. It keeps up to 500 lines of each kind, and you can clear it. A paired list of names is kept to notice changes. Devices that use the shared folder are kept there with their name, the date, and a fingerprint of their key, not the key itself. Nothing is sent anywhere.
 
 The problem report is made only when you ask for it, and shown before you share it. A test checks that it has no device names, addresses or account name.
 
 ## Known limits
 
 - **A program already running as you** can use the engine link, or read the page's key from the browser. If you are an administrator, that includes pairing a device of its own, without the password Sunshine's page asks for. A paired device can also use the administrator prompts that Windows shows on the screen. So check "Your devices" on Hesper's page now and then.
-- While the engine is stopped, such a program could pretend to be the engine. It could show false figures, nothing more.
+- A program with administrator rights can still pretend to be the engine, and change the list "What happened". Any program running as you can change that list too, because it is a file of yours.
 - On your home network without Tailscale, Sunshine encrypts control messages. Whether video is encrypted depends on its settings.
 - **While the clipboard is shared, a paired device sees each text you copy on the PC,** also one that you didn't mean to share. Not every password manager marks its text as private. The switch is on Hesper's page and in both apps.
 - **The page for shared files uses http, not https.** Tailscale encrypts the connection between the devices, but the browser says "Not secure". Another program on the same device could still read it.
 - **Every device you let into the shared folder sees all files in it.** It could also fill the disk, down to the last 2 GB.
-- No independent security review has been done yet.
+- No review by an outside expert has been done yet. An [internal one](test/RESULTS.md#internal-security-review-26-december-2026-1045) by a second AI reader found eight problems, all fixed.
 - Builds are not signed yet, so Windows will warn about them.

@@ -5,20 +5,21 @@ mod clips;
 mod devices;
 #[cfg(windows)]
 mod files;
+mod http;
 mod report;
 #[cfg(windows)]
 mod tray;
 mod web;
 
 use brain::Brain;
-use hesper_config::Store;
+use hesper_config::{Kind, Store};
 use hesper_device::{Awake, Pc};
 use hesper_network::{Provider, Tailscale};
 use hesper_telemetry::Level;
 use serde_json::json;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 const PORT: u16 = 47_800;
 
@@ -58,6 +59,11 @@ impl Shared {
         self.pc.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Write something down for later. Don't call it while the brain is locked.
+    pub fn note(&self, kind: Kind, who: &str, what: &str) {
+        self.brain().note(now(), kind, who, what);
+    }
+
     pub fn state(&self) -> serde_json::Value {
         let pc = self.pc().clone();
         #[cfg(windows)]
@@ -74,10 +80,16 @@ impl Shared {
             "devices": brain.devices().view(brain.network()),
             "settings": brain.settings(),
             "sessions": brain.store().sessions(20).unwrap_or_default(),
+            "events": brain.store().events(50).unwrap_or_default(),
             "advice": pc.as_ref().map(|pc| pc.advice(brain.settings().keep_awake)).unwrap_or_default(),
             "pc": pc,
         })
     }
+}
+
+/// Seconds since 1970.
+fn now() -> u64 {
+    UNIX_EPOCH.elapsed().map_or(0, |d| d.as_secs())
 }
 
 /// How the person sees Hesper: in a terminal, or as an icon next to the clock.
@@ -189,7 +201,7 @@ fn sessions() -> Result<ExitCode, String> {
 }
 
 fn serve(open_page: bool, look: Look) -> Result<ExitCode, String> {
-    let server = match tiny_http::Server::http(("127.0.0.1", PORT)) {
+    let server = match std::net::TcpListener::bind(("127.0.0.1", PORT)) {
         Ok(server) => server,
         Err(e) => {
             // Usually Hesper itself, started earlier.
@@ -211,6 +223,7 @@ fn serve(open_page: bool, look: Look) -> Result<ExitCode, String> {
     let key: String = random.iter().map(|b| format!("{b:02x}")).collect();
     let shared = Arc::new(Shared::new(open_store()?));
 
+    shared.note(Kind::Started, "", "");
     let for_engine = shared.clone();
     std::thread::spawn(move || follow_engine(&for_engine));
     let for_pc = shared.clone();
@@ -246,7 +259,7 @@ fn serve(open_page: bool, look: Look) -> Result<ExitCode, String> {
     }
     #[cfg(not(windows))]
     let _ = look;
-    web::run(&server, PORT, &key, &shared);
+    web::run(&server, PORT, &key, &shared).map_err(|e| format!("Hesper's page stopped: {e}"))?;
     Ok(ExitCode::SUCCESS)
 }
 
@@ -272,12 +285,9 @@ fn follow_engine(shared: &Shared) {
     loop {
         let result = hesper_engine::open().and_then(|link| {
             let reader = std::io::BufReader::new(link.try_clone()?);
-            hesper_engine::talk(reader, link, |message| {
-                let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                shared.brain().on_message(message, now)
-            })
+            hesper_engine::talk(reader, link, |message| shared.brain().on_message(message, now()))
         });
-        shared.brain().engine_gone();
+        shared.brain().engine_gone(now());
         if let Err(e) = result {
             // Say it once, not every second.
             if e.kind() != std::io::ErrorKind::NotFound && e.to_string() != last_problem {

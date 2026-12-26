@@ -14,8 +14,8 @@ impl Pc {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let n = COUNT.fetch_add(1, Ordering::Relaxed);
         let folder = std::env::temp_dir().join(format!("hesper-page-{}-{n}", std::process::id()));
-        let server = listen((Ipv4Addr::LOCALHOST, 0).into(), silence).unwrap();
-        let address = server.server_addr().to_ip().unwrap();
+        let server = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = server.local_addr().unwrap();
         let shared = Arc::new(Shared::new(hesper_config::Store::in_memory().unwrap()));
         let stop = Arc::new(AtomicBool::new(false));
         let open = Open {
@@ -25,7 +25,7 @@ impl Pc {
         };
         *lock(&shared.files.open) = Some(open.clone());
         let theirs = shared.clone();
-        std::thread::spawn(move || run(&server, &theirs, &open));
+        std::thread::spawn(move || run(&server, silence, &theirs, open));
         Self {
             port: address.port(),
             shared,
@@ -316,4 +316,77 @@ fn names_survive_the_address() {
     assert_eq!(decode("%"), "%");
     assert_eq!(decode("%é"), "%é");
     assert_eq!(decode("%+1"), "%+1");
+}
+
+#[test]
+fn what_a_device_does_is_written_down() {
+    let pc = Pc::new(SILENCE);
+    pc.shared.files.invite().unwrap();
+    let wrong = pc.ask("POST /api/join", "X-Hesper: 1\r\n", br#"{"code":"x"}"#);
+    assert_eq!(status(&wrong), "403");
+    let me = pc.join();
+    let id = pc.begin(&me, "a.txt", 3)["id"].clone();
+    pc.ask(&format!("PUT /api/uploads/{id}?at=0"), &me, b"abc");
+    // The device missed the answer and asks again.
+    assert_eq!(pc.begin(&me, "a.txt", 3)["done"], "a.txt");
+    pc.ask("HEAD /files/a.txt", &me, b"");
+    pc.ask("GET /files/a.txt", &me, b"");
+    pc.ask("GET /files/a.txt", &format!("{me}Range: bytes=1-\r\n"), b"");
+    pc.ask("POST /api/leave", &me, b"");
+    let events = pc.shared.brain().store().events(50).unwrap();
+    let list: Vec<_> = events.iter().rev().map(|e| (e.kind, &*e.who, &*e.what)).collect();
+    assert_eq!(
+        list,
+        [
+            (Kind::WrongCode, "Device", ""),
+            (Kind::FilesJoined, "Device", ""),
+            (Kind::FileReceived, "Device", "a.txt"),
+            (Kind::FileTaken, "Device", "a.txt"),
+            (Kind::FilesRemoved, "Device", ""),
+        ]
+    );
+    // A report to send to others must not have any of it.
+    let report = crate::report::write(&pc.shared);
+    assert!(!report.contains("a.txt"), "{report}");
+}
+
+#[test]
+fn a_promise_of_a_huge_body_costs_nothing() {
+    let pc = Pc::new(SILENCE);
+    for path in ["GET /", "POST /api/join", "PUT /api/uploads/1?at=0"] {
+        let mut s = TcpStream::connect(("127.0.0.1", pc.port)).unwrap();
+        write!(
+            s,
+            "{path} HTTP/1.1\r\nHost: evil\r\nContent-Length: 1000000000000\r\n\r\n"
+        )
+        .unwrap();
+        let mut answer = String::new();
+        let _ = s.read_to_string(&mut answer);
+        assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+    }
+    assert_eq!(status(&pc.ask("GET /", "", b"")), "200");
+}
+
+#[test]
+fn a_device_removed_while_it_asks_cannot_start_a_file() {
+    let pc = Pc::new(SILENCE);
+    let me = pc.join();
+    let id = pc.shared.files.view()["devices"][0]["id"].as_str().unwrap().to_owned();
+    let mut s = TcpStream::connect(("127.0.0.1", pc.port)).unwrap();
+    let body = r#"{"name":"late.txt","size":0,"modified":1}"#;
+    let (first, rest) = body.split_at(10);
+    write!(
+        s,
+        "POST /api/uploads HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Length: {}\r\n{me}\r\n{first}",
+        pc.port,
+        body.len()
+    )
+    .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    remove(&pc.shared, &id).unwrap();
+    s.write_all(rest.as_bytes()).unwrap();
+    let mut answer = String::new();
+    let _ = s.read_to_string(&mut answer);
+    assert!(answer.starts_with("HTTP/1.1 410"), "{answer}");
+    assert_eq!(std::fs::read_dir(&pc.folder).unwrap().count(), 0);
 }

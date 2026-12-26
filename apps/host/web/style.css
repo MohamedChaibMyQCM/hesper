@@ -62,7 +62,10 @@ th,td{padding:10px 20px 10px 0;border-bottom:1px solid var(--line)}
 .facts dd{overflow-wrap:anywhere}
 
 .buttons{margin:20px 0 10px}
-#folder{overflow-wrap:anywhere}
+#folder,#events span{overflow-wrap:anywhere}
+#events{margin:12px 0}
+#events .serious{font-weight:600}
+#events small{flex:none}
 #invitation{display:flex;gap:32px;align-items:center;background:var(--panel);border-radius:16px;padding:24px;margin:20px 0}
 #invitation .big{font-size:26px;font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;margin-bottom:10px}
 #invitation button{margin-top:14px}

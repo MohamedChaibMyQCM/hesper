@@ -49,6 +49,8 @@ pub enum Trouble {
     Gone,
     /// Go on from here instead.
     Elsewhere(u64),
+    /// The end of this file is being written. Ask again.
+    Busy,
     /// The device was removed, or a newer request took over.
     Stopped,
     Disk(io::Error),
@@ -160,10 +162,21 @@ impl Shelf {
         Ok((entry, file))
     }
 
-    /// Start receiving a file, or find the place where it stopped.
-    pub fn begin(&self, device: &str, name: &str, size: u64, modified: u64, free: u64) -> Result<Begun, Trouble> {
+    /// Start receiving a file, or find the place where it stopped. `allowed`
+    /// is asked again at the end of the queue: the device may be gone by then.
+    pub fn begin(
+        &self,
+        device: &str,
+        (name, size, modified): (&str, u64, u64),
+        free: u64,
+        allowed: impl Fn() -> bool,
+    ) -> Result<Begun, Trouble> {
         let name = clean(name).ok_or(Trouble::BadName)?;
         let mut desk = lock(&self.desk);
+        // `cancel_all` waits for this lock, so it also finds what starts here.
+        if !allowed() {
+            return Err(Trouble::Stopped);
+        }
         desk.parts.retain(|_, part| {
             let mut part = lock(part);
             let keep = part.news.elapsed() < FORGET;
@@ -191,6 +204,9 @@ impl Shelf {
         for (id, part) in &desk.parts {
             let mut part = lock(part);
             if part.device == device && part.name == name && part.size == size && part.modified == modified {
+                if part.received == size {
+                    return Err(Trouble::Busy);
+                }
                 part.turn += 1;
                 part.news = Instant::now();
                 return Ok(Begun {
@@ -223,7 +239,8 @@ impl Shelf {
             news: Instant::now(),
         };
         if size == 0 {
-            let done = part.finish(&self.folder)?;
+            drop(desk);
+            let done = part.closing().finish(&self.folder)?;
             return Ok(Begun {
                 id,
                 received: 0,
@@ -288,12 +305,11 @@ impl Shelf {
                 return Err(e.into());
             }
             if p.received == p.size {
-                let done = p.finish(&self.folder);
-                if done.is_err() {
-                    p.drop_file();
-                }
+                let last = p.closing();
                 let about = (p.name.clone(), p.size, p.modified);
                 drop(p);
+                // Can take long on a slow disk, so without any lock.
+                let done = last.finish(&self.folder);
                 let mut desk = lock(&self.desk);
                 desk.parts.remove(&id);
                 let kept_as = done?;
@@ -388,11 +404,34 @@ impl Part {
         }
     }
 
+    /// From here on only the caller has the file.
+    fn closing(&mut self) -> Closing {
+        Closing {
+            file: self.file.take(),
+            path: self.path.clone(),
+            name: self.name.clone(),
+        }
+    }
+}
+
+struct Closing {
+    file: Option<File>,
+    path: PathBuf,
+    name: String,
+}
+
+impl Closing {
     /// Give the file its name, without ever replacing another one.
-    fn finish(&mut self, folder: &Path) -> io::Result<String> {
-        let file = self.file.take().ok_or(io::ErrorKind::NotFound)?;
-        file.sync_all()?;
-        drop(file);
+    fn finish(self, folder: &Path) -> io::Result<String> {
+        let result = self.name_it(folder);
+        if result.is_err() {
+            let _ = fs::remove_file(&self.path);
+        }
+        result
+    }
+
+    fn name_it(&self, folder: &Path) -> io::Result<String> {
+        self.file.as_ref().ok_or(io::ErrorKind::NotFound)?.sync_all()?;
         // Windows then warns before it runs a program from another device, as
         // for any download. Not every kind of disk can keep this mark.
         #[cfg(windows)]
@@ -400,26 +439,21 @@ impl Part {
             format!("{}:Zone.Identifier", self.path.display()),
             "[ZoneTransfer]\r\nZoneId=3\r\n",
         );
-        for number in 1..10_000 {
+        for number in 1..1_000 {
             let name = numbered(&self.name, number);
             let target = folder.join(&name);
             // Take the name first: renaming alone would replace an existing file.
             match OpenOptions::new().write(true).create_new(true).open(&target) {
                 Ok(_) => {}
                 Err(_) if target.symlink_metadata().is_ok() => continue,
-                Err(e) => {
-                    let _ = fs::remove_file(&self.path);
-                    return Err(e);
-                }
+                Err(e) => return Err(e),
             }
             if let Err(e) = fs::rename(&self.path, &target) {
                 let _ = fs::remove_file(&target);
-                let _ = fs::remove_file(&self.path);
                 return Err(e);
             }
             return Ok(name);
         }
-        let _ = fs::remove_file(&self.path);
         Err(io::ErrorKind::AlreadyExists.into())
     }
 }
@@ -487,7 +521,7 @@ mod tests {
     fn send(s: &Shelf, name: &str, bytes: &[u8]) -> String {
         static WHEN: AtomicU32 = AtomicU32::new(1);
         let when = u64::from(WHEN.fetch_add(1, Ordering::Relaxed));
-        let b = s.begin("d", name, bytes.len() as u64, when, PLENTY).unwrap();
+        let b = s.begin("d", (name, bytes.len() as u64, when), PLENTY, || true).unwrap();
         b.done
             .unwrap_or_else(|| s.add("d", b.id, 0, &mut &*bytes, |_| true).unwrap().done.unwrap())
     }
@@ -497,7 +531,7 @@ mod tests {
         let f = Folder::new();
         let s = Shelf::open(&f.0).unwrap();
         let bytes: Vec<u8> = (0..300_000u32).map(|i| (i * 7 % 251) as u8).collect();
-        let first = s.begin("d", "a.bin", 300_000, 9, PLENTY).unwrap();
+        let first = s.begin("d", ("a.bin", 300_000, 9), PLENTY, || true).unwrap();
         let broke = s.add("d", first.id, 0, &mut Breaks(&bytes[..100_001]), |_| true);
         assert!(matches!(broke, Err(Trouble::Broke)));
         assert!(s.list().unwrap().is_empty(), "nothing unfinished is shown");
@@ -506,19 +540,22 @@ mod tests {
             s.add("d", first.id, 50, &mut &bytes[50..], |_| true),
             Err(Trouble::Elsewhere(100_001))
         ));
-        let again = s.begin("d", "a.bin", 300_000, 9, PLENTY).unwrap();
+        let again = s.begin("d", ("a.bin", 300_000, 9), PLENTY, || true).unwrap();
         assert_eq!((again.id, again.received), (first.id, 100_001));
         let end = s.add("d", again.id, 100_001, &mut &bytes[100_001..], |_| true).unwrap();
         assert_eq!(end.done.as_deref(), Some("a.bin"));
         assert_eq!(fs::read(f.0.join("a.bin")).unwrap(), bytes);
         assert!(s.arriving().is_empty());
         // The answer got lost, so the device asks again: no second copy.
-        let missed = s.begin("d", "a.bin", 300_000, 9, PLENTY).unwrap();
+        let missed = s.begin("d", ("a.bin", 300_000, 9), PLENTY, || true).unwrap();
         assert_eq!(missed.done.as_deref(), Some("a.bin"));
         assert_eq!(s.list().unwrap().len(), 1);
         // Deleted on the PC since then: it is sent again.
         fs::remove_file(f.0.join("a.bin")).unwrap();
-        assert_eq!(s.begin("d", "a.bin", 300_000, 9, PLENTY).unwrap().received, 0);
+        assert_eq!(
+            s.begin("d", ("a.bin", 300_000, 9), PLENTY, || true).unwrap().received,
+            0
+        );
     }
 
     #[test]
@@ -538,7 +575,7 @@ mod tests {
     fn more_bytes_than_announced_are_ignored() {
         let f = Folder::new();
         let s = Shelf::open(&f.0).unwrap();
-        let b = s.begin("d", "a", 3, 1, PLENTY).unwrap();
+        let b = s.begin("d", ("a", 3, 1), PLENTY, || true).unwrap();
         s.add("d", b.id, 0, &mut &b"abcdef"[..], |_| true).unwrap();
         assert_eq!(fs::read(f.0.join("a")).unwrap(), b"abc");
     }
@@ -574,13 +611,13 @@ mod tests {
     fn a_device_reaches_only_its_own_transfers() {
         let f = Folder::new();
         let s = Shelf::open(&f.0).unwrap();
-        let b = s.begin("d", "a", 3, 1, PLENTY).unwrap();
+        let b = s.begin("d", ("a", 3, 1), PLENTY, || true).unwrap();
         assert!(matches!(
             s.add("other", b.id, 0, &mut &b"abc"[..], |_| true),
             Err(Trouble::Gone)
         ));
         assert!(matches!(s.cancel("other", b.id), Err(Trouble::Gone)));
-        assert_ne!(s.begin("other", "a", 3, 1, PLENTY).unwrap().id, b.id);
+        assert_ne!(s.begin("other", ("a", 3, 1), PLENTY, || true).unwrap().id, b.id);
         s.cancel_all("d");
         assert!(matches!(
             s.add("d", b.id, 0, &mut &b"abc"[..], |_| true),
@@ -593,10 +630,10 @@ mod tests {
     fn an_old_request_cannot_write_after_a_new_one() {
         let f = Folder::new();
         let s = Shelf::open(&f.0).unwrap();
-        let b = s.begin("d", "a", 6, 1, PLENTY).unwrap();
+        let b = s.begin("d", ("a", 6, 1), PLENTY, || true).unwrap();
         // While the first request is waiting, the device starts again.
         let old = s.add("d", b.id, 0, &mut &b"XXXXXX"[..], |_| {
-            s.begin("d", "a", 6, 1, PLENTY).unwrap();
+            s.begin("d", ("a", 6, 1), PLENTY, || true).unwrap();
             true
         });
         assert!(matches!(old, Err(Trouble::Stopped)));
@@ -607,10 +644,14 @@ mod tests {
     #[test]
     fn a_number_from_before_a_restart_is_not_used_again() {
         let f = Folder::new();
-        let before = Shelf::open(&f.0).unwrap().begin("d", "a", 3, 1, PLENTY).unwrap().id;
+        let before = Shelf::open(&f.0)
+            .unwrap()
+            .begin("d", ("a", 3, 1), PLENTY, || true)
+            .unwrap()
+            .id;
         std::thread::sleep(Duration::from_millis(5));
         let s = Shelf::open(&f.0).unwrap();
-        assert!(s.begin("d", "b", 3, 1, PLENTY).unwrap().id > before);
+        assert!(s.begin("d", ("b", 3, 1), PLENTY, || true).unwrap().id > before);
         assert!(matches!(
             s.add("d", before, 0, &mut &b"abc"[..], |_| true),
             Err(Trouble::Gone)
@@ -621,14 +662,26 @@ mod tests {
     fn a_full_disk_and_a_flood_are_refused() {
         let f = Folder::new();
         let s = Shelf::open(&f.0).unwrap();
-        assert!(matches!(s.begin("d", "a", 11, 1, SPARE + 10), Err(Trouble::NoRoom)));
-        assert!(matches!(s.begin("d", "a", u64::MAX, 1, SPARE), Err(Trouble::NoRoom)));
-        s.begin("d", "a", 6, 1, SPARE + 10).unwrap();
-        assert!(matches!(s.begin("d", "b", 6, 1, SPARE + 10), Err(Trouble::NoRoom)));
+        assert!(matches!(
+            s.begin("d", ("a", 11, 1), SPARE + 10, || true),
+            Err(Trouble::NoRoom)
+        ));
+        assert!(matches!(
+            s.begin("d", ("a", u64::MAX, 1), SPARE, || true),
+            Err(Trouble::NoRoom)
+        ));
+        s.begin("d", ("a", 6, 1), SPARE + 10, || true).unwrap();
+        assert!(matches!(
+            s.begin("d", ("b", 6, 1), SPARE + 10, || true),
+            Err(Trouble::NoRoom)
+        ));
         for i in 1..MOST {
-            s.begin("d", &format!("{i}"), 1, 1, PLENTY).unwrap();
+            s.begin("d", (&format!("{i}"), 1, 1), PLENTY, || true).unwrap();
         }
-        assert!(matches!(s.begin("d", "one more", 1, 1, PLENTY), Err(Trouble::TooMany)));
+        assert!(matches!(
+            s.begin("d", ("one more", 1, 1), PLENTY, || true),
+            Err(Trouble::TooMany)
+        ));
         drop(s);
         assert_eq!(fs::read_dir(&f.0).unwrap().count(), 0, "nothing unfinished stays");
     }

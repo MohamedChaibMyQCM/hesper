@@ -260,6 +260,41 @@ function showSessions(list) {
   }));
 }
 
+const EVENTS = {
+  started: () => 'Hesper started',
+  asked: e => `${e.who} asked to connect`,
+  paired: e => `${e.who} was accepted as a new device`,
+  'wrong-number': e => `Wrong number for ${e.who}`,
+  refused: e => `${e.who} was refused`,
+  removed: e => `${e.who} was removed`,
+  'stream-began': e => `${e.who} started a stream`,
+  'stream-ended': e => `The stream to ${e.who} ended after ${length(+e.what)}`,
+  'wrong-code': e => `${e.who} typed a wrong code for shared files`,
+  'files-joined': e => `${e.who} can now use the shared folder`,
+  'files-removed': e => `${e.who} can no longer use the shared folder`,
+  'file-received': e => `${e.who} sent ${e.what}`,
+  'file-taken': e => `${e.who} got ${e.what}`,
+  setting: e => ({ 'files-on': 'File sharing was switched on', 'files-off': 'File sharing was switched off', 'clipboard-on': 'Clipboard sharing was switched on', 'clipboard-off': 'Clipboard sharing was switched off' }[e.what]),
+  cleared: () => 'This list was cleared',
+};
+const SERIOUS = ['paired', 'wrong-number', 'wrong-code'];
+let allEvents = false;
+
+function showEvents(events) {
+  $('clear-events').hidden = !events.length;
+  $('more-events').hidden = allEvents || events.length <= 6;
+  list('events', allEvents ? events : events.slice(0, 6), e => {
+    const li = document.createElement('li');
+    const what = document.createElement('span');
+    const when = document.createElement('small');
+    what.textContent = EVENTS[e.kind]?.({ ...e, who: e.who || 'A device' }) ?? e.kind;
+    what.classList.toggle('serious', SERIOUS.includes(e.kind));
+    when.textContent = new Date(e.at * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    li.append(what, when);
+    return li;
+  });
+}
+
 function showPc(state) {
   if (!state.pc) return;
   const { pc, network } = state;
@@ -332,6 +367,7 @@ function show(state, upToDate) {
   if (upToDate) showSettings(state.settings);
   showFiles(state.files);
   showSessions(state.sessions);
+  showEvents(state.events);
   showPc(state);
 }
 
@@ -381,6 +417,16 @@ $('copy').addEventListener('click', async () => {
 $('clear').addEventListener('click', async () => {
   if (!confirm('Clear the session history? This cannot be undone.')) return;
   await ask('/api/sessions', 'DELETE').catch(() => {});
+  look();
+});
+
+$('more-events').addEventListener('click', () => {
+  allEvents = true;
+  look();
+});
+$('clear-events').addEventListener('click', async () => {
+  if (!confirm('Clear this list? This cannot be undone.')) return;
+  await ask('/api/events', 'DELETE').catch(() => {});
   look();
 });
 

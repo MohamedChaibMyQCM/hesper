@@ -4,13 +4,16 @@
 //! request needs a random key, and the address must be exactly ours (which
 //! stops a website that points its own name at 127.0.0.1).
 
+use crate::http::{self, Limits, Reply, Request};
 use crate::Shared;
 use hesper_config::Settings;
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::json;
 use std::io::Read;
-use tiny_http::{Header, Method, Request, Response, Server};
+use std::net::TcpListener;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 const MAX_BODY: u64 = 4 * 1024;
 
@@ -29,21 +32,18 @@ impl Page {
     pub const FONT: (&[u8], &str) = (FONT, "font/woff2");
 }
 
-pub type Reply = Response<std::io::Cursor<Vec<u8>>>;
+const LIMITS: Limits = Limits {
+    connections: 32,
+    each: 32,
+    silence: std::time::Duration::from_secs(30),
+};
 
-pub fn run(server: &Server, port: u16, key: &str, shared: &Shared) {
-    for mut request in server.incoming_requests() {
-        let reply = answer(&mut request, port, key, shared);
-        let _ = request.respond(reply); // The page may already be closed.
-    }
-}
-
-pub fn header<'a>(request: &'a Request, name: &'static str) -> &'a str {
-    request
-        .headers()
-        .iter()
-        .find(|h| h.field.equiv(name))
-        .map_or("", |h| h.value.as_str())
+pub fn run(listener: &TcpListener, port: u16, key: &str, shared: &Arc<Shared>) -> std::io::Result<()> {
+    let (key, shared) = (key.to_owned(), shared.clone());
+    http::run(listener, LIMITS, &AtomicBool::new(false), move |mut request| {
+        let reply = answer(&mut request, port, &key, &shared);
+        request.answer(&reply);
+    })
 }
 
 /// Compare without revealing how many characters were right.
@@ -52,41 +52,39 @@ pub fn same(a: &str, b: &str) -> bool {
 }
 
 fn answer(request: &mut Request, port: u16, key: &str, shared: &Shared) -> Reply {
-    if header(request, "Host") != format!("127.0.0.1:{port}") {
+    if request.header("Host") != format!("127.0.0.1:{port}") {
         return problem(403, "Wrong address.");
     }
     let path = request.url().split('?').next().unwrap_or("").to_owned();
     if !path.starts_with("/api/") {
         return match (request.method(), path.as_str()) {
-            (Method::Get, "/") => answer_with(PAGE.as_bytes(), "text/html; charset=utf-8"),
-            (Method::Get, "/style.css") => answer_with(Page::STYLE.0, Page::STYLE.1),
-            (Method::Get, "/app.js") => answer_with(SCRIPT.as_bytes(), "text/javascript; charset=utf-8"),
-            (Method::Get, "/icon.svg") => answer_with(Page::ICON.0, Page::ICON.1),
-            (Method::Get, "/hanken.woff2") => answer_with(Page::FONT.0, Page::FONT.1),
+            ("GET", "/") => answer_with(PAGE.as_bytes(), "text/html; charset=utf-8"),
+            ("GET", "/style.css") => answer_with(Page::STYLE.0, Page::STYLE.1),
+            ("GET", "/app.js") => answer_with(SCRIPT.as_bytes(), "text/javascript; charset=utf-8"),
+            ("GET", "/icon.svg") => answer_with(Page::ICON.0, Page::ICON.1),
+            ("GET", "/hanken.woff2") => answer_with(Page::FONT.0, Page::FONT.1),
             _ => problem(404, "Not found."),
         };
     }
-    if !same(header(request, "Authorization"), &format!("Bearer {key}")) {
+    if !same(request.header("Authorization"), &format!("Bearer {key}")) {
         return problem(401, "Open Hesper again from this PC.");
     }
-    match (request.method().clone(), path.as_str()) {
-        (Method::Get, "/api/state") => json(200, &shared.state()),
-        (Method::Get, "/api/report") => {
-            answer_with(crate::report::write(shared).as_bytes(), "text/plain; charset=utf-8")
-        }
-        (Method::Put, "/api/settings") => match read_json::<Settings>(request) {
-            Some(settings) => done(shared.brain().set_settings(settings)),
+    match (request.method().to_owned().as_str(), path.as_str()) {
+        ("GET", "/api/state") => json(200, &shared.state()),
+        ("GET", "/api/report") => answer_with(crate::report::write(shared).as_bytes(), "text/plain; charset=utf-8"),
+        ("PUT", "/api/settings") => match read_json::<Settings>(request) {
+            Some(settings) => done(shared.brain().set_settings(settings, crate::now())),
             None => problem(400, "Those settings could not be read."),
         },
         // The engine does the work. What came of it is in the state, a moment later.
-        (Method::Post, "/api/devices") => match read_json::<AboutDevice>(request) {
+        ("POST", "/api/devices") => match read_json::<AboutDevice>(request) {
             Some(AboutDevice::Pair { id, pin, name }) => done(shared.brain().devices_mut().pair(&id, &pin, &name)),
             Some(AboutDevice::Refuse { id }) => done(shared.brain().devices_mut().refuse(&id)),
             Some(AboutDevice::Forget { id }) => done(shared.brain().devices_mut().forget(&id)),
             None => problem(400, "That request could not be read."),
         },
         #[cfg(windows)]
-        (Method::Post, "/api/files") => match read_json::<AboutFiles>(request) {
+        ("POST", "/api/files") => match read_json::<AboutFiles>(request) {
             Some(AboutFiles::Invite) => done(shared.files.invite()),
             Some(AboutFiles::Close) => {
                 shared.files.stop_inviting();
@@ -96,9 +94,13 @@ fn answer(request: &mut Request, port: u16, key: &str, shared: &Shared) -> Reply
             Some(AboutFiles::Remove { id }) => done(crate::files::remove(shared, &id)),
             None => problem(400, "That request could not be read."),
         },
-        (Method::Delete, "/api/sessions") => match shared.brain().store().clear_sessions() {
+        ("DELETE", "/api/sessions") => match shared.brain().store().clear_sessions() {
             Ok(()) => json(200, &json!({ "ok": true })),
             Err(e) => problem(500, &format!("The history could not be cleared: {e}")),
+        },
+        ("DELETE", "/api/events") => match shared.brain().store().clear_events(crate::now()) {
+            Ok(()) => json(200, &json!({ "ok": true })),
+            Err(e) => problem(500, &format!("The list could not be cleared: {e}")),
         },
         _ => problem(404, "Not found."),
     }
@@ -124,7 +126,7 @@ enum AboutFiles {
 
 pub fn read_json<T: DeserializeOwned>(request: &mut Request) -> Option<T> {
     let mut body = Vec::new();
-    request.as_reader().take(MAX_BODY).read_to_end(&mut body).ok()?;
+    request.body().take(MAX_BODY).read_to_end(&mut body).ok()?;
     // Only a JSON object: serde would also read `[]` as "all defaults".
     let object: serde_json::Map<_, _> = serde_json::from_slice(&body).ok()?;
     serde_json::from_value(object.into()).ok()
@@ -138,22 +140,19 @@ fn done(result: Result<(), String>) -> Reply {
 }
 
 pub fn answer_with(body: &[u8], kind: &str) -> Reply {
-    with_headers(Response::from_data(body), kind)
+    with_headers(200, body.to_vec(), kind)
 }
 
 pub fn json(status: u16, value: &serde_json::Value) -> Reply {
-    with_headers(
-        Response::from_data(value.to_string()).with_status_code(status),
-        "application/json",
-    )
+    with_headers(status, value.to_string().into_bytes(), "application/json")
 }
 
 pub fn problem(status: u16, why: &str) -> Reply {
     json(status, &json!({ "error": why }))
 }
 
-fn with_headers(mut reply: Reply, kind: &str) -> Reply {
-    for (name, value) in [
+fn with_headers(status: u16, body: Vec<u8>, kind: &str) -> Reply {
+    let headers = [
         ("Content-Type", kind),
         ("Cache-Control", "no-store"),
         ("X-Content-Type-Options", "nosniff"),
@@ -162,10 +161,12 @@ fn with_headers(mut reply: Reply, kind: &str) -> Reply {
             "Content-Security-Policy",
             "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         ),
-    ] {
-        reply.add_header(Header::from_bytes(name, value).expect("fixed header names and values are valid"));
+    ];
+    Reply {
+        status,
+        headers: headers.map(|(name, value)| (name, value.to_owned())).to_vec(),
+        body,
     }
-    reply
 }
 
 #[cfg(test)]
@@ -173,11 +174,10 @@ mod tests {
     use super::*;
     use std::io::Write;
     use std::net::TcpStream;
-    use std::sync::Arc;
 
     fn start() -> (u16, Arc<Shared>) {
-        let server = Server::http("127.0.0.1:0").unwrap();
-        let port = server.server_addr().to_ip().unwrap().port();
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = server.local_addr().unwrap().port();
         let shared = Arc::new(Shared::new(hesper_config::Store::in_memory().unwrap()));
         let theirs = shared.clone();
         std::thread::spawn(move || run(&server, port, "secret", &theirs));

@@ -217,7 +217,7 @@ def main():
         if a.wsl:
             running.append(subprocess.Popen([a.host.parent / "examples" / "link_to_wsl.exe", a.wsl, LINK],
                                             stdout=subprocess.DEVNULL, stderr=engine_out))
-        env = {**os.environ, "LOCALAPPDATA": str(work)}  # Keep the test out of the real history.
+        env = {**os.environ, "LOCALAPPDATA": str(work), "HESPER_TEST_ENGINE": "1"}  # Keep the test out of the real history.
         host = subprocess.Popen([a.host, "--no-open"], stdout=subprocess.PIPE, text=True, env=env)
         running.append(host)
         host.stdout.readline()

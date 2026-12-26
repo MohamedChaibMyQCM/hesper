@@ -117,7 +117,7 @@ def main():
             f"log_path = {w}/engine.log\npkey = {w}/server.key\ncert = {w}/server.pem\nmin_log_level = debug\n"
             "stream_audio = disabled\ninstall_steam_audio_drivers = disabled\nsystem_tray = disabled\nupnp = disabled\n")
         running.append(subprocess.Popen([a.engine / "sunshine.exe", work / "engine.conf"], cwd=a.engine, stdout=out, stderr=out))
-        env = {**os.environ, "LOCALAPPDATA": str(work)}  # Keep the test out of the real history.
+        env = {**os.environ, "LOCALAPPDATA": str(work), "HESPER_TEST_ENGINE": "1"}  # Keep the test out of the real history.
         host = subprocess.Popen([a.host, "--no-open"], stdout=subprocess.PIPE, text=True, env=env)
         running.append(host)
         host.stdout.readline()

@@ -96,7 +96,67 @@ impl Store {
                  COMMIT;",
             )?;
         }
+        if version < 3 {
+            db.execute_batch(
+                "BEGIN;
+                 CREATE TABLE events (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, who TEXT NOT NULL, what TEXT NOT NULL);
+                 PRAGMA user_version = 3;
+                 COMMIT;",
+            )?;
+        }
         Ok(Self { db })
+    }
+
+    /// Write down that something happened. The same thing again within ten
+    /// minutes is not a new line.
+    pub fn add_event(&self, e: &Event) -> Result<(), Error> {
+        let kind = e.kind.word();
+        let again: bool = self.db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM events WHERE kind = ?1 AND who = ?2 AND what = ?3 AND at BETWEEN ?4 - 600 AND ?4)",
+            params![kind, e.who, e.what, e.at as i64],
+            |r| r.get(0),
+        )?;
+        if again && e.kind.may_repeat() {
+            return Ok(());
+        }
+        self.db.execute(
+            "INSERT INTO events (at, kind, who, what) VALUES (?1, ?2, ?3, ?4)",
+            params![e.at as i64, kind, e.who, e.what],
+        )?;
+        // For each kind, so a device that sends a thousand files can't push out
+        // the line that says it was let in.
+        self.db.execute(
+            "DELETE FROM events WHERE kind = ?1 AND id NOT IN (SELECT id FROM events WHERE kind = ?1 ORDER BY id DESC LIMIT ?2)",
+            params![kind, KEEP],
+        )?;
+        Ok(())
+    }
+
+    /// Newest first.
+    pub fn events(&self, count: u32) -> Result<Vec<Event>, Error> {
+        let mut q = self
+            .db
+            .prepare("SELECT at, kind, who, what FROM events ORDER BY id DESC LIMIT ?1")?;
+        let rows = q.query_map([count], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get(2)?, r.get(3)?))
+        })?;
+        Ok(rows
+            .flatten()
+            .filter_map(|(at, kind, who, what)| {
+                Some(Event {
+                    at: at as u64,
+                    kind: Kind::from_word(&kind)?,
+                    who,
+                    what,
+                })
+            })
+            .collect())
+    }
+
+    /// Leaves one line that says so.
+    pub fn clear_events(&self, at: u64) -> Result<(), Error> {
+        self.db.execute("DELETE FROM events", [])?;
+        self.add_event(&Event::new(at, Kind::Cleared, "", ""))
     }
 
     /// Anything else that must survive a restart.
@@ -166,9 +226,111 @@ fn to_json<T: Serialize>(value: &T) -> Result<String, Error> {
     serde_json::to_string(value).map_err(|e| Error::ToSqlConversionFailure(Box::new(e)))
 }
 
+/// Something worth knowing later: who came in, and what they did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Event {
+    /// Seconds since 1970.
+    pub at: u64,
+    pub kind: Kind,
+    /// Name of a device, or its address when it has no known name.
+    pub who: String,
+    pub what: String,
+}
+
+impl Event {
+    pub fn new(at: u64, kind: Kind, who: &str, what: &str) -> Self {
+        Self {
+            at,
+            kind,
+            who: who.into(),
+            what: what.into(),
+        }
+    }
+}
+
+macro_rules! kinds {
+    ($($name:ident = $word:literal),* $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+        pub enum Kind { $(#[serde(rename = $word)] $name),* }
+
+        impl Kind {
+            fn word(self) -> &'static str {
+                match self { $(Self::$name => $word),* }
+            }
+
+            fn from_word(word: &str) -> Option<Self> {
+                match word { $($word => Some(Self::$name),)* _ => None }
+            }
+
+            #[cfg(test)]
+            const ALL: &[Self] = &[$(Self::$name),*];
+        }
+    };
+}
+
+kinds! {
+    Started = "started",
+    Asked = "asked",
+    Paired = "paired",
+    WrongNumber = "wrong-number",
+    Refused = "refused",
+    Removed = "removed",
+    StreamBegan = "stream-began",
+    StreamEnded = "stream-ended",
+    WrongCode = "wrong-code",
+    FilesJoined = "files-joined",
+    FilesRemoved = "files-removed",
+    FileReceived = "file-received",
+    FileTaken = "file-taken",
+    Setting = "setting",
+    Cleared = "cleared",
+}
+
+impl Kind {
+    /// Things a device can cause again and again without being let in, or that
+    /// a browser asks for in several parts.
+    fn may_repeat(self) -> bool {
+        matches!(self, Self::Asked | Self::FileTaken)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn events_are_kept_and_one_kind_cannot_push_out_another() {
+        let s = Store::in_memory().unwrap();
+        for (i, kind) in Kind::ALL.iter().enumerate() {
+            s.add_event(&Event::new(i as u64, *kind, "Pixel", "x")).unwrap();
+        }
+        let all = s.events(100).unwrap();
+        assert_eq!(all.len(), Kind::ALL.len());
+        assert!(all.iter().rev().map(|e| e.kind).eq(Kind::ALL.iter().copied()));
+
+        for i in 0..KEEP + 20 {
+            s.add_event(&Event::new(100, Kind::FileReceived, "Pixel", &format!("{i}.jpg")))
+                .unwrap();
+        }
+        let all = s.events(5_000).unwrap();
+        assert_eq!(all.len(), KEEP as usize + Kind::ALL.len() - 1);
+        assert!(all.iter().any(|e| e.kind == Kind::Paired));
+
+        s.clear_events(200).unwrap();
+        assert_eq!(s.events(10).unwrap(), [Event::new(200, Kind::Cleared, "", "")]);
+    }
+
+    #[test]
+    fn asking_again_is_one_line_but_wrong_numbers_are_counted() {
+        let s = Store::in_memory().unwrap();
+        for at in [1_000, 1_005, 1_599, 1_601, 9_000] {
+            s.add_event(&Event::new(at, Kind::Asked, "Pixel", "")).unwrap();
+            s.add_event(&Event::new(at, Kind::WrongNumber, "Pixel", "")).unwrap();
+        }
+        let all = s.events(100).unwrap();
+        let count = |kind| all.iter().filter(|e| e.kind == kind).count();
+        assert_eq!((count(Kind::Asked), count(Kind::WrongNumber)), (3, 5));
+    }
 
     fn session(started: u64) -> Summary {
         serde_json::from_value(serde_json::json!({

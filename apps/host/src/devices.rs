@@ -10,14 +10,27 @@ const MAX_NAME: usize = 128;
 /// Moonlight gives this name for every device.
 const NO_NAME: &str = "roth";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wish {
+    Pair,
+    Refuse,
+    Forget,
+}
+
+/// What the person at this PC asked the engine to do.
+pub struct Asked {
+    pub wish: Wish,
+    pub device: Device,
+}
+
 #[derive(Default)]
 pub struct Desk {
     waiting: Vec<Device>,
     /// Nothing until the engine tells: an older one never does.
     paired: Option<Vec<Device>>,
     to_send: VecDeque<Command>,
-    /// The device an answer is expected for.
-    asked: Option<String>,
+    /// What an answer is expected for.
+    asked: Option<Asked>,
     answer: Option<Answer>,
 }
 
@@ -30,11 +43,15 @@ impl Desk {
         self.paired = Some(devices);
     }
 
-    pub fn on_answer(&mut self, answer: Answer) {
-        if self.asked.as_ref() == Some(&answer.id) {
-            self.asked = None;
-        }
+    pub fn waiting(&self) -> &[Device] {
+        &self.waiting
+    }
+
+    /// Gives back what was asked, when this answers it.
+    pub fn on_answer(&mut self, answer: Answer) -> Option<Asked> {
+        let asked = self.asked.take_if(|a| a.device.id == answer.id);
         self.answer = Some(answer);
+        asked
     }
 
     pub fn next_command(&mut self) -> Option<Command> {
@@ -58,7 +75,7 @@ impl Desk {
         if name.is_empty() || name.len() > MAX_NAME || name.chars().any(char::is_control) {
             return Err("Give the device a shorter, simple name.".into());
         }
-        self.ask_about_waiting(id)?;
+        self.ask_about_waiting(id, Wish::Pair)?;
         self.to_send.push_back(Command::Pair {
             id: id.into(),
             pin: pin.into(),
@@ -69,33 +86,33 @@ impl Desk {
 
     /// Turn a waiting device away.
     pub fn refuse(&mut self, id: &str) -> Result<(), String> {
-        self.ask_about_waiting(id)?;
+        self.ask_about_waiting(id, Wish::Refuse)?;
         self.to_send.push_back(Command::Refuse { id: id.into() });
         Ok(())
     }
 
     /// Remove a paired device. The engine also ends its stream.
     pub fn forget(&mut self, id: &str) -> Result<(), String> {
-        if !self.paired.iter().flatten().any(|d| d.id == id) {
+        let Some(device) = self.paired.iter().flatten().find(|d| d.id == id).cloned() else {
             return Err("That device is already removed.".into());
-        }
-        self.ask(id)?;
+        };
+        self.ask(device, Wish::Forget)?;
         self.to_send.push_back(Command::Forget { id: id.into() });
         Ok(())
     }
 
-    fn ask_about_waiting(&mut self, id: &str) -> Result<(), String> {
-        if !self.waiting.iter().any(|d| d.id == id) {
+    fn ask_about_waiting(&mut self, id: &str, wish: Wish) -> Result<(), String> {
+        let Some(device) = self.waiting.iter().find(|d| d.id == id).cloned() else {
             return Err("That device stopped waiting. Start again on the device.".into());
-        }
-        self.ask(id)
+        };
+        self.ask(device, wish)
     }
 
-    fn ask(&mut self, id: &str) -> Result<(), String> {
+    fn ask(&mut self, device: Device, wish: Wish) -> Result<(), String> {
         if self.asked.is_some() {
             return Err("Hesper is still busy with the last device. Try again in a moment.".into());
         }
-        self.asked = Some(id.into());
+        self.asked = Some(Asked { wish, device });
         self.answer = None;
         Ok(())
     }
@@ -115,14 +132,14 @@ impl Desk {
         json!({
             "waiting": waiting,
             "paired": paired,
-            "asked": self.asked,
+            "asked": self.asked.as_ref().map(|a| &a.device.id),
             "answer": self.answer.as_ref().map(|a| json!({ "id": a.id, "ok": a.ok, "what": explain(a) })),
         })
     }
 }
 
 /// The name in the private network is the one its owner chose.
-fn name(device: &Device, network: &Network) -> String {
+pub fn name(device: &Device, network: &Network) -> String {
     let address = device.address.map(|a| a.to_canonical());
     let known = network
         .devices

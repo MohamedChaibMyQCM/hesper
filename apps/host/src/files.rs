@@ -4,8 +4,10 @@
 //! Tailscale encrypts everything. A device joins once, with a code from
 //! Hesper's page on this PC.
 
-use crate::web::{answer_with, header, json, problem, read_json, same, Page};
+use crate::http::{self, Limits, Reply, Request};
+use crate::web::{answer_with, json, problem, read_json, same, Page};
 use crate::Shared;
+use hesper_config::Kind;
 use hesper_device::folders;
 use hesper_files::{Access, Device, Joined, Known, Shelf, Trouble};
 use hesper_network::Status;
@@ -15,17 +17,17 @@ use serde_json::{json, Value};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
+use std::time::{Duration, Instant};
 
 pub const PORT: u16 = 47_801;
 /// A device that says nothing for this long has lost its connection.
 const SILENCE: Duration = Duration::from_secs(30);
-const MOST_REQUESTS: usize = 32;
+const CONNECTIONS: usize = 64;
+const EACH: usize = 16;
 /// Largest piece of a file in one request.
-const PIECE: usize = 16 << 20;
+const PIECE: u64 = 16 << 20;
 const KNOWN: &str = "file-devices";
 const COOKIE: &str = "hesper-files";
 
@@ -41,6 +43,9 @@ pub struct Files {
     access: Mutex<Access>,
     open: Mutex<Option<Open>>,
     problem: Mutex<Option<String>>,
+    /// Held from copying the list of devices until it is saved, so that an
+    /// older list can't be saved last and bring a removed device back.
+    saving: Mutex<()>,
     pace: Pace,
 }
 
@@ -62,12 +67,15 @@ impl Files {
             access: Mutex::new(Access::new(known)),
             open: Mutex::new(None),
             problem: Mutex::new(None),
+            saving: Mutex::new(()),
             pace: Pace::default(),
         }
     }
 
     pub fn view(&self) -> Value {
         let open = lock(&self.open).clone();
+        // Before `access`, so a slow disk can't keep devices waiting.
+        let arriving = open.as_ref().map(|o| o.shelf.arriving()).unwrap_or_default();
         let access = lock(&self.access);
         let names = access.known();
         let name = |id: &str| names.iter().find(|k| k.id == id).map_or("", |k| &k.name).to_owned();
@@ -81,7 +89,7 @@ impl Files {
                 "seconds": seconds,
                 "qr": picture(&format!("http://{}/#{code}", o.address)),
             })),
-            "arriving": open.as_ref().map(|o| o.shelf.arriving()).unwrap_or_default().into_iter().map(|p| json!({
+            "arriving": arriving.into_iter().map(|p| json!({
                 "from": name(&p.device), "name": p.name, "size": p.size, "received": p.received,
             })).collect::<Vec<_>>(),
         })
@@ -110,9 +118,12 @@ impl Files {
 
 pub fn remove(shared: &Shared, id: &str) -> Result<(), String> {
     let files = &shared.files;
+    let known = lock(&files.access).known();
     if !lock(&files.access).remove(id) {
         return Err("That device is already removed.".into());
     }
+    let name = known.iter().find(|k| k.id == id).map_or("", |k| &k.name);
+    shared.note(Kind::FilesRemoved, name, "");
     if let Some(open) = lock(&files.open).clone() {
         open.shelf.cancel_all(id);
     }
@@ -120,6 +131,7 @@ pub fn remove(shared: &Shared, id: &str) -> Result<(), String> {
 }
 
 fn keep(shared: &Shared) -> Result<(), String> {
+    let _saving = lock(&shared.files.saving);
     let known = lock(&shared.files.access).known();
     let kept = shared.brain().store().keep(KNOWN, &known);
     kept.map_err(|e| format!("The list of devices could not be saved: {e}"))
@@ -131,7 +143,7 @@ pub fn known(store: &hesper_config::Store) -> Vec<Known> {
 
 /// Open and close the page as the settings and the network ask.
 pub fn follow(shared: &Arc<Shared>) {
-    let mut open: Option<(SocketAddr, Arc<Server>, Arc<AtomicBool>)> = None;
+    let mut open: Option<Started> = None;
     loop {
         let (wanted, kbps) = {
             let brain = shared.brain();
@@ -150,9 +162,8 @@ pub fn follow(shared: &Arc<Shared>) {
             None => (None, None),
         };
         if open.as_ref().map(|o| o.0) != address {
-            if let Some((_, server, stop)) = open.take() {
+            if let Some((_, stop)) = open.take() {
                 stop.store(true, Ordering::Relaxed);
-                server.unblock();
                 *lock(&shared.files.open) = None;
                 shared.files.stop_inviting();
             }
@@ -189,57 +200,34 @@ fn folder() -> Option<PathBuf> {
     }
 }
 
-type Started = (SocketAddr, Arc<Server>, Arc<AtomicBool>);
+type Started = (SocketAddr, Arc<AtomicBool>);
 
 fn start(shared: &Arc<Shared>, address: SocketAddr) -> Result<Started, String> {
     let folder = folder().ok_or("Windows did not say where the Downloads folder is.")?;
     let shelf = Shelf::open(&folder).map_err(|e| format!("Hesper can't use {}: {e}", folder.display()))?;
-    let server = listen(address, SILENCE).map_err(|e| format!("Port {PORT} can't be used: {e}"))?;
-    let (server, stop) = (Arc::new(server), Arc::new(AtomicBool::new(false)));
+    let listener = TcpListener::bind(address).map_err(|e| format!("Port {PORT} can't be used: {e}"))?;
+    let stop = Arc::new(AtomicBool::new(false));
     let open = Open {
         shelf: Arc::new(shelf),
         address,
         stop: stop.clone(),
     };
     *lock(&shared.files.open) = Some(open.clone());
-    let (theirs, shared) = (server.clone(), shared.clone());
-    std::thread::spawn(move || run(&theirs, &shared, &open));
-    Ok((address, server, stop))
+    let shared = shared.clone();
+    std::thread::spawn(move || run(&listener, SILENCE, &shared, open));
+    Ok((address, stop))
 }
 
-fn listen(address: SocketAddr, silence: Duration) -> io::Result<Server> {
-    let listener = TcpListener::bind(address)?;
-    // Each connection inherits these, so one that died is noticed.
-    let socket = socket2::SockRef::from(&listener);
-    socket.set_read_timeout(Some(silence))?;
-    socket.set_write_timeout(Some(silence))?;
-    Server::from_listener(listener, None).map_err(io::Error::other)
-}
-
-fn run(server: &Server, shared: &Arc<Shared>, open: &Open) {
-    let busy = Arc::new(AtomicUsize::new(0));
-    // `unblock` wakes this up once. The timeout is there in case it came too early.
-    while !open.stop.load(Ordering::Relaxed) {
-        let Ok(Some(request)) = server.recv_timeout(Duration::from_secs(1)) else {
-            continue;
-        };
-        // Count first, so that two at once can't both be the last.
-        if busy.fetch_add(1, Ordering::Relaxed) >= MOST_REQUESTS {
-            busy.fetch_sub(1, Ordering::Relaxed);
-            let _ = request.respond(problem(503, "Too much at once. Try again in a moment."));
-            continue;
-        }
-        let (shared, open, busy) = (shared.clone(), open.clone(), busy.clone());
-        std::thread::spawn(move || {
-            struct Done(Arc<AtomicUsize>);
-            impl Drop for Done {
-                fn drop(&mut self) {
-                    self.0.fetch_sub(1, Ordering::Relaxed);
-                }
-            }
-            let _done = Done(busy);
-            serve(request, &shared, &open);
-        });
+fn run(listener: &TcpListener, silence: Duration, shared: &Arc<Shared>, open: Open) {
+    let limits = Limits {
+        connections: CONNECTIONS,
+        each: EACH,
+        silence,
+    };
+    let (shared, stop) = (shared.clone(), open.stop.clone());
+    let result = http::run(listener, limits, &stop, move |request| serve(request, &shared, &open));
+    if let Err(e) = result {
+        eprintln!("The page for shared files stopped: {e}");
     }
 }
 
@@ -257,53 +245,53 @@ struct Begin {
 
 fn serve(mut request: Request, shared: &Shared, open: &Open) {
     // Exactly our address: a website can't point its own name at this PC.
-    if header(&request, "Host") != open.address.to_string() {
-        let _ = request.respond(problem(403, "Wrong address."));
+    if request.header("Host") != open.address.to_string() {
+        request.answer(&problem(403, "Wrong address."));
         return;
     }
-    let from = request.remote_addr().map(|a| a.ip().to_canonical());
-    if !from.is_some_and(|ip| ip.is_loopback() || hesper_network::is_tailscale(ip)) {
-        let _ = request.respond(problem(403, "Only for devices in your private network."));
+    let from = request.from();
+    if !(from.is_loopback() || hesper_network::is_tailscale(from)) {
+        request.answer(&problem(403, "Only for devices in your private network."));
         return;
     }
     let url = request.url().to_owned();
     let (path, query) = url.split_once('?').unwrap_or((&url, ""));
-    let method = request.method().clone();
-    let public = match (&method, path) {
-        (Method::Get, "/") => Some((PAGE.as_bytes(), "text/html; charset=utf-8")),
-        (Method::Get, "/files.js") => Some((SCRIPT.as_bytes(), "text/javascript; charset=utf-8")),
-        (Method::Get, "/files.css") => Some((STYLE.as_bytes(), "text/css; charset=utf-8")),
-        (Method::Get, "/style.css") => Some(Page::STYLE),
-        (Method::Get, "/icon.svg") => Some(Page::ICON),
-        (Method::Get, "/hanken.woff2") => Some(Page::FONT),
+    let method = request.method().to_owned();
+    let public = match (method.as_str(), path) {
+        ("GET", "/") => Some((PAGE.as_bytes(), "text/html; charset=utf-8")),
+        ("GET", "/files.js") => Some((SCRIPT.as_bytes(), "text/javascript; charset=utf-8")),
+        ("GET", "/files.css") => Some((STYLE.as_bytes(), "text/css; charset=utf-8")),
+        ("GET", "/style.css") => Some(Page::STYLE),
+        ("GET", "/icon.svg") => Some(Page::ICON),
+        ("GET", "/hanken.woff2") => Some(Page::FONT),
         _ => None,
     };
     if let Some((body, kind)) = public {
-        let _ = request.respond(answer_with(body, kind));
+        request.answer(&answer_with(body, kind));
         return;
     }
     // A page on another port of this PC counts as the same site for cookies,
     // but it can't send this without asking first, and we never agree.
-    if method != Method::Get && method != Method::Head && header(&request, "X-Hesper").is_empty() {
-        let _ = request.respond(problem(403, "Use Hesper's page."));
+    if method != "GET" && method != "HEAD" && request.header("X-Hesper").is_empty() {
+        request.answer(&problem(403, "Use Hesper's page."));
         return;
     }
-    if (&method, path) == (&Method::Post, "/api/join") {
+    if (method.as_str(), path) == ("POST", "/api/join") {
         let reply = join(&mut request, shared, from);
-        let _ = request.respond(reply);
+        request.answer(&reply);
         return;
     }
-    let shown = cookie(header(&request, "Cookie")).to_owned();
+    let shown = cookie(request.header("Cookie")).to_owned();
     let device = lock(&shared.files.access).device(&shown);
     let Some(device) = device else {
-        let _ = request.respond(problem(401, "This device is not connected."));
+        request.answer(&problem(401, "This device is not connected."));
         return;
     };
-    if let (Method::Get | Method::Head, Some(name)) = (&method, path.strip_prefix("/files/")) {
+    if let ("GET" | "HEAD", Some(name)) = (method.as_str(), path.strip_prefix("/files/")) {
         return send(request, shared, open, &device, &decode(name));
     }
     let reply = act(&mut request, shared, open, &device, &method, path, query);
-    let _ = request.respond(reply);
+    request.answer(&reply);
 }
 
 fn act(
@@ -311,55 +299,61 @@ fn act(
     shared: &Shared,
     open: &Open,
     device: &Device,
-    method: &Method,
+    method: &str,
     path: &str,
     query: &str,
-) -> crate::web::Reply {
+) -> Reply {
     let shelf = &open.shelf;
     let result = match (method, path) {
-        (Method::Get, "/api/files") => shelf
+        ("GET", "/api/files") => shelf
             .list()
             .map(|files| json!({ "device": device.name, "files": files }))
             .map_err(Trouble::from),
-        (Method::Post, "/api/leave") => {
+        ("POST", "/api/leave") => {
             return match remove(shared, &device.id) {
                 Ok(()) => json(200, &json!({ "ok": true })),
                 Err(why) => problem(500, &why),
             };
         }
-        (Method::Post, "/api/uploads") => match read_json::<Begin>(request) {
+        ("POST", "/api/uploads") => match read_json::<Begin>(request) {
             Some(b) => {
                 let free = folders::free_space(shelf.folder()).unwrap_or(0);
                 shelf
-                    .begin(&device.id, &b.name, b.size, b.modified, free)
+                    .begin(&device.id, (&b.name, b.size, b.modified), free, || {
+                        device.allowed() && !open.stop.load(Ordering::Relaxed)
+                    })
                     .map(|b| json!(b))
             }
             None => return problem(400, "That request could not be read."),
         },
-        (Method::Put | Method::Delete, path) => {
+        ("PUT" | "DELETE", path) => {
             let Some(id) = path.strip_prefix("/api/uploads/").and_then(|id| id.parse().ok()) else {
                 return problem(404, "Not found.");
             };
-            if *method == Method::Delete {
+            if method == "DELETE" {
                 shelf.cancel(&device.id, id).map(|()| json!({ "ok": true }))
             } else {
                 let at = query.strip_prefix("at=").and_then(|at| at.parse().ok());
-                let (Some(at), Some(1..=PIECE)) = (at, request.body_length()) else {
+                let (Some(at), 1..=PIECE) = (at, request.length()) else {
                     return problem(400, "That piece could not be read.");
                 };
                 let go_on = |bytes| {
                     shared.files.pace.wait(bytes);
                     device.allowed() && !open.stop.load(Ordering::Relaxed)
                 };
-                shelf
-                    .add(&device.id, id, at, request.as_reader(), go_on)
-                    .map(|b| json!(b))
+                shelf.add(&device.id, id, at, request.body(), go_on).map(|b| json!(b))
             }
         }
         _ => return problem(404, "Not found."),
     };
     match result {
-        Ok(value) => json(200, &value),
+        Ok(value) => {
+            // Number 0: it was already here, and the device only missed the answer.
+            if let (Some(name), false) = (value["done"].as_str(), value["id"] == 0) {
+                shared.note(Kind::FileReceived, &device.name, name);
+            }
+            json(200, &value)
+        }
         Err(Trouble::Elsewhere(received)) => json(409, &json!({ "error": "Go on from here.", "received": received })),
         Err(trouble) => {
             let (status, why) = explain(&trouble);
@@ -373,6 +367,7 @@ fn explain(trouble: &Trouble) -> (u16, String) {
         Trouble::BadName => (400, "That name can't be used on Windows."),
         Trouble::NoRoom => (507, "There is not enough free space on the PC."),
         Trouble::TooMany => (429, "Too many files at once. Wait until some are done."),
+        Trouble::Busy => (503, "The PC is still saving this file."),
         Trouble::Gone => (404, "That file is not there any more."),
         Trouble::Stopped => (410, "This was stopped."),
         Trouble::Broke | Trouble::Elsewhere(_) => (408, "The connection broke."),
@@ -381,23 +376,26 @@ fn explain(trouble: &Trouble) -> (u16, String) {
     (status, why.into())
 }
 
-fn join(request: &mut Request, shared: &Shared, from: Option<IpAddr>) -> crate::web::Reply {
+fn join(request: &mut Request, shared: &Shared, from: IpAddr) -> Reply {
     let Some(Code { code }) = read_json(request) else {
         return problem(400, "Type the 8 digits.");
     };
     // The name that the private network gives it, not one it chose here.
     let name = {
         let brain = shared.brain();
-        let known = from
-            .and_then(|ip| brain.network().device_at(ip))
-            .map(|d| d.name.clone());
+        let known = brain.network().device_at(from).map(|d| d.name.clone());
         known.unwrap_or_else(|| "Device".into())
     };
-    let today = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let joined = lock(&shared.files.access).join(&code, &name, today, Instant::now());
+    let joined = lock(&shared.files.access).join(&code, &name, crate::now(), Instant::now());
     let shown = match joined {
-        Ok(Joined::Yes(shown)) => shown,
-        Ok(Joined::WrongCode) => return problem(403, "That code is not right."),
+        Ok(Joined::Yes(shown)) => {
+            shared.note(Kind::FilesJoined, &name, "");
+            shown
+        }
+        Ok(Joined::WrongCode) => {
+            shared.note(Kind::WrongCode, &name, "");
+            return problem(403, "That code is not right.");
+        }
         Ok(Joined::NoCode) => return problem(403, "That code no longer works. Make a new one on the PC."),
         Ok(Joined::TooMany) => return problem(403, "Too many devices. Remove one on the PC first."),
         Err(why) => return problem(500, &why),
@@ -407,8 +405,9 @@ fn join(request: &mut Request, shared: &Shared, from: Option<IpAddr>) -> crate::
     }
     // No "Secure": Tailscale encrypts, not the browser, so the address is http.
     let cookie = format!("{COOKIE}={shown}; Path=/; Max-Age=34560000; HttpOnly; SameSite=Strict");
-    json(200, &json!({ "ok": true }))
-        .with_header(Header::from_bytes("Set-Cookie", cookie).expect("only letters, digits and signs"))
+    let mut reply = json(200, &json!({ "ok": true }));
+    reply.headers.push(("Set-Cookie", cookie));
+    reply
 }
 
 fn cookie(all: &str) -> &str {
@@ -424,56 +423,52 @@ fn send(request: Request, shared: &Shared, open: &Open, device: &Device, name: &
         Ok(found) => found,
         Err(trouble) => {
             let (status, why) = explain(&trouble);
-            let _ = request.respond(problem(status, &why));
+            request.answer(&problem(status, &why));
             return;
         }
     };
     let tag = format!("\"{:x}-{:x}\"", entry.size, entry.modified);
-    let same_file = matches!(header(&request, "If-Range"), "") || same(header(&request, "If-Range"), &tag);
-    let range = match range(header(&request, "Range"), entry.size) {
+    let same_file = matches!(request.header("If-Range"), "") || same(request.header("If-Range"), &tag);
+    let range = match range(request.header("Range"), entry.size) {
         Wanted::Part(from, to) if same_file => Some((from, to)),
         Wanted::Impossible if same_file => {
             let mut reply = problem(416, "That part does not exist.");
-            reply.add_header(plain("Content-Range", &format!("bytes */{}", entry.size)));
-            let _ = request.respond(reply);
+            reply.headers.push(("Content-Range", format!("bytes */{}", entry.size)));
+            request.answer(&reply);
             return;
         }
         _ => None,
     };
     let (from, length) = range.map_or((0, entry.size), |(from, to)| (from, to - from + 1));
     if let Err(e) = file.seek(SeekFrom::Start(from)) {
-        let _ = request.respond(problem(500, &format!("The PC could not read the file: {e}")));
+        request.answer(&problem(500, &format!("The PC could not read the file: {e}")));
         return;
     }
+    // A browser may ask for the rest in many parts. The first one counts.
+    if from == 0 && request.method() == "GET" {
+        shared.note(Kind::FileTaken, &device.name, &entry.name);
+    }
     let mut headers = vec![
-        plain("Content-Type", "application/octet-stream"),
-        plain(
+        ("Content-Type", "application/octet-stream".to_owned()),
+        (
             "Content-Disposition",
-            &format!("attachment; filename*=UTF-8''{}", encode(&entry.name)),
+            format!("attachment; filename*=UTF-8''{}", encode(&entry.name)),
         ),
-        plain("Accept-Ranges", "bytes"),
-        plain("ETag", &tag),
-        plain("Cache-Control", "no-store"),
-        plain("X-Content-Type-Options", "nosniff"),
-        plain("Content-Security-Policy", "default-src 'none'; sandbox"),
+        ("Accept-Ranges", "bytes".to_owned()),
+        ("ETag", tag),
+        ("Cache-Control", "no-store".to_owned()),
+        ("X-Content-Type-Options", "nosniff".to_owned()),
+        ("Content-Security-Policy", "default-src 'none'; sandbox".to_owned()),
     ];
     if let Some((from, to)) = range {
-        headers.push(plain("Content-Range", &format!("bytes {from}-{to}/{}", entry.size)));
+        headers.push(("Content-Range", format!("bytes {from}-{to}/{}", entry.size)));
     }
-    let body = Paced {
+    let mut body = Paced {
         file: file.take(length),
         go_on: || device.allowed() && !open.stop.load(Ordering::Relaxed),
         pace: &shared.files.pace,
     };
-    let status = StatusCode(if range.is_some() { 206 } else { 200 });
-    // Never in chunks: the browser must know the size to show progress.
-    let reply =
-        Response::new(status, headers, body, usize::try_from(length).ok(), None).with_chunked_threshold(usize::MAX);
-    let _ = request.respond(reply);
-}
-
-fn plain(name: &str, value: &str) -> Header {
-    Header::from_bytes(name, value).expect("only plain characters")
+    request.answer_from(if range.is_some() { 206 } else { 200 }, &headers, length, &mut body);
 }
 
 #[derive(Debug, PartialEq, Eq)]

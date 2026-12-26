@@ -1,6 +1,18 @@
 /// Longest name kept, in UTF-16 units. Windows allows 255, and a copy needs room for " (12)".
 const LONGEST: usize = 180;
 
+const ACTS_WHEN_SEEN: &[&str] = &[
+    "lnk",
+    "url",
+    "scf",
+    "pif",
+    "website",
+    "library-ms",
+    "search-ms",
+    "searchconnector-ms",
+    "appref-ms",
+];
+
 /// A file name that is safe on Windows, from whatever a device sent. `None`
 /// when nothing useful is left.
 pub fn clean(name: &str) -> Option<String> {
@@ -15,6 +27,14 @@ pub fn clean(name: &str) -> Option<String> {
     // Windows drops these at the end, so "a.exe. " would become "a.exe".
     let safe = safe.trim_start().trim_end_matches(['.', ' ']);
     let safe = safe.trim_start_matches('.');
+    // Windows looks into these as soon as the folder is shown, and may then
+    // send the person's sign-in to another computer.
+    let ending = safe.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    let safe = &*if ACTS_WHEN_SEEN.contains(&&*ending) || safe.eq_ignore_ascii_case("desktop.ini") {
+        format!("{safe}_")
+    } else {
+        safe.to_owned()
+    };
     if safe.is_empty() {
         return None;
     }
@@ -89,6 +109,10 @@ mod tests {
             (".hesper-1.part", "hesper-1.part"),
             ("line\r\nbreak\0.txt", "linebreak.txt"),
             ("what?.txt", "what_.txt"),
+            ("Invoice.LNK", "Invoice.LNK_"),
+            ("a.url.", "a.url_"),
+            ("x.library-ms", "x.library-ms_"),
+            ("Desktop.ini", "Desktop.ini_"),
         ] {
             assert_eq!(clean(from).as_deref(), Some(to), "{from:?}");
         }

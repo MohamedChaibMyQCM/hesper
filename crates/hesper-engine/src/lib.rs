@@ -183,14 +183,92 @@ where
     }
 }
 
+/// For tests: accept an engine that does not run as a Windows service.
+#[cfg(windows)]
+const ANY_ENGINE: &str = "HESPER_TEST_ENGINE";
+
 /// Open the link to the engine on this PC.
+///
+/// While the engine is stopped, any program could take its place and receive
+/// what is copied here. So the link must belong to Windows or its
+/// administrators, as that of the installed engine does.
+#[cfg(windows)]
+pub fn open() -> io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION;
+    let link = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        // The other side may see who we are, but not act as us.
+        .security_qos_flags(SECURITY_IDENTIFICATION.0)
+        .open(PIPE)?;
+    if std::env::var_os(ANY_ENGINE).is_none() && !belongs_to_windows(&link)? {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "another program pretends to be the engine",
+        ));
+    }
+    Ok(link)
+}
+
+#[cfg(not(windows))]
 pub fn open() -> io::Result<std::fs::File> {
     std::fs::OpenOptions::new().read(true).write(true).open(PIPE)
+}
+
+/// Whether the owner is Windows itself or its administrators. A program without
+/// those rights can't give something it makes such an owner.
+#[cfg(windows)]
+fn belongs_to_windows(file: &std::fs::File) -> io::Result<bool> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::{LocalFree, HANDLE, HLOCAL};
+    use windows::Win32::Security::Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT};
+    use windows::Win32::Security::{
+        IsWellKnownSid, WinBuiltinAdministratorsSid, WinLocalSystemSid, OWNER_SECURITY_INFORMATION,
+        PSECURITY_DESCRIPTOR, PSID,
+    };
+    let (mut owner, mut about) = (PSID::default(), PSECURITY_DESCRIPTOR::default());
+    // SAFETY: the handle is open. `owner` points into `about`, which is freed after its last use.
+    unsafe {
+        GetSecurityInfo(
+            HANDLE(file.as_raw_handle()),
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            Some(&mut owner),
+            None,
+            None,
+            None,
+            Some(&mut about),
+        )
+        .ok()?;
+        let ours = [WinLocalSystemSid, WinBuiltinAdministratorsSid]
+            .iter()
+            .any(|kind| IsWellKnownSid(owner, *kind).as_bool());
+        LocalFree(Some(HLOCAL(about.0)));
+        Ok(ours)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn only_windows_and_its_administrators_can_be_the_engine() {
+        let windows = std::env::var("SystemRoot").unwrap();
+        // Any file has an owner too: one that belongs to Windows, and one of ours.
+        let theirs = std::fs::File::open(format!(r"{windows}\win.ini")).unwrap();
+        assert!(belongs_to_windows(&theirs).unwrap());
+        let path = std::env::temp_dir().join(format!("hesper-owner-{}", std::process::id()));
+        let ours = std::fs::File::create(&path).unwrap();
+        let answer = belongs_to_windows(&ours);
+        std::fs::remove_file(path).unwrap();
+        // An elevated administrator makes files that belong to all administrators.
+        if std::fs::File::open(format!(r"{windows}\System32\config\SAM")).is_err_and(|e| e.raw_os_error() == Some(5)) {
+            assert!(!answer.unwrap());
+        }
+    }
 
     const SAMPLE: &str = r#"{"type":"sample","id":3,"at_ms":100,"width":1920,"height":1080,"fps":60,"codec":1,"max_kbps":15000,"kbps":6000,"adjustable":true,"rtt_ms":70,"frames_sent":6,"frames_lost":1,"bytes_sent":75000,"peer":"100.64.0.2","new_field":1}"#;
 
