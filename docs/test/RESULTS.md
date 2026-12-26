@@ -586,3 +586,20 @@ The Hesper app for the PC you want to reach could only be installed by typing a 
 `tests/installer/run.ps1` runs the window against a pretend installer: 7 endings in 3 languages, all 21 right. Nothing is installed. One fault was found by really starting it: after the permission question the window would have stayed invisible. Fixed.
 
 **Not tried:** the real permission question with this window, and a real installation through it. No native reader has checked the Arabic.
+
+## Our app on the first real phone, 26 December 2026, 18:27
+
+The Hesper app on a Galaxy S23 Ultra, at home on Wi-Fi, with the Host installed at 16:18. Seen in a 44 second screen recording by the user, who said nothing about how it felt.
+
+**Works on the real phone:** pairing and streaming, 6 to 7.3 Mbps, 0% lost, 1 to 5 ms; tapping, scrolling, switching windows in the taskbar, both control modes.
+
+| Seen in the recording | Now (patch 0011) |
+| --- | --- |
+| The open bar covered about a quarter of the screen, with window titles and tabs | One low row. The picture gets a little smaller and stays whole. Closed, the button sits beside the picture |
+| With the keyboard open only a thin strip was visible, not where one types | The picture moves to the pointer. The strip is still low: phones have little height on their side |
+| The last arrow key was cut off | All keys fit, in French |
+| 1280 x 720, so desktop text was blurry | 1920 x 1080; the stored old value is changed once |
+
+On the desktop the app now keeps the pointer itself instead of sending movements, so it knows where it is. When started for a game it still sends movements. If someone moves the mouse on the PC meanwhile, the pointer jumps back at the next touch.
+
+Checked on an emulated phone by what the PC received: moving, clicking, typing, and following the pointer while zoomed. **Not tried yet** on the real phone, and not with a game.

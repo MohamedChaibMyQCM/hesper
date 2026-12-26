@@ -14,6 +14,7 @@ The app is [Moonlight for Android](https://github.com/moonlight-stream/moonlight
 | 0008 | Speaks Arabic, from right to left. Accepts an address typed with Arabic digits |
 | 0009 | New finger control, zoom and a control bar |
 | 0010 | Reopens the stream at once when the phone leaves the network it runs on |
+| 0011 | A control bar that covers nothing, a picture that follows the pointer, and 1080p instead of 720p |
 
 `prepare.sh` also applies `client/common/clipboard.patch` to Moonlight's shared library.
 

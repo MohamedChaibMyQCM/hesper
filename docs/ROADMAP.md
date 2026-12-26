@@ -8,7 +8,7 @@ Updated 26 December 2026. "Tested" says exactly what was tested.
 | --- | --- | --- |
 | 1 | Install the Host on the Legion | **Installed** over plain Sunshine, which kept its paired device and settings ([results](test/RESULTS.md#first-real-installation-26-december-2026-1618)) |
 | 2 | Detect the RTX 5070 and its codecs | **Works.** The page and `doctor` show each chip, what it can encode, and which one draws the screen |
-| 3 | A Client on another device | **Works** with Moonlight on a real phone. Our own Android app is tested on an emulated phone only. Our Windows app is tested on the Legion against a Linux test PC, not yet from a second computer |
+| 3 | A Client on another device | **Works** with Moonlight on a real phone. Our own Android app **paired and streamed on a real phone** at home ([results](test/RESULTS.md#our-app-on-the-first-real-phone-26-december-2026-1827)); its control was then reworked. Our Windows app is tested on the Legion against a Linux test PC, not yet from a second computer |
 | 4 | Pair securely | **Works** from Hesper's own page, without Sunshine's page or password. Tested with the real engine and both our apps (the phone emulated), not yet with the installed service ([results](test/RESULTS.md#pairing-from-hespers-page-26-december-2026-0700)) |
 | 5 | Connect over another network | **Works.** Tested once on mobile data, through a relay |
 | 6 | Desktop at 1080p, 60 fps | **Works at home.** On mobile data Hesper chose a steady 30 fps (see 10) |

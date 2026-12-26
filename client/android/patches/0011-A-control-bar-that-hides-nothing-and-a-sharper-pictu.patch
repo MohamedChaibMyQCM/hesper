@@ -1,0 +1,591 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EOSIA Hesper <hesper@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 18:40:59 +0100
+Subject: [PATCH] A control bar that hides nothing, and a sharper picture
+
+The first real phone showed the bar over a quarter of the screen, and a
+keyboard that hid where one types. On the desktop the app now keeps the
+pointer itself, so the picture can follow it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../java/com/eosia/hesper/FirstPicture.java   |  22 +++
+ .../java/com/eosia/hesper/StreamControls.java | 143 +++++++++++++-----
+ app/src/main/java/com/eosia/hesper/Zoom.java  |  52 ++++---
+ app/src/main/java/com/limelight/Game.java     |   2 +-
+ app/src/main/java/com/limelight/PcView.java   |   1 +
+ .../preferences/PreferenceConfiguration.java  |   2 +-
+ app/src/main/res/values-fr/strings.xml        |   2 +-
+ app/src/main/res/xml/preferences.xml          |   2 +-
+ .../com/eosia/hesper/TouchControlTest.java    |  12 +-
+ .../test/java/com/eosia/hesper/ZoomTest.java  |  54 +++++++
+ 10 files changed, 227 insertions(+), 65 deletions(-)
+ create mode 100644 app/src/main/java/com/eosia/hesper/FirstPicture.java
+ create mode 100644 app/src/test/java/com/eosia/hesper/ZoomTest.java
+
+diff --git a/app/src/main/java/com/eosia/hesper/FirstPicture.java b/app/src/main/java/com/eosia/hesper/FirstPicture.java
+new file mode 100644
+index 0000000..94c11f1
+--- /dev/null
++++ b/app/src/main/java/com/eosia/hesper/FirstPicture.java
+@@ -0,0 +1,22 @@
++// Part of EOSIA Hesper. SPDX-License-Identifier: GPL-3.0-only
++package com.eosia.hesper;
++
++import android.content.Context;
++import android.content.SharedPreferences;
++import android.preference.PreferenceManager;
++
++/** The first versions stored 720p as if the user had chosen it. Desktop text is blurry at that size. */
++public class FirstPicture {
++    private static final String RESOLUTION = "list_resolution", DONE = "hesper_sharper";
++
++    public static void sharpen(Context context) {
++        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
++        if (!prefs.getBoolean(DONE, false)) {
++            SharedPreferences.Editor edit = prefs.edit().putBoolean(DONE, true);
++            if ("1280x720".equals(prefs.getString(RESOLUTION, null))) {
++                edit.putString(RESOLUTION, "1920x1080");
++            }
++            edit.apply();
++        }
++    }
++}
+diff --git a/app/src/main/java/com/eosia/hesper/StreamControls.java b/app/src/main/java/com/eosia/hesper/StreamControls.java
+index 7967ff7..cf1393c 100644
+--- a/app/src/main/java/com/eosia/hesper/StreamControls.java
++++ b/app/src/main/java/com/eosia/hesper/StreamControls.java
+@@ -41,18 +41,20 @@ public class StreamControls implements TouchControl.Out, TouchControl.Clock {
+     private final NvConnection conn;
+     private final View picture;
+     private final Runnable keyboard;
+-    private final boolean absoluteMouse;
++    private final boolean absoluteMouse, desktop;
+     private final float density;
+     private final Handler handler = new Handler(Looper.getMainLooper());
+     private final Zoom zoom = new Zoom();
+     private final TouchControl touch;
+ 
+     private final List<Held> held = new ArrayList<>();
++    private final Runnable hideHint = () -> this.hint.setVisibility(View.GONE);
+     private LinearLayout panel;
+     private TextView handle, mode, whole, hint;
+-    private boolean open, hidden;
++    private boolean open, hidden, explained;
+     private int keyboardHeight;
+-    private float lastPointY = -1;
++    /** Where the pointer is in the picture, in its pixels without zoom. */
++    private float pointerX = -1, pointerY;
+ 
+     /** A key like Ctrl that stays down until the next key. */
+     private static class Held {
+@@ -63,12 +65,13 @@ public class StreamControls implements TouchControl.Out, TouchControl.Clock {
+     }
+ 
+     public StreamControls(Activity activity, NvConnection conn, View picture, boolean trackpad,
+-                          boolean absoluteMouse, Runnable keyboard) {
++                          boolean absoluteMouse, boolean desktop, Runnable keyboard) {
+         this.activity = activity;
+         this.conn = conn;
+         this.picture = picture;
+         this.keyboard = keyboard;
+         this.absoluteMouse = absoluteMouse;
++        this.desktop = desktop;
+         this.density = activity.getResources().getDisplayMetrics().density;
+         this.touch = new TouchControl(this, this, !trackpad);
+ 
+@@ -86,10 +89,8 @@ public class StreamControls implements TouchControl.Out, TouchControl.Clock {
+             if (height != keyboardHeight) {
+                 keyboardHeight = height;
+                 layout();
+-                if (height > 0 && touch.isDirect() && lastPointY >= 0) {
+-                    float at = zoom.y() + lastPointY * zoom.scale();
+-                    zoom.show(at, 48 * density);
+-                    apply();
++                if (height > 0) {
++                    followPointer(48);
+                 }
+             }
+             return v.onApplyWindowInsets(insets);
+@@ -149,9 +150,21 @@ public class StreamControls implements TouchControl.Out, TouchControl.Clock {
+         }
+     }
+ 
++    /**
++     * On the desktop we keep the pointer ourselves. So we always know where it is, and the
++     * picture can follow it. Games turn the view with the mouse and need the bare movement.
++     */
+     @Override
+     public void move(int dx, int dy) {
+-        if (absoluteMouse) {
++        if (desktop) {
++            findPointer();
++            float step = picture.getWidth() / 1920f / Math.max(1, zoom.scale());
++            pointerX = Math.max(0, Math.min(picture.getWidth() - 1, pointerX + dx * step));
++            pointerY = Math.max(0, Math.min(picture.getHeight() - 1, pointerY + dy * step));
++            sendPointer();
++            followPointer(24);
++        }
++        else if (absoluteMouse) {
+             conn.sendMouseMoveAsMousePosition((short) dx, (short) dy, (short) picture.getWidth(), (short) picture.getHeight());
+         }
+         else {
+@@ -161,9 +174,31 @@ public class StreamControls implements TouchControl.Out, TouchControl.Clock {
+ 
+     @Override
+     public void point(float x, float y) {
+-        lastPointY = zoom.inPictureY(y * density);
+-        conn.sendMousePosition((short) zoom.inPictureX(x * density), (short) lastPointY,
+-                (short) picture.getWidth(), (short) picture.getHeight());
++        pointerX = zoom.inPictureX(x * density);
++        pointerY = zoom.inPictureY(y * density);
++        sendPointer();
++    }
++
++    private void findPointer() {
++        if (pointerX < 0) {
++            pointerX = picture.getWidth() / 2f;
++            pointerY = picture.getHeight() / 2f;
++        }
++    }
++
++    private void sendPointer() {
++        // Finer than our pixels: the PC's screen may have more of them. The protocol allows 32767.
++        float fine = 32000f / Math.max(picture.getWidth(), picture.getHeight());
++        conn.sendMousePosition((short) (pointerX * fine), (short) (pointerY * fine),
++                (short) (picture.getWidth() * fine), (short) (picture.getHeight() * fine));
++    }
++
++    private void followPointer(int margin) {
++        if (pointerX >= 0 || desktop) {
++            findPointer();
++            zoom.show(pointerX, pointerY, margin * density);
++            apply();
++        }
+     }
+ 
+     @Override
+@@ -229,7 +264,10 @@ public class StreamControls implements TouchControl.Out, TouchControl.Clock {
+     private void layout() {
+         View parent = (View) picture.getParent();
+         if (picture.getWidth() > 0) {
+-            zoom.layout(picture.getWidth(), picture.getHeight(), parent.getWidth(), parent.getHeight() - keyboardHeight);
++            int bar = open && !hidden ? panel.getBottom() + dp(4) : 0;
++            zoom.layout(picture.getWidth(), picture.getHeight(), parent.getWidth(), bar,
++                    parent.getHeight() - keyboardHeight, keyboardHeight == 0);
++            placeHandle(parent);
+             apply();
+         }
+     }
+@@ -245,7 +283,7 @@ public class StreamControls implements TouchControl.Out, TouchControl.Clock {
+         picture.setTranslationX(zoom.x() - picture.getLeft());
+         picture.setTranslationY(zoom.y() - picture.getTop());
+         if (whole != null) {
+-            whole.setVisibility(zoom.scale() > 1 ? View.VISIBLE : View.GONE);
++            whole.setVisibility(zoom.isZoomed() ? View.VISIBLE : View.GONE);
+         }
+     }
+ 
+@@ -308,14 +346,15 @@ public class StreamControls implements TouchControl.Out, TouchControl.Clock {
+ 
+         panel = new LinearLayout(activity);
+         panel.setOrientation(LinearLayout.VERTICAL);
+-        panel.setBackground(shape(0xF01B1D2E, 16));
+-        panel.setPadding(dp(8), dp(8), dp(8), dp(6));
++        panel.setBackground(shape(0xF01B1D2E, 14));
++        panel.setPadding(dp(4), dp(3), dp(4), dp(3));
+         panel.setClickable(true); // Touches between the buttons stay here.
+         panel.setVisibility(View.GONE);
+ 
+         LinearLayout row = new LinearLayout(activity);
+         row.setBaselineAligned(false); // Arabic letters sit lower and would push their buttons down.
+         row.setLayoutDirection(View.LAYOUT_DIRECTION_LTR); // Keys keep their places in Arabic.
++        button(row, "\u25B4", R.string.hesper_bar_close, v -> show(false));
+         mode = button(row, "", null, v -> switchMode());
+         button(row, activity.getString(R.string.hesper_bar_keyboard), null, v -> keyboard.run());
+         whole = button(row, activity.getString(R.string.hesper_bar_whole), null, v -> {
+@@ -344,8 +383,9 @@ public class StreamControls implements TouchControl.Out, TouchControl.Clock {
+         hint = new TextView(activity);
+         hint.setTextColor(color(R.color.hesper_soft));
+         hint.setTextSize(13);
+-        hint.setPadding(dp(8), dp(6), dp(8), dp(2));
+-        panel.addView(hint);
++        hint.setPadding(dp(12), dp(6), dp(12), dp(6));
++        hint.setBackground(shape(0xF01B1D2E, 12));
++        hint.setVisibility(View.GONE);
+ 
+         handle = new TextView(activity);
+         handle.setGravity(Gravity.CENTER);
+@@ -353,15 +393,20 @@ public class StreamControls implements TouchControl.Out, TouchControl.Clock {
+         handle.setTextSize(24);
+         handle.setIncludeFontPadding(false);
+         handle.setBackground(shape(0xB01B1D2E, 14));
+-        handle.setOnClickListener(v -> show(!open));
++        handle.setText("\u25BE");
++        handle.setAlpha(0.75f);
++        handle.setContentDescription(activity.getString(R.string.hesper_bar_open));
++        handle.setOnClickListener(v -> show(true));
++        parent.addView(handle, new FrameLayout.LayoutParams(dp(48), dp(32), Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+ 
+         bar.addView(panel, new LinearLayout.LayoutParams(-2, -2));
+-        LinearLayout.LayoutParams small = new LinearLayout.LayoutParams(dp(64), dp(32));
+-        small.topMargin = dp(4);
+-        bar.addView(handle, small);
++        LinearLayout.LayoutParams under = new LinearLayout.LayoutParams(-2, -2);
++        under.topMargin = dp(8);
++        bar.addView(hint, under);
++        panel.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> layout());
+ 
+         FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+-        place.setMargins(dp(24), dp(4), dp(24), 0);
++        place.setMargins(dp(12), dp(2), dp(12), 0);
+         parent.addView(bar, place);
+         showMode();
+         show(false);
+@@ -371,19 +416,48 @@ public class StreamControls implements TouchControl.Out, TouchControl.Clock {
+     private void show(boolean open) {
+         this.open = open;
+         panel.setVisibility(open ? View.VISIBLE : View.GONE);
+-        handle.setText(open ? "\u25B4" : "\u25BE");
+-        handle.setAlpha(open ? 1 : 0.75f);
+-        handle.setContentDescription(activity.getString(open ? R.string.hesper_bar_close : R.string.hesper_bar_open));
++        handle.setVisibility(open || hidden ? View.GONE : View.VISIBLE);
++        if (!open) {
++            hint.setVisibility(View.GONE);
++        }
++        else if (!explained) {
++            explain();
++        }
++        layout();
++    }
++
++    /** Says what fingers do, for a moment. It must not cover the picture for longer. */
++    private void explain() {
++        explained = true;
++        handler.removeCallbacks(hideHint);
++        hint.setVisibility(View.VISIBLE);
++        handler.postDelayed(hideHint, 5000);
++    }
++
++    /** Beside the picture where there is room, so that it covers nothing. */
++    private void placeHandle(View parent) {
++        if (handle == null) {
++            return;
++        }
++        boolean beside = (parent.getWidth() - picture.getWidth()) / 2 >= dp(64);
++        FrameLayout.LayoutParams place = (FrameLayout.LayoutParams) handle.getLayoutParams();
++        int gravity = Gravity.TOP | (beside ? Gravity.LEFT : Gravity.CENTER_HORIZONTAL);
++        if (place.gravity != gravity) {
++            place.gravity = gravity;
++            place.setMargins(beside ? dp(12) : 0, beside ? dp(12) : dp(2), 0, 0);
++            handler.post(() -> handle.setLayoutParams(place));
++        }
+     }
+ 
+     private void switchMode() {
+         touch.setDirect(!touch.isDirect());
+         PreferenceManager.getDefaultSharedPreferences(activity).edit().putBoolean(TRACKPAD, !touch.isDirect()).apply();
+         showMode();
++        explain();
+     }
+ 
+     private void showMode() {
+-        mode.setText(touch.isDirect() ? R.string.hesper_bar_direct : R.string.hesper_bar_trackpad);
++        mode.setText("\u21C4 " + activity.getString(touch.isDirect() ? R.string.hesper_bar_direct : R.string.hesper_bar_trackpad));
+         hint.setText(touch.isDirect() ? R.string.hesper_hint_direct : R.string.hesper_hint_trackpad);
+     }
+ 
+@@ -393,11 +467,12 @@ public class StreamControls implements TouchControl.Out, TouchControl.Clock {
+         if (hidden) {
+             letGo();
+             zoom.reset();
+-            apply();
+         }
+         if (handle != null) {
+-            ((View) handle.getParent()).setVisibility(this.hidden ? View.GONE : View.VISIBLE);
++            ((View) panel.getParent()).setVisibility(hidden ? View.GONE : View.VISIBLE);
++            handle.setVisibility(hidden || open ? View.GONE : View.VISIBLE);
+         }
++        layout();
+     }
+ 
+     private void holdKey(LinearLayout row, String text, int vk, byte flag) {
+@@ -411,21 +486,21 @@ public class StreamControls implements TouchControl.Out, TouchControl.Clock {
+     private TextView button(LinearLayout row, String text, Integer description, View.OnClickListener click) {
+         TextView b = new TextView(activity);
+         b.setText(text);
+-        b.setTextSize(15);
++        b.setTextSize(14);
+         b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+         b.setTextColor(color(R.color.hesper_text));
+         b.setGravity(Gravity.CENTER);
+         b.setSingleLine(true);
+-        b.setMinWidth(dp(48));
+-        b.setPadding(dp(14), 0, dp(14), 0);
++        b.setMinWidth(dp(42));
++        b.setPadding(dp(9), 0, dp(9), 0);
+         b.setBackground(shape(0x22FFFFFF, 12));
+         b.setFocusable(false); // Typed keys must keep going to the PC.
+         b.setOnClickListener(click);
+         if (description != null) {
+             b.setContentDescription(activity.getString(description));
+         }
+-        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(-2, dp(48));
+-        place.setMargins(dp(3), 0, dp(3), 0);
++        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(-2, dp(40));
++        place.setMargins(dp(2), 0, dp(2), 0);
+         row.addView(b, place);
+         return b;
+     }
+diff --git a/app/src/main/java/com/eosia/hesper/Zoom.java b/app/src/main/java/com/eosia/hesper/Zoom.java
+index fe49444..44b5cd1 100644
+--- a/app/src/main/java/com/eosia/hesper/Zoom.java
++++ b/app/src/main/java/com/eosia/hesper/Zoom.java
+@@ -6,29 +6,36 @@ public class Zoom {
+     public static final float MOST = 6;
+ 
+     private float width, height;
+-    private float room, roomDown;
+-    private float scale = 1, x, y;
++    private float room, top, bottom;
++    private float least = 1, scale = 1, x, y;
+ 
+-    /** The picture's size without zoom, and the part of the screen that is not covered. */
+-    public void layout(float width, float height, float room, float roomDown) {
++    /**
++     * The picture's size without zoom, and the part of the screen that is not covered.
++     * With {@code whole} the picture gets a little smaller rather than lose an edge.
++     */
++    public void layout(float width, float height, float room, float top, float bottom, boolean whole) {
++        boolean zoomed = isZoomed();
+         this.width = width;
+         this.height = height;
+         this.room = room;
+-        this.roomDown = roomDown;
++        this.top = top;
++        this.bottom = bottom;
++        least = whole ? Math.min(1, (bottom - top) / height) : 1;
++        scale = zoomed ? Math.max(least, scale) : least;
+         fit();
+     }
+ 
+     public void reset() {
+-        scale = 1;
++        scale = least;
+         x = y = 0;
+         fit();
+     }
+ 
+     /** Zooms so that the point under the fingers stays there. */
+     public void by(float factor, float atX, float atY) {
+-        float next = Math.max(1, Math.min(MOST, scale * factor));
+-        if (next < 1.03f) {
+-            next = 1;
++        float next = Math.max(least, Math.min(MOST, scale * factor));
++        if (next < least * 1.03f) {
++            next = least;
+         }
+         x = atX - (atX - x) * next / scale;
+         y = atY - (atY - y) * next / scale;
+@@ -45,23 +52,26 @@ public class Zoom {
+         return new float[] {dx - (x - oldX), dy - (y - oldY)};
+     }
+ 
+-    /** Moves the picture up or down until this point can be seen. */
+-    public void show(float atY, float margin) {
+-        if (atY > roomDown - margin) {
+-            pan(0, roomDown - margin - atY);
+-        }
+-        else if (atY < margin) {
+-            pan(0, margin - atY);
+-        }
++    /** Moves the picture until this place in it can be seen. */
++    public void show(float inX, float inY, float margin) {
++        pan(needed(x + inX * scale, margin, room - margin), needed(y + inY * scale, top + margin, bottom - margin));
++    }
++
++    private static float needed(float at, float from, float to) {
++        return at < from ? from - at : at > to ? to - at : 0;
+     }
+ 
+     private void fit() {
+-        x = fit(x, width * scale, room);
+-        y = fit(y, height * scale, roomDown);
++        x = fit(x, width * scale, 0, room);
++        y = fit(y, height * scale, top, bottom);
++    }
++
++    private static float fit(float at, float size, float from, float to) {
++        return size <= to - from ? (from + to - size) / 2 : Math.max(to - size, Math.min(from, at));
+     }
+ 
+-    private static float fit(float at, float size, float room) {
+-        return size <= room ? (room - size) / 2 : Math.max(room - size, Math.min(0, at));
++    public boolean isZoomed() {
++        return scale > least;
+     }
+ 
+     public float scale() {
+diff --git a/app/src/main/java/com/limelight/Game.java b/app/src/main/java/com/limelight/Game.java
+index c6593b9..5c806cd 100644
+--- a/app/src/main/java/com/limelight/Game.java
++++ b/app/src/main/java/com/limelight/Game.java
+@@ -520,7 +520,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+         inputManager.registerInputDeviceListener(keyboardTranslator, null);
+ 
+         streamControls = new StreamControls(this, conn, streamView, prefConfig.touchscreenTrackpad,
+-                prefConfig.absoluteMouseMode, this::toggleKeyboard);
++                prefConfig.absoluteMouseMode, "Desktop".equalsIgnoreCase(appName), this::toggleKeyboard);
+ 
+         if (prefConfig.onscreenController) {
+             // create virtual onscreen controller
+diff --git a/app/src/main/java/com/limelight/PcView.java b/app/src/main/java/com/limelight/PcView.java
+index be6806a..eb6de9e 100644
+--- a/app/src/main/java/com/limelight/PcView.java
++++ b/app/src/main/java/com/limelight/PcView.java
+@@ -129,6 +129,7 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
+ 
+         // Set default preferences if we've never been run
+         PreferenceManager.setDefaultValues(this, R.xml.preferences, false);
++        com.eosia.hesper.FirstPicture.sharpen(this);
+ 
+         // Set the correct layout for the PC grid
+         pcGridAdapter.updateLayoutWithPreferences(this, PreferenceConfiguration.readPreferences(this));
+diff --git a/app/src/main/java/com/limelight/preferences/PreferenceConfiguration.java b/app/src/main/java/com/limelight/preferences/PreferenceConfiguration.java
+index 1d54618..fb44ece 100644
+--- a/app/src/main/java/com/limelight/preferences/PreferenceConfiguration.java
++++ b/app/src/main/java/com/limelight/preferences/PreferenceConfiguration.java
+@@ -70,7 +70,7 @@ public class PreferenceConfiguration {
+     private static final String GAMEPAD_MOTION_SENSORS_PREF_STRING = "checkbox_gamepad_motion_sensors";
+     private static final String GAMEPAD_MOTION_FALLBACK_PREF_STRING = "checkbox_gamepad_motion_fallback";
+ 
+-    static final String DEFAULT_RESOLUTION = "1280x720";
++    static final String DEFAULT_RESOLUTION = "1920x1080";
+     static final String DEFAULT_FPS = "60";
+     private static final boolean DEFAULT_STRETCH = false;
+     private static final boolean DEFAULT_SOPS = true;
+diff --git a/app/src/main/res/values-fr/strings.xml b/app/src/main/res/values-fr/strings.xml
+index aa6183f..ed262b8 100644
+--- a/app/src/main/res/values-fr/strings.xml
++++ b/app/src/main/res/values-fr/strings.xml
+@@ -282,7 +282,7 @@
+     <string name="hesper_bar_open">Ouvrir la barre de contrôle</string>
+     <string name="hesper_bar_close">Fermer la barre de contrôle</string>
+     <string name="hesper_bar_trackpad">Trackpad</string>
+-    <string name="hesper_bar_direct">Toucher direct</string>
++    <string name="hesper_bar_direct">Direct</string>
+     <string name="hesper_bar_keyboard">Clavier</string>
+     <string name="hesper_bar_whole">Écran entier</string>
+     <string name="hesper_hint_trackpad">Touchez pour cliquer, deux doigts pour le clic droit ou défiler, pincez pour zoomer. Pour glisser, maintenez puis déplacez.</string>
+diff --git a/app/src/main/res/xml/preferences.xml b/app/src/main/res/xml/preferences.xml
+index f4218b8..c4629ce 100644
+--- a/app/src/main/res/xml/preferences.xml
++++ b/app/src/main/res/xml/preferences.xml
+@@ -10,7 +10,7 @@
+             android:summary="@string/summary_resolution_list"
+             android:entries="@array/resolution_names"
+             android:entryValues="@array/resolution_values"
+-            android:defaultValue="1280x720" />
++            android:defaultValue="1920x1080" />
+         <ListPreference
+             android:key="list_fps"
+             android:title="@string/title_fps_list"
+diff --git a/app/src/test/java/com/eosia/hesper/TouchControlTest.java b/app/src/test/java/com/eosia/hesper/TouchControlTest.java
+index 741f2b5..64ea329 100644
+--- a/app/src/test/java/com/eosia/hesper/TouchControlTest.java
++++ b/app/src/test/java/com/eosia/hesper/TouchControlTest.java
+@@ -18,7 +18,7 @@ public class TouchControlTest implements TouchControl.Out, TouchControl.Clock {
+     private TouchControl touch;
+ 
+     private void start(boolean direct) {
+-        picture.layout(800, 400, 800, 400);
++        picture.layout(800, 400, 800, 0, 400, true);
+         touch = new TouchControl(this, this, direct);
+     }
+ 
+@@ -260,20 +260,20 @@ public class TouchControlTest implements TouchControl.Out, TouchControl.Clock {
+     @Test
+     public void theKeyboardDoesNotHideWhereYouType() {
+         Zoom z = new Zoom();
+-        z.layout(800, 400, 800, 400);
++        z.layout(800, 400, 800, 0, 400, true);
+         assertEquals(0, z.y(), 0);
+-        z.layout(800, 400, 800, 180);
+-        z.show(350, 40);
++        z.layout(800, 400, 800, 0, 180, false);
++        z.show(400, 350, 40);
+         assertEquals(-210, z.y(), 0.01);
+         assertEquals(350, z.inPictureY(140), 0.01);
+-        z.layout(800, 400, 800, 400);
++        z.layout(800, 400, 800, 0, 400, true);
+         assertEquals(0, z.y(), 0);
+     }
+ 
+     @Test
+     public void zoomKeepsThePointUnderTheFingers() {
+         Zoom z = new Zoom();
+-        z.layout(800, 400, 1000, 400);
++        z.layout(800, 400, 1000, 0, 400, true);
+         assertEquals(100, z.x(), 0);
+         float x = z.inPictureX(500), y = z.inPictureY(250);
+         z.by(2, 500, 250);
+diff --git a/app/src/test/java/com/eosia/hesper/ZoomTest.java b/app/src/test/java/com/eosia/hesper/ZoomTest.java
+new file mode 100644
+index 0000000..c5d8ca2
+--- /dev/null
++++ b/app/src/test/java/com/eosia/hesper/ZoomTest.java
+@@ -0,0 +1,54 @@
++// Part of EOSIA Hesper. SPDX-License-Identifier: GPL-3.0-only
++package com.eosia.hesper;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertFalse;
++import static org.junit.Assert.assertTrue;
++
++import org.junit.Test;
++
++public class ZoomTest {
++    private final Zoom zoom = new Zoom();
++
++    @Test
++    public void theBarMakesThePictureSmallerAndHidesNothing() {
++        zoom.layout(1600, 900, 2000, 90, 900, true);
++        assertEquals(0.9f, zoom.scale(), 0.001f);
++        assertEquals(90, zoom.y(), 0.01f);
++        assertEquals(280, zoom.x(), 0.01f);
++        assertFalse(zoom.isZoomed());
++        assertEquals(800, zoom.inPictureX(1000), 0.1f);
++        assertEquals(0, zoom.inPictureY(90), 0.1f);
++        assertEquals(900, zoom.inPictureY(900), 0.1f);
++        zoom.layout(1600, 900, 2000, 0, 900, true);
++        assertEquals(1, zoom.scale(), 0.001f);
++    }
++
++    @Test
++    public void theKeyboardKeepsTheSizeAndShowsThePointer() {
++        zoom.layout(1600, 900, 2000, 90, 900, true);
++        zoom.layout(1600, 900, 2000, 90, 450, false);
++        assertEquals(1, zoom.scale(), 0.001f);
++        zoom.show(800, 850, 40);
++        float at = zoom.y() + 850;
++        assertTrue("" + at, at >= 90 && at <= 411);
++        zoom.show(800, 10, 40);
++        assertEquals(90, zoom.y(), 0.01f);
++        zoom.layout(1600, 900, 2000, 0, 900, true);
++        assertEquals(0, zoom.y(), 0.01f);
++    }
++
++    @Test
++    public void aZoomStaysWhenTheBarOpens() {
++        zoom.layout(1600, 900, 2000, 0, 900, true);
++        zoom.by(3, 1000, 450);
++        assertTrue(zoom.isZoomed());
++        zoom.layout(1600, 900, 2000, 90, 900, true);
++        assertEquals(3, zoom.scale(), 0.001f);
++        zoom.show(1590, 890, 30);
++        assertTrue(zoom.x() + 1590 * 3 <= 1971);
++        zoom.reset();
++        assertFalse(zoom.isZoomed());
++        assertEquals(0.9f, zoom.scale(), 0.001f);
++    }
++}
