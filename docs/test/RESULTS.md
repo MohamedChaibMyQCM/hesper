@@ -91,7 +91,7 @@ From this PC, Sunshine answered on its Tailscale address: its four TCP ports ope
 | Check | Result |
 | --- | --- |
 | Compiles, with warnings treated as errors | Yes |
-| Engine tests for our link, NVENC and streaming | 57 passed. The full Sunshine test suite was not run |
+| Engine tests for our link, NVENC and streaming | 62 passed, including bitrate changes on the RTX. The full Sunshine test suite was not run |
 | Starts next to the installed Sunshine | Yes, on its own ports |
 | The real Host connects to the real engine | Yes |
 | Streams a picture | **Not tested.** Windows refused the capture (0x80070005) because no screen was on |

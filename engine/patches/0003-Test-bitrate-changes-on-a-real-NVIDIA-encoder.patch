@@ -1,0 +1,165 @@
+From d7d6fb6a6f8220eae2264b495d696a7c3125281f Mon Sep 17 00:00:00 2001
+From: EOSIA Hesper <hesper@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 05:47:19 +0100
+Subject: [PATCH] Test bitrate changes on a real NVIDIA encoder
+
+---
+ tests/unit/test_hesper_nvenc.cpp | 146 +++++++++++++++++++++++++++++++
+ 1 file changed, 146 insertions(+)
+ create mode 100644 tests/unit/test_hesper_nvenc.cpp
+
+diff --git a/tests/unit/test_hesper_nvenc.cpp b/tests/unit/test_hesper_nvenc.cpp
+new file mode 100644
+index 0000000..e47fa15
+--- /dev/null
++++ b/tests/unit/test_hesper_nvenc.cpp
+@@ -0,0 +1,146 @@
++/**
++ * @file tests/unit/test_hesper_nvenc.cpp
++ * @brief Change the bitrate of a running NVENC encoder on a real NVIDIA card. Skipped without one.
++ */
++#ifdef _WIN32
++
++  // test includes
++  #include "../tests_common.h"
++
++  // standard includes
++  #include <chrono>
++  #include <cstdio>
++  #include <tuple>
++  #include <vector>
++
++  // platform includes
++  #include <d3d11.h>
++  #include <dxgi1_2.h>
++  #include <winrt/base.h>
++
++  // local includes
++  #include <src/nvenc/nvenc_dynamic_factory.h>
++  #include <src/platform/common.h>
++  #include <src/video.h>
++  #include <src/video_colorspace.h>
++
++namespace {
++  constexpr int WIDTH = 1920;
++  constexpr int HEIGHT = 1080;
++  constexpr int FPS = 60;
++
++  winrt::com_ptr<ID3D11Device> nvidia_device() {
++    winrt::com_ptr<IDXGIFactory1> factory;
++    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(factory.put())))) {
++      return {};
++    }
++    winrt::com_ptr<IDXGIAdapter1> adapter;
++    for (UINT i = 0; factory->EnumAdapters1(i, adapter.put()) == S_OK; ++i, adapter = nullptr) {
++      DXGI_ADAPTER_DESC1 about = {};
++      adapter->GetDesc1(&about);
++      if (about.VendorId != 0x10DE) {
++        continue;
++      }
++      winrt::com_ptr<ID3D11Device> device;
++      D3D11CreateDevice(adapter.get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, device.put(), nullptr, nullptr);
++      return device;
++    }
++    return {};
++  }
++
++  enum class picture_e {
++    text,  ///< Sharp marks on a plain page, scrolling.
++    noise,  ///< Detail that changes everywhere: the hardest picture there is.
++  };
++
++  std::uint8_t pixel(picture_e kind, int x, int y, int n) {
++    if (kind == picture_e::noise) {
++      return static_cast<std::uint8_t>((((x + n * 5) * 13) ^ ((y + n * 3) * 7)) + (((x * y + n * 97) >> 5) & 31));
++    }
++    const int row = y + n * 6;
++    const unsigned cell = (static_cast<unsigned>(x / 3) * 2654435761U) ^ (static_cast<unsigned>(row / 3) * 2654445111U);
++    const bool in_line = row % 28 < 15 && x > 80 && x < WIDTH - 80;
++    return in_line && ((cell >> 13) & 7) < 3 ? 30 : 235;
++  }
++
++  void draw(std::vector<std::uint8_t> &picture, picture_e kind, int n) {
++    for (int y = 0; y < HEIGHT; ++y) {
++      for (int x = 0; x < WIDTH; ++x) {
++        picture[static_cast<std::size_t>(y) * WIDTH + x] = pixel(kind, x, y, n);
++      }
++    }
++  }
++}  // namespace
++
++class HesperNvencTest: public testing::TestWithParam<std::tuple<int, picture_e>> {};
++
++TEST_P(HesperNvencTest, FollowsANewBitrateWithoutAKeyFrame) {
++  const auto [codec, kind] = GetParam();
++  const auto device = nvidia_device();
++  const auto factory = device ? nvenc::nvenc_dynamic_factory::get() : nullptr;
++  if (!factory) {
++    GTEST_SKIP() << "No NVIDIA encoder on this PC";
++  }
++  const auto encoder = factory->create_nvenc_d3d11_native(device.get());
++  ASSERT_TRUE(encoder);
++  const video::config_t stream {
++    .width = WIDTH,
++    .height = HEIGHT,
++    .framerate = FPS,
++    .framerateX100 = 0,
++    .bitrate = 15000,
++    .slicesPerFrame = 1,
++    .numRefFrames = 1,
++    .encoderCscMode = 0,
++    .videoFormat = codec,
++    .dynamicRange = 0,
++    .chromaSamplingType = 0,
++    .enableIntraRefresh = 0
++  };
++  if (!encoder->create_encoder({}, stream, video::colorspace_from_client_config(stream, false), platf::pix_fmt_e::nv12)) {
++    GTEST_SKIP() << "This card can't encode this codec";
++  }
++  winrt::com_ptr<ID3D11DeviceContext> context;
++  device->GetImmediateContext(context.put());
++  std::vector<std::uint8_t> picture(WIDTH * HEIGHT * 3 / 2, 128);
++
++  std::uint64_t frame = 0;
++  for (const int kbps : {15000, 5000, 1500, 3000, 1000, 8000, 20000}) {
++    const auto before = std::chrono::steady_clock::now();
++    if (frame) {
++      ASSERT_TRUE(encoder->set_bitrate(kbps));
++    }
++    const std::chrono::duration<double, std::milli> switching = std::chrono::steady_clock::now() - before;
++    std::size_t settled = 0;
++    std::size_t largest = 0;
++    double slowest = 0;
++    for (int i = 0; i < FPS * 2; ++i, ++frame) {
++      draw(picture, kind, static_cast<int>(frame));
++      context->UpdateSubresource(encoder->get_input_texture(), 0, nullptr, picture.data(), WIDTH, 0);
++      const auto start = std::chrono::steady_clock::now();
++      const auto encoded = encoder->encode_frame(frame, frame == 0);
++      const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - start;
++      ASSERT_FALSE(encoded.data.empty());
++      EXPECT_EQ(encoded.idr, frame == 0);
++      if (frame) {
++        largest = std::max(largest, encoded.data.size());
++        slowest = std::max(slowest, took.count());
++      }
++      if (i >= FPS / 2) {
++        settled += encoded.data.size();
++      }
++    }
++    const double measured = static_cast<double>(settled) * 8 / 1000 / 1.5;
++    std::printf("  codec %d, %s, asked %5d: %6.0f kbps, biggest frame %4zu KB, slowest frame %.1f ms, switch %.2f ms\n", codec, kind == picture_e::text ? "text" : "noise", kbps, measured, largest / 1000, slowest, switching.count());
++    if (kbps == 15000) {
++      EXPECT_GT(measured, 1800) << "The picture is too easy to show whether low bitrates are obeyed";
++    }
++    // On noise the encoder reaches its coarsest setting at about 3.5 Mbps.
++    EXPECT_LT(measured, kind == picture_e::text ? kbps * 1.25 : std::max(kbps * 1.4, 4000.0));
++  }
++}
++
++// AV1 can't go below about 20 Mbps on noise, freshly opened or not, so only text can show the change.
++INSTANTIATE_TEST_SUITE_P(Text, HesperNvencTest, testing::Combine(testing::Values(0, 1, 2), testing::Values(picture_e::text)));
++INSTANTIATE_TEST_SUITE_P(Noise, HesperNvencTest, testing::Combine(testing::Values(0, 1), testing::Values(picture_e::noise)));
++#endif
+-- 
+2.56.1.windows.2
+

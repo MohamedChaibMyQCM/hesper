@@ -6,6 +6,7 @@ The Hesper engine is [Sunshine](https://github.com/SunshineStream/Sunshine) (GPL
 | --- | --- |
 | 0001 | Adds the Hesper link: reports delay, lost frames and data sent, and changes the bitrate inside the running encoder |
 | 0002 | Quick Sync HEVC: holds low bitrates instead of running away ([measurements](../docs/test/ENCODERS.md)) |
+| 0003 | Only a test: changes the bitrate on a real NVIDIA encoder, and is skipped on a PC without one |
 
 **Encoders that can change bitrate while streaming:** Intel Quick Sync, NVIDIA NVENC and x264. Others keep a fixed bitrate, and the engine says so.
 

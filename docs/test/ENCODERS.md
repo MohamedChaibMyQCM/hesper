@@ -27,4 +27,22 @@ First half second of each step left out. "Text" is a scrolling page. "Noise" cha
 - H.264 can't go below about 8 Mbps on the noise picture at 1080p60. Only a smaller picture helps, which is why the plan also includes changing resolution. HEVC does not have this limit.
 - With low-delay off, HEVC sends one large frame when the bitrate changes on a very busy picture: about 160 KB at 1.5 Mbps. On text it stays under 65 KB.
 - AV1 is not available on this Intel chip.
-- NVIDIA encoding has not been tested here: the engine can't use the RTX while the Intel chip draws the screen.
+- The engine can't use the RTX yet while the Intel chip draws the screen.
+
+## NVIDIA RTX 5070 Laptop
+
+Same pictures and steps, through the engine's own NVIDIA code (`HesperNvencTest`). Each step lasts 2 seconds, with the first half second left out. No screen is needed.
+
+| Asked | H.264 text | H.264 noise | HEVC text | HEVC noise | AV1 text | AV1 noise |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 15,000 | 7,555 | 14,609 | 5,210 | 14,577 | 2,383 | 19,353 |
+| 5,000 | 3,427 | 5,006 | 3,629 | 6,605 | 1,936 | 24,811 |
+| 1,500 | 1,123 | 3,297 | 1,672 | 1,813 | 1,382 | 20,437 |
+| 3,000 | 2,484 | 3,460 | 2,230 | 3,217 | 1,585 | 22,026 |
+| 1,000 | 813 | 3,470 | 1,183 | 1,904 | 1,017 | 24,596 |
+| 8,000 | 5,601 | 7,894 | 4,174 | 9,170 | 2,109 | 22,702 |
+| 20,000 | 5,162 | 19,305 | 4,119 | 19,293 | 1,947 | 21,537 |
+
+- **The change works for all three codecs.** It normally takes under 0.3 ms and adds no key frame. In these runs no frame took longer than 4 ms.
+- **AV1 can't go below about 20 Mbps on the noise picture.** An encoder freshly opened at 3 Mbps does the same, so the live change is not the cause. We have not checked how AV1 behaves in real games.
+- HEVC goes up to about a third over the target on noise at 5 Mbps, also when freshly opened.

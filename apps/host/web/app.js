@@ -115,7 +115,7 @@ function showPc(state) {
   const facts = [
     ['Processor', pc.processor],
     ['Memory', `${pc.memory_gb} GB`],
-    ['Graphics', pc.graphics.map(g => g.name).join(' and ')],
+    ['Graphics', pc.graphics.map(g => g.encodes.length ? `${g.name} (${g.encodes.join(', ')})` : g.name).join(' and ')],
     ['Screen', pc.screens.map(s => `${s.width} x ${s.height}, ${s.hz} Hz`).join(' and ') || 'None'],
     ['Private network', { ready: `Tailscale, ${network.address}`, 'signed-out': 'Tailscale is signed out', off: 'Tailscale is off', 'not-installed': 'Tailscale is not installed' }[network.status] || 'Not known'],
     ['Engine', state.engine ? `Hesper ${state.engine}` : 'Not the Hesper version'],

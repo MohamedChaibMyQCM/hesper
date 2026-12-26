@@ -7,7 +7,7 @@ Updated 26 December 2026. "Tested" says exactly what was tested.
 | # | Alpha 0.1 needs | Status |
 | --- | --- | --- |
 | 1 | Install the Host on the Legion | **Ready, not installed.** The package is built. Installing it needs administrator approval |
-| 2 | Detect the RTX 5070 and its codecs | **Partly.** The card, the screen and which chip draws it are detected. Codecs are chosen by the engine and not shown yet |
+| 2 | Detect the RTX 5070 and its codecs | **Works.** The page and `doctor` show each chip, what it can encode, and which one draws the screen |
 | 3 | A Client on another device | **Works** with Moonlight on Android |
 | 4 | Pair securely | **Works** (Sunshine and Moonlight) |
 | 5 | Connect over another network | **Works.** Tested once on mobile data, through a relay |
@@ -23,11 +23,11 @@ Updated 26 December 2026. "Tested" says exactly what was tested.
 
 | Phase | What | Status |
 | --- | --- | --- |
-| 0. Research | Prototype, measurements, decisions | Done for Intel. NVIDIA encoding with changing bitrate is not tested |
-| 1. Host | Host app, page, diagnostics, history | Built, with an install script that also starts it with Windows. The script has not been run. Missing: tray icon |
+| 0. Research | Prototype, measurements, decisions | Done. Bitrate changes are tested on the real Intel and NVIDIA encoders |
+| 1. Host | Host app, page, diagnostics, history | Built, with a tray icon and an install script that also starts it with Windows. The script has not been run |
 | 2. Remote and adaptive | Path detection, real-time bitrate | Built, waiting for the real test |
 | 3. Client | Our own app, from Moonlight | Not started |
-| 4. Games | RTX encoding when Intel draws the screen, 120 fps, controllers | Not started. The RTX reached 86 fps at 2560 x 1600 in a separate test |
+| 4. Games | RTX encoding when Intel draws the screen, 120 fps, controllers | Not started, but the RTX encoder already obeys our bitrate control. The RTX reached 86 fps at 2560 x 1600 in a separate test |
 | 5. Work | Virtual display (also needed to stream with the lid closed), clipboard, files, several screens | Not started |
 | 6. Release | Signed installers, updates, licence and patent check, security review | Not started |
 

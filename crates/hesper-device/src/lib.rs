@@ -33,6 +33,8 @@ pub struct Graphics {
     pub memory_mb: u64,
     /// This chip draws at least one screen.
     pub drives_screen: bool,
+    /// What this chip can encode, best first.
+    pub encodes: Vec<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -116,6 +118,18 @@ impl Pc {
                 "Open the laptop lid, wake the screen, or connect a monitor. A closed laptop can't stream yet.",
             );
         }
+        // `Other` is left out: we can't tell a virtual adapter from a real one.
+        let draws = self.graphics.iter().find(|g| g.drives_screen);
+        if let Some(chip) = draws.filter(|g| g.maker != Maker::Other && g.encodes.is_empty()) {
+            add(
+                Level::Problem,
+                format!(
+                    "The {} draws the screen, but Windows finds no video encoder in it.",
+                    chip.name
+                ),
+                "Update its graphics driver. Until then the processor does the work, which is slower.",
+            );
+        }
         if let Some(m) = self.sleep_minutes.filter(|m| *m > 0) {
             add(
                 Level::Problem,
@@ -163,6 +177,7 @@ mod tests {
             maker,
             memory_mb: 8_000,
             drives_screen,
+            encodes: vec!["HEVC", "H.264"],
         };
         Pc {
             processor: "Test".into(),
@@ -210,6 +225,15 @@ mod tests {
         assert_eq!(a.len(), 6);
         assert!(a.windows(2).all(|w| w[0].level <= w[1].level));
         assert!(a.iter().any(|a| a.what.contains("30 minutes")));
+    }
+
+    #[test]
+    fn a_chip_without_an_encoder_is_reported_only_if_it_draws_the_screen() {
+        let mut pc = legion();
+        pc.graphics[0].encodes.clear();
+        assert_eq!(pc.advice().len(), 1);
+        pc.graphics[1].encodes.clear();
+        assert!(pc.advice()[0].what.contains("no video encoder"));
     }
 
     #[test]

@@ -1,6 +1,8 @@
 //! Hesper Host: the Hesper app on the computer at home.
 
 mod brain;
+#[cfg(windows)]
+mod tray;
 mod web;
 
 use brain::Brain;
@@ -62,11 +64,18 @@ impl Shared {
     }
 }
 
+/// How the person sees Hesper: in a terminal, or as an icon next to the clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    Terminal,
+    Tray,
+}
+
 /// Run one command. An error is a sentence for the person using Hesper.
-pub fn run(word: &str) -> Result<ExitCode, String> {
+pub fn run(word: &str, look: Look) -> Result<ExitCode, String> {
     match word {
-        "" => serve(true),
-        "--no-open" => serve(false),
+        "" => serve(true, look),
+        "--no-open" => serve(false, look),
         "doctor" => doctor(),
         "sessions" => sessions(),
         "version" | "--version" => {
@@ -90,7 +99,16 @@ fn doctor() -> Result<ExitCode, String> {
     let pc = Pc::look();
     println!("{}, {} GB memory", pc.processor, pc.memory_gb);
     for g in &pc.graphics {
-        println!("{}{}", g.name, if g.drives_screen { " (draws the screen)" } else { "" });
+        let encodes = if g.encodes.is_empty() {
+            "no video encoder found".into()
+        } else {
+            format!("encodes {}", g.encodes.join(", "))
+        };
+        println!(
+            "{}{}, {encodes}",
+            g.name,
+            if g.drives_screen { " (draws the screen)" } else { "" }
+        );
     }
     for s in &pc.screens {
         println!("Screen {} x {} at {} Hz", s.width, s.height, s.hz);
@@ -147,7 +165,7 @@ fn sessions() -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn serve(open_page: bool) -> Result<ExitCode, String> {
+fn serve(open_page: bool, look: Look) -> Result<ExitCode, String> {
     let server = match tiny_http::Server::http(("127.0.0.1", PORT)) {
         Ok(server) => server,
         Err(e) => {
@@ -186,6 +204,13 @@ fn serve(open_page: bool) -> Result<ExitCode, String> {
     if open_page {
         show(&address);
     }
+    #[cfg(windows)]
+    if look == Look::Tray {
+        let for_tray = shared.clone();
+        std::thread::spawn(move || tray::run(for_tray, move || show(&address)));
+    }
+    #[cfg(not(windows))]
+    let _ = look;
     web::run(&server, PORT, &key, &shared);
     Ok(ExitCode::SUCCESS)
 }

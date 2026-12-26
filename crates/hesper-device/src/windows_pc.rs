@@ -1,13 +1,19 @@
 use super::{Graphics, Maker, Pc, Screen, Service};
-use windows::core::{w, HSTRING, PCWSTR};
+use windows::core::{w, Interface, HSTRING, PCWSTR};
 use windows::Win32::Devices::Display::{
     DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
     DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
     DISPLAYCONFIG_TARGET_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS,
 };
 use windows::Win32::Foundation::{ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SUCCESS};
-use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
+use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
+use windows::Win32::Graphics::Direct3D12::{D3D12CreateDevice, ID3D12Device};
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE};
 use windows::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS};
+use windows::Win32::Media::MediaFoundation::{
+    ID3D12VideoDevice, D3D12_FEATURE_DATA_VIDEO_ENCODER_CODEC, D3D12_FEATURE_VIDEO_ENCODER_CODEC,
+    D3D12_VIDEO_ENCODER_CODEC_AV1, D3D12_VIDEO_ENCODER_CODEC_H264, D3D12_VIDEO_ENCODER_CODEC_HEVC,
+};
 use windows::Win32::System::Power::{
     GetSystemPowerStatus, PowerGetActiveScheme, PowerReadACValueIndex, SYSTEM_POWER_STATUS,
 };
@@ -121,11 +127,44 @@ fn graphics_and_screens() -> windows::core::Result<(Vec<Graphics>, Vec<Screen>)>
                 maker: Maker::from_id(about.VendorId),
                 memory_mb: about.DedicatedVideoMemory as u64 / 1_048_576,
                 drives_screen: screens.len() > before,
+                encodes: encodes(&adapter),
                 name,
             });
         }
     }
     Ok((chips, screens))
+}
+
+/// Ask the chip itself what it can encode. (Media Foundation only lists what the
+/// driver installed: Intel's offers AV1 on chips that can't do it.)
+fn encodes(adapter: &IDXGIAdapter1) -> Vec<&'static str> {
+    let mut device: Option<ID3D12Device> = None;
+    // SAFETY: plain COM calls; every object is owned by its smart pointer.
+    let video = unsafe { D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, &mut device) }
+        .ok()
+        .and(device)
+        .and_then(|d| d.cast::<ID3D12VideoDevice>().ok());
+    let Some(video) = video else { return Vec::new() };
+    let codecs = [
+        ("AV1", D3D12_VIDEO_ENCODER_CODEC_AV1),
+        ("HEVC", D3D12_VIDEO_ENCODER_CODEC_HEVC),
+        ("H.264", D3D12_VIDEO_ENCODER_CODEC_H264),
+    ];
+    let can = |codec| {
+        let mut ask = D3D12_FEATURE_DATA_VIDEO_ENCODER_CODEC {
+            Codec: codec,
+            ..Default::default()
+        };
+        let size = size_of_val(&ask) as u32;
+        // SAFETY: `ask` is the structure this question needs, with its size.
+        unsafe { video.CheckFeatureSupport(D3D12_FEATURE_VIDEO_ENCODER_CODEC, (&raw mut ask).cast(), size) }.is_ok()
+            && ask.IsSupported.as_bool()
+    };
+    codecs
+        .into_iter()
+        .filter(|(_, codec)| can(*codec))
+        .map(|(name, _)| name)
+        .collect()
 }
 
 fn registry(key: PCWSTR, value: PCWSTR) -> Option<String> {

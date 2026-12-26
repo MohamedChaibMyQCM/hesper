@@ -1,9 +1,9 @@
-//! `hesper`: the same app without a terminal window, for the Start menu.
+//! `hesper`: the same app without a terminal window: an icon next to the clock.
 #![windows_subsystem = "windows"]
 
 fn main() -> std::process::ExitCode {
     let word = std::env::args().nth(1).unwrap_or_default();
-    hesper_host::run(&word).unwrap_or_else(|why| {
+    hesper_host::run(&word, hesper_host::Look::Tray).unwrap_or_else(|why| {
         // At sign-in nobody asked for a window, so stay quiet.
         if word.is_empty() {
             tell(&why);
