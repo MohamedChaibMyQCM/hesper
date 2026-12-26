@@ -1,0 +1,377 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: MohamedChaibMyQCM <ceo@myqcmdz.com>
+Date: Sat, 26 Dec 2026 07:24:55 +0100
+Subject: [PATCH] Never contact outside servers: no connection tests, STUN,
+ update checks or Discord
+
+Modified for EOSIA Hesper on 26 December 2026.
+---
+ app/app.pro                     |  3 ---
+ app/backend/computermanager.cpp | 48 +--------------------------------
+ app/gui/PcView.qml              | 40 ---------------------------
+ app/gui/SettingsView.qml        | 11 --------
+ app/gui/computermodel.cpp       | 31 ---------------------
+ app/gui/computermodel.h         |  2 --
+ app/gui/main.qml                | 39 ---------------------------
+ app/settings/mappingmanager.cpp |  6 -----
+ app/streaming/session.cpp       |  4 ---
+ 9 files changed, 1 insertion(+), 183 deletions(-)
+
+diff --git a/app/app.pro b/app/app.pro
+index 0ed44ab..c6ce220 100644
+--- a/app/app.pro
++++ b/app/app.pro
+@@ -153,9 +153,6 @@ win32 {
+     LIBS += -llibssl -llibcrypto -lSDL2 -lSDL2_ttf -lavcodec -lavutil -lswscale -lopus -ldxgi -ld3d11 -llibplacebo
+     CONFIG += ffmpeg libplacebo
+ }
+-win32:!winrt {
+-    CONFIG += discord-rpc
+-}
+ macx {
+     !disable-prebuilts {
+         LIBS += -lssl.3 -lcrypto.3 -lavcodec.63 -lavutil.61 -lswscale.10 -lopus.0 -lSDL2 -lSDL2_ttf -lplacebo
+diff --git a/app/backend/computermanager.cpp b/app/backend/computermanager.cpp
+index 96177da..a8ac09c 100644
+--- a/app/backend/computermanager.cpp
++++ b/app/backend/computermanager.cpp
+@@ -185,9 +185,6 @@ ComputerManager::ComputerManager(StreamingPreferences* prefs)
+     }
+     settings.endArray();
+ 
+-    // Fetch latest compatibility data asynchronously
+-    m_CompatFetcher.start();
+-
+     // Start the delayed flush thread to handle saveHosts() calls
+     m_DelayedFlushThread = new DelayedFlushThread(this);
+     m_DelayedFlushThread->start();
+@@ -805,19 +802,7 @@ private:
+             return serverInfo;
+         } catch (...) {
+             if (!m_Mdns) {
+-                unsigned int portTestResult;
+-
+-                if (m_ComputerManager->m_Prefs->detectNetworkBlocking) {
+-                    // We failed to connect to the specified PC. Let's test to make sure this network
+-                    // isn't blocking Moonlight, so we can tell the user about it.
+-                    portTestResult = LiTestClientConnectivity("qt.conntest.moonlight-stream.org", 443,
+-                                                              ML_PORT_FLAG_TCP_47984 | ML_PORT_FLAG_TCP_47989);
+-                }
+-                else {
+-                    portTestResult = 0;
+-                }
+-
+-                emit computerAddCompleted(false, portTestResult != 0 && portTestResult != ML_TEST_RESULT_INCONCLUSIVE);
++                emit computerAddCompleted(false, false);
+             }
+             return QString();
+         }
+@@ -888,18 +873,6 @@ private:
+                 newComputer->localAddress = m_Address;
+             }
+ 
+-            // Get the WAN IP address using STUN if we're on mDNS over IPv4
+-            if (QHostAddress(newComputer->localAddress.address()).protocol() == QAbstractSocket::IPv4Protocol) {
+-                quint32 addr;
+-                int err = LiFindExternalAddressIP4("stun.moonlight-stream.org", 3478, &addr);
+-                if (err == 0) {
+-                    newComputer->setRemoteAddress(QHostAddress(qFromBigEndian(addr)));
+-                }
+-                else {
+-                    qWarning() << "STUN failed to get WAN address:" << err;
+-                }
+-            }
+-
+             if (!m_MdnsIpv6Address.isNull()) {
+                 Q_ASSERT(QHostAddress(m_MdnsIpv6Address.address()).protocol() == QAbstractSocket::IPv6Protocol);
+                 newComputer->ipv6Address = m_MdnsIpv6Address;
+@@ -909,12 +882,6 @@ private:
+             newComputer->manualAddress = m_Address;
+         }
+ 
+-        QHostAddress hostAddress(m_Address.address());
+-        bool addressIsSiteLocalV4 =
+-                hostAddress.isInSubnet(QHostAddress("10.0.0.0"), 8) ||
+-                hostAddress.isInSubnet(QHostAddress("172.16.0.0"), 12) ||
+-                hostAddress.isInSubnet(QHostAddress("192.168.0.0"), 16);
+-
+         {
+             // Check if this PC already exists using opportunistic read lock
+             m_ComputerManager->m_Lock.lockForRead();
+@@ -963,19 +930,6 @@ private:
+                 // Drop the lock before notifying
+                 m_ComputerManager->m_Lock.unlock();
+ 
+-                // If this wasn't added via mDNS but it is a RFC 1918 IPv4 address and not a VPN,
+-                // go ahead and do the STUN request now to populate an external address.
+-                if (!m_Mdns && addressIsSiteLocalV4 && newComputer->getActiveAddressReachability() != NvComputer::RI_VPN) {
+-                    quint32 addr;
+-                    int err = LiFindExternalAddressIP4("stun.moonlight-stream.org", 3478, &addr);
+-                    if (err == 0) {
+-                        newComputer->setRemoteAddress(QHostAddress(qFromBigEndian(addr)));
+-                    }
+-                    else {
+-                        qWarning() << "STUN failed to get WAN address:" << err;
+-                    }
+-                }
+-
+                 // For non-mDNS clients, let them know it succeeded
+                 if (!m_Mdns) {
+                     emit computerAddCompleted(true, false);
+diff --git a/app/gui/PcView.qml b/app/gui/PcView.qml
+index 719feb8..f185ef0 100644
+--- a/app/gui/PcView.qml
++++ b/app/gui/PcView.qml
+@@ -78,7 +78,6 @@ CenteredGridView {
+         var model = Qt.createQmlObject('import ComputerModel 1.0; ComputerModel {}', parent, '')
+         model.initialize(ComputerManager)
+         model.pairingCompleted.connect(pairingComplete)
+-        model.connectionTestCompleted.connect(testConnectionDialog.connectionTestComplete)
+         return model
+     }
+ 
+@@ -185,14 +184,6 @@ CenteredGridView {
+                     onTriggered: computerModel.wakeComputer(index)
+                     visible: !model.online && model.wakeable
+                 }
+-                NavigableMenuItem {
+-                    text: qsTr("Test Network")
+-                    onTriggered: {
+-                        computerModel.testConnectionForComputer(index)
+-                        testConnectionDialog.open()
+-                    }
+-                }
+-
+                 NavigableMenuItem {
+                     text: qsTr("Rename PC")
+                     onTriggered: {
+@@ -315,37 +306,6 @@ CenteredGridView {
+         }
+     }
+ 
+-    NavigableMessageDialog {
+-        id: testConnectionDialog
+-        closePolicy: Popup.CloseOnEscape
+-        standardButtons: Dialog.Ok
+-
+-        onAboutToShow: {
+-            testConnectionDialog.text = qsTr("Hesper is testing your network connection to determine if any required ports are blocked.") + "\n\n" + qsTr("This may take a few seconds…")
+-            showSpinner = true
+-        }
+-
+-        function connectionTestComplete(result, blockedPorts)
+-        {
+-            if (result === -1) {
+-                text = qsTr("The network test could not be performed because none of Hesper's connection testing servers were reachable from this PC. Check your Internet connection or try again later.")
+-                imageSrc = "qrc:/res/baseline-warning-24px.svg"
+-            }
+-            else if (result === 0) {
+-                text = qsTr("This network does not appear to be blocking Hesper. If you still have trouble connecting, check your PC's firewall settings.") + "\n\n" + qsTr("If you are trying to stream over the Internet, install the Hesper Internet Hosting Tool on your gaming PC and run the included Internet Streaming Tester to check your gaming PC's Internet connection.")
+-                imageSrc = "qrc:/res/baseline-check_circle_outline-24px.svg"
+-            }
+-            else {
+-                text = qsTr("Your PC's current network connection seems to be blocking Hesper. Streaming over the Internet may not work while connected to this network.") + "\n\n" + qsTr("The following network ports were blocked:") + "\n"
+-                text += blockedPorts
+-                imageSrc = "qrc:/res/baseline-error_outline-24px.svg"
+-            }
+-
+-            // Stop showing the spinner and show the image instead
+-            showSpinner = false
+-        }
+-    }
+-
+     NavigableDialog {
+         id: renamePcDialog
+         property string label: qsTr("Enter the new name for this PC:")
+diff --git a/app/gui/SettingsView.qml b/app/gui/SettingsView.qml
+index 5a14e19..3ca8cb0 100644
+--- a/app/gui/SettingsView.qml
++++ b/app/gui/SettingsView.qml
+@@ -1782,17 +1782,6 @@ Flickable {
+                     }
+                 }
+ 
+-                CheckBox {
+-                    id: detectNetworkBlocking
+-                    width: parent.width
+-                    text: qsTr("Automatically detect blocked connections (Recommended)")
+-                    font.pointSize: 12
+-                    checked: StreamingPreferences.detectNetworkBlocking
+-                    onCheckedChanged: {
+-                        StreamingPreferences.detectNetworkBlocking = checked
+-                    }
+-                }
+-
+                 CheckBox {
+                     id: showPerformanceOverlay
+                     width: parent.width
+diff --git a/app/gui/computermodel.cpp b/app/gui/computermodel.cpp
+index 4e3aae3..7feedfe 100644
+--- a/app/gui/computermodel.cpp
++++ b/app/gui/computermodel.cpp
+@@ -184,35 +184,6 @@ QString ComputerModel::generatePinString()
+     return m_ComputerManager->generatePinString();
+ }
+ 
+-class DeferredTestConnectionTask : public QObject, public QRunnable
+-{
+-    Q_OBJECT
+-public:
+-    void run()
+-    {
+-        unsigned int portTestResult = LiTestClientConnectivity("qt.conntest.moonlight-stream.org", 443, ML_PORT_FLAG_ALL);
+-        if (portTestResult == ML_TEST_RESULT_INCONCLUSIVE) {
+-            emit connectionTestCompleted(-1, QString());
+-        }
+-        else {
+-            char blockedPorts[512];
+-            LiStringifyPortFlags(portTestResult, "\n", blockedPorts, sizeof(blockedPorts));
+-            emit connectionTestCompleted(portTestResult, QString(blockedPorts));
+-        }
+-    }
+-
+-signals:
+-    void connectionTestCompleted(int result, QString blockedPorts);
+-};
+-
+-void ComputerModel::testConnectionForComputer(int)
+-{
+-    DeferredTestConnectionTask* testConnectionTask = new DeferredTestConnectionTask();
+-    QObject::connect(testConnectionTask, &DeferredTestConnectionTask::connectionTestCompleted,
+-                     this, &ComputerModel::connectionTestCompleted);
+-    QThreadPool::globalInstance()->start(testConnectionTask);
+-}
+-
+ void ComputerModel::pairComputer(int computerIndex, QString pin)
+ {
+     Q_ASSERT(computerIndex < m_Computers.count());
+@@ -241,5 +212,3 @@ void ComputerModel::handleComputerStateChanged(NvComputer* computer)
+         emit dataChanged(createIndex(index, 0), createIndex(index, 0));
+     }
+ }
+-
+-#include "computermodel.moc"
+diff --git a/app/gui/computermodel.h b/app/gui/computermodel.h
+index 815cc9a..7b3e0cd 100644
+--- a/app/gui/computermodel.h
++++ b/app/gui/computermodel.h
+@@ -37,7 +37,6 @@ public:
+ 
+     Q_INVOKABLE void pairComputer(int computerIndex, QString pin);
+ 
+-    Q_INVOKABLE void testConnectionForComputer(int computerIndex);
+ 
+     Q_INVOKABLE void wakeComputer(int computerIndex);
+ 
+@@ -47,7 +46,6 @@ public:
+ 
+ signals:
+     void pairingCompleted(QVariant error);
+-    void connectionTestCompleted(int result, QString blockedPorts);
+ 
+ private slots:
+     void handleComputerStateChanged(NvComputer* computer);
+diff --git a/app/gui/main.qml b/app/gui/main.qml
+index 5109b90..08dd631 100644
+--- a/app/gui/main.qml
++++ b/app/gui/main.qml
+@@ -5,7 +5,6 @@ import QtQuick.Window 2.2
+ import QtQuick.Controls.Material 2.2
+ 
+ import ComputerManager 1.0
+-import AutoUpdateChecker 1.0
+ import StreamingPreferences 1.0
+ import SystemProperties 1.0
+ import SdlGamepadKeyNavigation 1.0
+@@ -340,44 +339,6 @@ ApplicationWindow {
+                 }
+             }
+ 
+-            NavigableToolButton {
+-                property string browserUrl: ""
+-
+-                id: updateButton
+-
+-                iconSource: "qrc:/res/update.svg"
+-
+-                ToolTip.delay: 1000
+-                ToolTip.timeout: 3000
+-                ToolTip.visible: hovered || visible
+-
+-                // Invisible until we get a callback notifying us that
+-                // an update is available
+-                visible: false
+-
+-                onClicked: {
+-                    if (SystemProperties.hasBrowser) {
+-                        Qt.openUrlExternally(browserUrl);
+-                    }
+-                }
+-
+-                function updateAvailable(version, url)
+-                {
+-                    ToolTip.text = qsTr("Update available for Hesper: Version %1").arg(version)
+-                    updateButton.browserUrl = url
+-                    updateButton.visible = true
+-                }
+-
+-                Component.onCompleted: {
+-                    AutoUpdateChecker.onUpdateAvailable.connect(updateAvailable)
+-                    AutoUpdateChecker.start()
+-                }
+-
+-                Keys.onDownPressed: {
+-                    stackView.currentItem.forceActiveFocus(Qt.TabFocus)
+-                }
+-            }
+-
+             NavigableToolButton {
+                 id: helpButton
+                 visible: SystemProperties.hasBrowser
+diff --git a/app/settings/mappingmanager.cpp b/app/settings/mappingmanager.cpp
+index e6b5f53..a9ae7b7 100644
+--- a/app/settings/mappingmanager.cpp
++++ b/app/settings/mappingmanager.cpp
+@@ -16,12 +16,6 @@ MappingManager::MappingManager()
+ {
+     QSettings settings;
+ 
+-    // Load updated mappings from the Internet once per Moonlight launch
+-    if (s_MappingFetcher == nullptr) {
+-        s_MappingFetcher = new MappingFetcher();
+-        s_MappingFetcher->start();
+-    }
+-
+     // First load existing saved mappings. This ensures the user's
+     // hints can always override the old data.
+     int mappingCount = settings.beginReadArray(SER_GAMEPADMAPPING);
+diff --git a/app/streaming/session.cpp b/app/streaming/session.cpp
+index 74e0afa..b435a4d 100644
+--- a/app/streaming/session.cpp
++++ b/app/streaming/session.cpp
+@@ -45,7 +45,6 @@
+ #include <QQuickOpenGLUtils>
+ #endif
+ 
+-#define CONN_TEST_SERVER "qt.conntest.moonlight-stream.org"
+ 
+ CONNECTION_LISTENER_CALLBACKS Session::k_ConnCallbacks = {
+     Session::clStageStarting,
+@@ -76,9 +75,7 @@ void Session::clStageStarting(int stage)
+ 
+ void Session::clStageFailed(int stage, int errorCode)
+ {
+-    // Perform the port test now, while we're on the async connection thread and not blocking the UI.
+     unsigned int portFlags = LiGetPortFlagsFromStage(stage);
+-    s_ActiveSession->m_PortTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
+ 
+     char failingPorts[128];
+     LiStringifyPortFlags(portFlags, ", ", failingPorts, sizeof(failingPorts));
+@@ -88,7 +85,6 @@ void Session::clStageFailed(int stage, int errorCode)
+ void Session::clConnectionTerminated(int errorCode)
+ {
+     unsigned int portFlags = LiGetPortFlagsFromTerminationErrorCode(errorCode);
+-    s_ActiveSession->m_PortTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
+ 
+     // Display the termination dialog if this was not intended
+     switch (errorCode) {

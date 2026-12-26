@@ -1,0 +1,277 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: MohamedChaibMyQCM <ceo@myqcmdz.com>
+Date: Sat, 26 Dec 2026 07:24:55 +0100
+Subject: [PATCH] Hesper look and wording, and send this PC's name when pairing
+
+Modified for EOSIA Hesper on 26 December 2026.
+---
+ app/backend/nvpairingmanager.cpp | 20 +++++++++----
+ app/gui/AutoResizingComboBox.qml |  2 +-
+ app/gui/NavigableDialog.qml      |  5 ++++
+ app/gui/PcView.qml               |  6 ++--
+ app/gui/main.qml                 | 49 ++------------------------------
+ app/languages/qml_fr.ts          | 12 ++++++++
+ app/main.cpp                     |  7 ++---
+ 7 files changed, 40 insertions(+), 61 deletions(-)
+
+diff --git a/app/backend/nvpairingmanager.cpp b/app/backend/nvpairingmanager.cpp
+index 82a67b7..a99cb1b 100644
+--- a/app/backend/nvpairingmanager.cpp
++++ b/app/backend/nvpairingmanager.cpp
+@@ -1,6 +1,8 @@
+ #include "nvpairingmanager.h"
+ #include "utils.h"
+ 
++#include <QRegularExpression>
++#include <QSysInfo>
+ #include <stdexcept>
+ 
+ #include <openssl/bio.h>
+@@ -11,6 +13,14 @@
+ 
+ #define REQUEST_TIMEOUT_MS 5000
+ 
++// The name the PC shows while this one waits to be paired. Only what can't change the request.
++static QString deviceName()
++{
++    static const QRegularExpression unsafe("[^\\p{L}\\p{N}._-]+", QRegularExpression::UseUnicodePropertiesOption);
++    const QString name = QSysInfo::machineHostName().replace(unsafe, "-").left(40);
++    return name.isEmpty() ? QStringLiteral("Windows") : name;
++}
++
+ NvPairingManager::NvPairingManager(NvComputer* computer) :
+     m_Http(computer)
+ {
+@@ -232,7 +242,7 @@ NvPairingManager::pair(QString appVersion, QString pin, QSslCertificate& serverC
+ 
+     QString getCert = m_Http.openConnectionToString(m_Http.m_BaseUrlHttp,
+                                                     "pair",
+-                                                    "devicename=roth&updateState=1&phrase=getservercert&salt=" +
++                                                    "devicename=" + deviceName() + "&updateState=1&phrase=getservercert&salt=" +
+                                                     salt.toHex() + "&clientcert=" + IdentityManager::get()->getCertificate().toHex(),
+                                                     0);
+     NvHTTP::verifyResponseStatus(getCert);
+@@ -266,7 +276,7 @@ NvPairingManager::pair(QString appVersion, QString pin, QSslCertificate& serverC
+     QByteArray encryptedChallenge = encrypt(randomChallenge, aesKey);
+     QString challengeXml = m_Http.openConnectionToString(m_Http.m_BaseUrlHttp,
+                                                          "pair",
+-                                                         "devicename=roth&updateState=1&clientchallenge=" +
++                                                         "devicename=" + deviceName() + "&updateState=1&clientchallenge=" +
+                                                          encryptedChallenge.toHex(),
+                                                          REQUEST_TIMEOUT_MS);
+     NvHTTP::verifyResponseStatus(challengeXml);
+@@ -297,7 +307,7 @@ NvPairingManager::pair(QString appVersion, QString pin, QSslCertificate& serverC
+     QByteArray encryptedChallengeResponseHash = encrypt(paddedHash, aesKey);
+     QString respXml = m_Http.openConnectionToString(m_Http.m_BaseUrlHttp,
+                                                     "pair",
+-                                                    "devicename=roth&updateState=1&serverchallengeresp=" +
++                                                    "devicename=" + deviceName() + "&updateState=1&serverchallengeresp=" +
+                                                     encryptedChallengeResponseHash.toHex(),
+                                                     REQUEST_TIMEOUT_MS);
+     NvHTTP::verifyResponseStatus(respXml);
+@@ -344,7 +354,7 @@ NvPairingManager::pair(QString appVersion, QString pin, QSslCertificate& serverC
+ 
+     QString secretRespXml = m_Http.openConnectionToString(m_Http.m_BaseUrlHttp,
+                                                           "pair",
+-                                                          "devicename=roth&updateState=1&clientpairingsecret=" +
++                                                          "devicename=" + deviceName() + "&updateState=1&clientpairingsecret=" +
+                                                           clientPairingSecret.toHex(),
+                                                           REQUEST_TIMEOUT_MS);
+     NvHTTP::verifyResponseStatus(secretRespXml);
+@@ -357,7 +367,7 @@ NvPairingManager::pair(QString appVersion, QString pin, QSslCertificate& serverC
+ 
+     QString pairChallengeXml = m_Http.openConnectionToString(m_Http.m_BaseUrlHttps,
+                                                              "pair",
+-                                                             "devicename=roth&updateState=1&phrase=pairchallenge",
++                                                             "devicename=" + deviceName() + "&updateState=1&phrase=pairchallenge",
+                                                              REQUEST_TIMEOUT_MS);
+     NvHTTP::verifyResponseStatus(pairChallengeXml);
+     if (NvHTTP::getXmlString(pairChallengeXml, "paired") != "1")
+diff --git a/app/gui/AutoResizingComboBox.qml b/app/gui/AutoResizingComboBox.qml
+index 1aaab5a..1e39cc5 100644
+--- a/app/gui/AutoResizingComboBox.qml
++++ b/app/gui/AutoResizingComboBox.qml
+@@ -43,7 +43,7 @@ ComboBox {
+         // Override the popup color to improve contrast with the overridden
+         // Material 2 background color set in main.qml.
+         if (SystemProperties.usesMaterial3Theme) {
+-            popup.background.color = "#424242"
++            popup.background.color = "#1B1D2E"
+         }
+     }
+ 
+diff --git a/app/gui/NavigableDialog.qml b/app/gui/NavigableDialog.qml
+index 4384d5b..10e5d29 100644
+--- a/app/gui/NavigableDialog.qml
++++ b/app/gui/NavigableDialog.qml
+@@ -1,9 +1,14 @@
+ import QtQuick 2.0
+ import QtQuick.Controls 2.5
++import QtQuick.Controls.Material 2.2
+ 
+ Dialog {
+     modal: true
+     anchors.centerIn: Overlay.overlay
++    Material.background: "#10111C"
++
++    // The Material theme dims with near white when it is dark
++    Overlay.modal: Rectangle { color: "#B307080E" }
+ 
+     onClosed: {
+         // We must force focus back to the last item. If we don't,
+diff --git a/app/gui/PcView.qml b/app/gui/PcView.qml
+index f185ef0..acf9f49 100644
+--- a/app/gui/PcView.qml
++++ b/app/gui/PcView.qml
+@@ -153,7 +153,7 @@ CenteredGridView {
+             width: parent.width
+             anchors.top: pcIcon.bottom
+             anchors.bottom: parent.bottom
+-            font.pointSize: 36
++            font.pointSize: 22
+             horizontalAlignment: Text.AlignHCenter
+             wrapMode: Text.Wrap
+             elide: Text.ElideRight
+@@ -285,8 +285,8 @@ CenteredGridView {
+ 
+         // don't allow edits to the rest of the window while open
+         property string pin : "0000"
+-        text:qsTr("Please enter %1 on your host PC. This dialog will close when pairing is completed.").arg(pin)+"\n\n"+
+-             qsTr("If your host PC is running Sunshine, navigate to the Sunshine web UI to enter the PIN.")
++        text:qsTr("On your PC, open Hesper from the icon next to the clock, then type %1 there. This window closes by itself.").arg(pin)+"\n\n"+
++             qsTr("If that PC has plain Sunshine, use the PIN page of Sunshine.")
+         standardButtons: Dialog.Cancel
+         onRejected: {
+             // FIXME: We should interrupt pairing here
+diff --git a/app/gui/main.qml b/app/gui/main.qml
+index 08dd631..498dfcf 100644
+--- a/app/gui/main.qml
++++ b/app/gui/main.qml
+@@ -27,7 +27,7 @@ ApplicationWindow {
+         // in order to improve contrast between GFE's placeholder box art
+         // and the background of the app grid.
+         if (SystemProperties.usesMaterial3Theme) {
+-            Material.background = "#303030"
++            Material.background = "#07080E"
+         }
+ 
+         SdlGamepadKeyNavigation.enable()
+@@ -287,32 +287,12 @@ ApplicationWindow {
+             Label {
+                 id: versionLabel
+                 visible: stackView.currentItem instanceof SettingsView
+-                text: qsTr("Version %1").arg(SystemProperties.versionString)
++                text: qsTr("Version %1").arg(SystemProperties.versionString) + ". " + qsTr("Based on Moonlight. Free software, GPL version 3.")
+                 font.pointSize: 12
+                 horizontalAlignment: Qt.AlignRight
+                 verticalAlignment: Qt.AlignVCenter
+             }
+ 
+-            NavigableToolButton {
+-                id: discordButton
+-                visible: SystemProperties.hasBrowser &&
+-                         stackView.currentItem instanceof SettingsView
+-
+-                iconSource: "qrc:/res/discord.svg"
+-
+-                ToolTip.delay: 1000
+-                ToolTip.timeout: 3000
+-                ToolTip.visible: hovered
+-                ToolTip.text: qsTr("Join our community on Discord")
+-
+-                // TODO need to make sure browser is brought to foreground.
+-                onClicked: Qt.openUrlExternally("https://moonlight-stream.org/discord");
+-
+-                Keys.onDownPressed: {
+-                    stackView.currentItem.forceActiveFocus(Qt.TabFocus)
+-                }
+-            }
+-
+             NavigableToolButton {
+                 id: addPcButton
+                 visible: stackView.currentItem instanceof PcView
+@@ -339,31 +319,6 @@ ApplicationWindow {
+                 }
+             }
+ 
+-            NavigableToolButton {
+-                id: helpButton
+-                visible: SystemProperties.hasBrowser
+-
+-                iconSource: "qrc:/res/question_mark.svg"
+-
+-                ToolTip.delay: 1000
+-                ToolTip.timeout: 3000
+-                ToolTip.visible: hovered
+-                ToolTip.text: qsTr("Help") + (helpShortcut.nativeText ? (" ("+helpShortcut.nativeText+")") : "")
+-
+-                Shortcut {
+-                    id: helpShortcut
+-                    sequence: StandardKey.HelpContents
+-                    onActivated: helpButton.clicked()
+-                }
+-
+-                // TODO need to make sure browser is brought to foreground.
+-                onClicked: Qt.openUrlExternally("https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide");
+-
+-                Keys.onDownPressed: {
+-                    stackView.currentItem.forceActiveFocus(Qt.TabFocus)
+-                }
+-            }
+-
+             NavigableToolButton {
+                 // TODO: Implement gamepad mapping then unhide this button
+                 visible: false
+diff --git a/app/languages/qml_fr.ts b/app/languages/qml_fr.ts
+index 0da3a9d..d1cd9ee 100644
+--- a/app/languages/qml_fr.ts
++++ b/app/languages/qml_fr.ts
+@@ -215,6 +215,14 @@
+ </context>
+ <context>
+     <name>PcView</name>
++    <message>
++        <source>On your PC, open Hesper from the icon next to the clock, then type %1 there. This window closes by itself.</source>
++        <translation>Sur votre PC, ouvrez Hesper avec l&apos;icône près de l&apos;horloge, puis saisissez-y %1. Cette fenêtre se ferme toute seule.</translation>
++    </message>
++    <message>
++        <source>If that PC has plain Sunshine, use the PIN page of Sunshine.</source>
++        <translation>Si ce PC utilise Sunshine seul, passez par la page PIN de Sunshine.</translation>
++    </message>
+     <message>
+         <location filename="../gui/PcView.qml" line="21"/>
+         <source>Computers</source>
+@@ -1244,6 +1252,10 @@
+ </context>
+ <context>
+     <name>main</name>
++    <message>
++        <source>Based on Moonlight. Free software, GPL version 3.</source>
++        <translation>Basé sur Moonlight. Logiciel libre, GPL version 3.</translation>
++    </message>
+     <message>
+         <location filename="../gui/main.qml" line="444"/>
+         <source>Settings</source>
+diff --git a/app/main.cpp b/app/main.cpp
+index 5225a77..72e7dd4 100644
+--- a/app/main.cpp
++++ b/app/main.cpp
+@@ -971,16 +971,13 @@ int main(int argc, char *argv[])
+ 
+     // These are defaults that we allow the user to override
+     if (!qEnvironmentVariableIsSet("QT_QUICK_CONTROLS_MATERIAL_ACCENT")) {
+-        qputenv("QT_QUICK_CONTROLS_MATERIAL_ACCENT", "Purple");
++        qputenv("QT_QUICK_CONTROLS_MATERIAL_ACCENT", "#F472B6");
+     }
+     if (!qEnvironmentVariableIsSet("QT_QUICK_CONTROLS_MATERIAL_VARIANT")) {
+         qputenv("QT_QUICK_CONTROLS_MATERIAL_VARIANT", "Dense");
+     }
+     if (!qEnvironmentVariableIsSet("QT_QUICK_CONTROLS_MATERIAL_PRIMARY")) {
+-        // Qt 6.9 began to use a different shade of Material.Indigo when we use a dark theme
+-        // (which is all the time). The new color looks washed out, so manually specify the
+-        // old primary color unless the user overrides it themselves.
+-        qputenv("QT_QUICK_CONTROLS_MATERIAL_PRIMARY", "#3F51B5");
++        qputenv("QT_QUICK_CONTROLS_MATERIAL_PRIMARY", "#10111C");
+     }
+ 
+     QQmlApplicationEngine engine;

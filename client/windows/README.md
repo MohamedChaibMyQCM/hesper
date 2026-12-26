@@ -1,0 +1,36 @@
+# Hesper for Windows
+
+The app is [Moonlight for PC](https://github.com/moonlight-stream/moonlight-qt) 6.2.0 (GPL-3.0) at the exact version in `MOONLIGHT_COMMIT`. `rename.sh` puts our name in its sentences and translations, then the patches in `patches/` are applied in order.
+
+| Patch | What it does |
+| --- | --- |
+| 0001 | Builds it as `HesperClient.exe`, with its own name, version, icon and settings, so it lives next to Moonlight |
+| 0002 | Contacts only your PCs. Moonlight also asks outside servers for updates, controller lists, your public address and blocked ports, and talks to Discord |
+| 0003 | Hesper colours and wording, and sends this computer's name when pairing, so Hesper's page can show it |
+| 0004 | Reopens a broken stream by itself |
+
+This app is for the computer you hold. The PC you connect to runs the Hesper Host.
+
+## When the connection breaks
+
+- **Up to about 10 seconds:** the stream stays open and continues.
+- **Longer:** the app looks for the PC for two minutes, at every address it knows, and reopens the stream. Esc stops it.
+- **It does not retry** when you or the PC ended the stream on purpose, when the stream lasted less than 10 seconds, or for an error that would come back.
+
+## Build
+
+You need Git with Bash, Python with `py7zr`, and Visual Studio Build Tools 2022 with C++. [jom](https://wiki.qt.io/Jom) is optional and makes it faster.
+
+```powershell
+bash client/windows/prepare.sh build/pc
+python client/windows/fetch-qt.py build/qt
+client\windows\build.bat build\pc build\qt
+```
+
+The app is then in `build\pc\out\app`.
+
+## Limits
+
+- English and French are complete. Other languages show English for the sentences we changed. There is no Arabic yet.
+- There is no installer and no signature. Windows warns when you open an unsigned app from the internet.
+- The "Help" button in error messages opens Moonlight's help page in your browser.

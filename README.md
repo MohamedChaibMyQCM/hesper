@@ -17,7 +17,7 @@ The picture keeps moving when the connection gets worse. Hesper watches **both d
 | --- | --- |
 | **Hesper Host** (`apps/host`, `crates/`) | Our own Rust program: bitrate control, connection path, hardware checks, diagnostics, session history and the interface |
 | **Engine** (`engine/`) | [Sunshine](https://github.com/SunshineStream/Sunshine) at a fixed version, with a small patch that lets the Host steer it |
-| **Client** | Our Android app (`client/android/`), built from [Moonlight](https://moonlight-stream.org). On other devices, Moonlight itself works |
+| **Client** | Our apps for Android (`client/android/`) and Windows (`client/windows/`), built from [Moonlight](https://moonlight-stream.org). On other devices, Moonlight itself works |
 | **Private network** | [Tailscale](https://tailscale.com): encrypted, with no open ports on your router |
 
 ## Build and test

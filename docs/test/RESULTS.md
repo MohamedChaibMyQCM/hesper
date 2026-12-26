@@ -133,3 +133,19 @@ The real Hesper engine and Host on the Legion, on separate ports, next to the in
 **Found on the way:** a list that is too long left out the newest device, so it could not be removed. The newest now comes first.
 
 **Not tested:** the engine as an installed Windows service, a person who is not an administrator, removing a device during a stream, and Moonlight on another system.
+
+## The Hesper Windows app, 26 December 2026, 07:30
+
+The app ran on the Legion. The picture came from a small Linux PC with a virtual screen and plain Sunshine, at 1280 x 720, 30 fps. The Legion's own screen was off.
+
+| Check | Result |
+| --- | --- |
+| Pair with plain Sunshine | Works |
+| Pair from the app's window with the Hesper engine, answered through Hesper's page | Works. The page shows the computer's name, and the app's window is in French |
+| Stream | About 30 frames per second received, decoded and drawn, none lost |
+| Cut the link for 20 seconds | The app says "Connection lost. Looking for your PC…". The picture was back within 15 seconds of the link returning, twice |
+| Press Esc while it looks | It stops. The first version left an empty screen when started from the command line. Fixed |
+| Leave the link down for more than two minutes | It gives up and says so |
+| Servers contacted at start | None outside. Only the PCs on the local and private network |
+
+**Not tested:** a second computer, a real network change, reopening a stream started from the app's window, full screen, hardware decoding, sound by ear, controllers, and the bitrate control, which needs a picture from the Hesper engine.

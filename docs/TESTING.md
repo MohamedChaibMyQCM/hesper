@@ -63,3 +63,12 @@ Add `--fixed` to see the same connection without our bitrate control.
 3. Pair through the debug link: run `adb reverse tcp:42989 tcp:42989` and `adb reverse tcp:42984 tcp:42984`, add `127.0.0.1:42989` in the app, and run `pc.sh pin` with the number it shows.
 4. Run `adb reverse --remove-all`, add `10.0.2.2:42989`, and stream.
 5. Write `down` to `/tmp/link` in that Ubuntu to cut the connection, and `up` to restore it.
+
+## Test the Windows app without a second computer
+
+1. Start `tests/android/pc.sh` in the throwaway Ubuntu, as above.
+2. Work in an empty folder with an empty file named `portable.dat`, so the app keeps its test settings there.
+3. Pair with `HesperClient.exe pair 127.0.0.1:42989 --pin 4821`, then run `pc.sh pin 4821`.
+4. Stream with `HesperClient.exe stream 127.0.0.1:42989 Desktop --720 --fps 30 --display-mode windowed`, wait more than 10 seconds, and cut the link as above.
+
+To pair with the real engine and Hesper's page, use `tests/pairing/run.py --serve` and port 41989.

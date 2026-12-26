@@ -1,0 +1,306 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: MohamedChaibMyQCM <ceo@myqcmdz.com>
+Date: Sat, 26 Dec 2026 07:24:56 +0100
+Subject: [PATCH] Reopen a broken stream by itself
+
+Modified for EOSIA Hesper on 26 December 2026.
+---
+ app/gui/StreamSegue.qml   | 119 +++++++++++++++++++++++++++++++++++---
+ app/languages/qml_fr.ts   |  12 ++++
+ app/streaming/session.cpp |  35 +++++++++++
+ app/streaming/session.h   |  14 +++++
+ 4 files changed, 173 insertions(+), 7 deletions(-)
+
+diff --git a/app/gui/StreamSegue.qml b/app/gui/StreamSegue.qml
+index 48ba382..1282707 100644
+--- a/app/gui/StreamSegue.qml
++++ b/app/gui/StreamSegue.qml
+@@ -2,6 +2,7 @@ import QtQuick 2.0
+ import QtQuick.Controls 2.2
+ import QtQuick.Window 2.2
+ 
++import ComputerManager 1.0
+ import SdlGamepadKeyNavigation 1.0
+ import Session 1.0
+ import SystemProperties 1.0
+@@ -14,6 +15,89 @@ Item {
+     property bool isResume : false
+     property bool quitAfter : false
+ 
++    // Reopening a broken stream
++    readonly property int giveUpMs : 120000
++    property Session nextSession
++    property double brokeAt : 0 // 0 until a stream that worked breaks
++    property bool started : false
++    property bool polling : false
++
++    // A stream that never worked must show its real error instead
++    function shouldReopen()
++    {
++        if (session.connectionLost() && session.proven()) {
++            brokeAt = Date.now()
++            return true
++        }
++        return brokeAt > 0 && (session.connectionLost() || !started)
++    }
++
++    function waitForHost()
++    {
++        started = false
++        if (!polling) {
++            polling = true
++            // Our own reference: the window only polls while it is active
++            ComputerManager.startPolling()
++        }
++
++        nextSession = session.again()
++        streamSegueErrorDialog.text = ""
++        stageText = qsTr("Connection lost. Looking for your PC…")
++        hintText.text = qsTr("Press Esc to stop")
++        stageSpinner.visible = stageLabel.visible = hintText.visible = true
++        window.visible = true
++        reopenTimer.start()
++    }
++
++    function stopWaiting()
++    {
++        reopenTimer.stop()
++        if (polling) {
++            polling = false
++            ComputerManager.stopPollingAsync()
++        }
++    }
++
++    function stopReopening(event)
++    {
++        event.accepted = reopenTimer.running
++        if (event.accepted) {
++            stopWaiting()
++            nextSession = null
++            finish()
++        }
++    }
++
++    Keys.onEscapePressed: function(event) { stopReopening(event) }
++    Keys.onBackPressed: function(event) { stopReopening(event) }
++
++    Timer {
++        id: reopenTimer
++        interval: 500
++        repeat: true
++        onTriggered: {
++            if (Date.now() - brokeAt >= giveUpMs) {
++                stopWaiting()
++                nextSession = null
++                stageSpinner.visible = stageLabel.visible = hintText.visible = false
++                streamSegueErrorDialog.text = qsTr("Your PC did not answer for two minutes. Your apps are still open there, unless it was turned off.")
++                finish()
++            }
++            // The old session must be gone first
++            else if (session === null && nextSession.hostAnswers()) {
++                stop()
++                console.info("Reopening the stream")
++                session = nextSession
++                nextSession = null
++                connectSession()
++                SystemProperties.waitForAsyncLoad()
++                streamLoader.active = false
++                streamLoader.active = true
++            }
++        }
++    }
++
+     function stageStarting(stage)
+     {
+         // Update the spinner text
+@@ -32,6 +116,9 @@ Item {
+ 
+     function connectionStarted()
+     {
++        started = true
++        stopWaiting()
++
+         // Hide the UI contents so the user doesn't
+         // see them briefly when we pop off the StackView
+         stageSpinner.visible = false
+@@ -65,6 +152,17 @@ Item {
+             streamSegueErrorDialog.text += "\n\n" + qsTr("This PC's Internet connection is blocking Hesper. Streaming over the Internet may not work while connected to this network.")
+         }
+ 
++        if (shouldReopen()) {
++            waitForHost()
++            SdlGamepadKeyNavigation.enable()
++            return
++        }
++
++        finish()
++    }
++
++    function finish()
++    {
+         // Re-enable GUI gamepad usage now
+         SdlGamepadKeyNavigation.enable()
+ 
+@@ -101,6 +199,8 @@ Item {
+     }
+ 
+     StackView.onDeactivating: {
++        stopWaiting()
++
+         // Show the toolbar again when popped off the stack
+         toolBar.visible = true
+ 
+@@ -112,6 +212,18 @@ Item {
+         // Hide the toolbar before we start loading
+         toolBar.visible = false
+ 
++        connectSession()
++
++        // Ensure the SystemProperties async thread is finished,
++        // since it may currently be using the SDL video subsystem
++        SystemProperties.waitForAsyncLoad()
++
++        // Kick off the stream
++        streamLoader.active = true
++    }
++
++    function connectSession()
++    {
+         // Hook up our signals
+         session.stageStarting.connect(stageStarting)
+         session.stageFailed.connect(stageFailed)
+@@ -120,13 +232,6 @@ Item {
+         session.quitStarting.connect(quitStarting)
+         session.sessionFinished.connect(sessionFinished)
+         session.readyForDeletion.connect(sessionReadyForDeletion)
+-
+-        // Ensure the SystemProperties async thread is finished,
+-        // since it may currently be using the SDL video subsystem
+-        SystemProperties.waitForAsyncLoad()
+-
+-        // Kick off the stream
+-        streamLoader.active = true
+     }
+ 
+     Timer {
+diff --git a/app/languages/qml_fr.ts b/app/languages/qml_fr.ts
+index d1cd9ee..98a9aec 100644
+--- a/app/languages/qml_fr.ts
++++ b/app/languages/qml_fr.ts
+@@ -1203,6 +1203,18 @@
+ </context>
+ <context>
+     <name>StreamSegue</name>
++    <message>
++        <source>Connection lost. Looking for your PC…</source>
++        <translation>Connexion perdue. Nouvelle recherche de votre PC…</translation>
++    </message>
++    <message>
++        <source>Press Esc to stop</source>
++        <translation>Appuyez sur Échap pour arrêter</translation>
++    </message>
++    <message>
++        <source>Your PC did not answer for two minutes. Your apps are still open there, unless it was turned off.</source>
++        <translation>Votre PC n&apos;a pas répondu pendant deux minutes. Vos applications y sont toujours ouvertes, sauf s&apos;il a été éteint.</translation>
++    </message>
+     <message>
+         <location filename="../gui/StreamSegue.qml" line="12"/>
+         <source>Resuming %1...</source>
+diff --git a/app/streaming/session.cpp b/app/streaming/session.cpp
+index b435a4d..9586672 100644
+--- a/app/streaming/session.cpp
++++ b/app/streaming/session.cpp
+@@ -86,6 +86,12 @@ void Session::clConnectionTerminated(int errorCode)
+ {
+     unsigned int portFlags = LiGetPortFlagsFromTerminationErrorCode(errorCode);
+ 
++    s_ActiveSession->m_ConnectionLost = errorCode != ML_ERROR_GRACEFUL_TERMINATION &&
++                                        errorCode != ML_ERROR_PROTECTED_CONTENT &&
++                                        errorCode != ML_ERROR_FRAME_CONVERSION;
++    s_ActiveSession->m_Proven = s_ActiveSession->m_Streaming.isValid() &&
++                                s_ActiveSession->m_Streaming.elapsed() >= 10000;
++
+     // Display the termination dialog if this was not intended
+     switch (errorCode) {
+     case ML_ERROR_GRACEFUL_TERMINATION:
+@@ -1708,6 +1714,7 @@ bool Session::startConnectionAsync()
+         return false;
+     }
+ 
++    m_Streaming.start();
+     emit connectionStarted();
+     return true;
+ }
+@@ -1761,6 +1768,34 @@ void Session::start()
+     thread->start();
+ }
+ 
++bool Session::connectionLost() const
++{
++    return m_ConnectionLost;
++}
++
++bool Session::proven() const
++{
++    return m_Proven;
++}
++
++Session* Session::again()
++{
++    {
++        // What we knew is from before the break. The polling thread looks again.
++        QWriteLocker lock(&m_Computer->lock);
++        m_Computer->state = NvComputer::CS_UNKNOWN;
++    }
++    return new Session(m_Computer, m_App, m_Preferences);
++}
++
++bool Session::hostAnswers() const
++{
++    QReadLocker lock(&m_Computer->lock);
++    return m_Computer->state == NvComputer::CS_ONLINE &&
++            m_Computer->pairState == NvComputer::PS_PAIRED &&
++            (m_Computer->currentGameId == 0 || m_Computer->currentGameId == m_App.id);
++}
++
+ void Session::interrupt()
+ {
+     // Stop any connection in progress
+diff --git a/app/streaming/session.h b/app/streaming/session.h
+index 53ac9e0..2502ca6 100644
+--- a/app/streaming/session.h
++++ b/app/streaming/session.h
+@@ -1,5 +1,8 @@
+ #pragma once
+ 
++#include <atomic>
++
++#include <QElapsedTimer>
+ #include <QSemaphore>
+ #include <QQuickWindow>
+ 
+@@ -104,6 +107,14 @@ public:
+     Q_INVOKABLE bool initialize(QQuickWindow* qtWindow);
+     Q_INVOKABLE void start();
+     Q_INVOKABLE void interrupt();
++
++    // The network broke the stream. Not true when someone ended it, or the PC can't stream.
++    Q_INVOKABLE bool connectionLost() const;
++    // It ran long enough to call it working
++    Q_INVOKABLE bool proven() const;
++    // A new session for the same app. It must wait until the PC answers again.
++    Q_INVOKABLE Session* again();
++    Q_INVOKABLE bool hostAnswers() const;
+     Q_PROPERTY(QStringList launchWarnings MEMBER m_LaunchWarnings NOTIFY launchWarningsChanged);
+ 
+     static
+@@ -267,6 +278,9 @@ private:
+ 
+     bool m_AsyncConnectionSuccess;
+     int m_PortTestResults;
++    std::atomic<bool> m_ConnectionLost {false};
++    std::atomic<bool> m_Proven {false};
++    QElapsedTimer m_Streaming;
+ 
+     int m_ActiveVideoFormat;
+     int m_ActiveVideoWidth;
