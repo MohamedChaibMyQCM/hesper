@@ -578,3 +578,11 @@ The first version lost 58% at 1.5 Mbps, because it only noticed long delays; fix
 **A Host that comes and goes:** a small stand-in for the Host connected during a stream and asked for 3.5 Mbps. The engine stopped deciding, used 3.5 Mbps, and went on from there two seconds after the Host left. If automatic quality is switched off in Hesper, that choice only counts while Hesper runs.
 
 1,072 tests pass on Windows, 28 link tests on Linux. **Not tried:** the real sign-in screen, the installed service, and real mobile data.
+
+## An installer to double-click, 26 December 2026, 18:30
+
+The Hesper app for the PC you want to reach could only be installed by typing a command as administrator. Both Windows packages now have the same `Install Hesper.cmd`: a small window in English, French or Arabic, like Windows. For this app Windows asks for permission first.
+
+`tests/installer/run.ps1` runs the window against a pretend installer: 7 endings in 3 languages, all 21 right. Nothing is installed. One fault was found by really starting it: after the permission question the window would have stayed invisible. Fixed.
+
+**Not tried:** the real permission question with this window, and a real installation through it. No native reader has checked the Arabic.

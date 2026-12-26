@@ -17,7 +17,7 @@ try {
     $out = Join-Path $root "dist\$name"
     if (Test-Path $out) { Remove-Item $out -Recurse }
     New-Item -ItemType Directory $out | Out-Null
-    Copy-Item target\release\hesper.exe, target\release\hesper-host.exe, LICENSE, NOTICE.md, installers\windows-host\install.ps1 $out
+    Copy-Item target\release\hesper.exe, target\release\hesper-host.exe, LICENSE, NOTICE.md, installers\windows-host\install.ps1, installers\window\setup.ps1, 'installers\window\Install Hesper.cmd' $out
     # The updater reads it before it trusts a package.
     [IO.File]::WriteAllText((Join-Path $out 'VERSION'), $version)
     Copy-Item licences\host.txt (Join-Path $out 'THIRD-PARTY.txt')

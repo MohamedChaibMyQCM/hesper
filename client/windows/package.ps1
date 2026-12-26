@@ -17,7 +17,7 @@ try {
     if (Test-Path $out) { Remove-Item $out -Recurse }
     New-Item -ItemType Directory $out | Out-Null
     Copy-Item (Join-Path $App '*') $out -Recurse
-    Copy-Item LICENSE, NOTICE.md, client\windows\install.ps1, 'client\windows\Install Hesper.cmd' $out
+    Copy-Item LICENSE, NOTICE.md, client\windows\install.ps1, installers\window\setup.ps1, 'installers\window\Install Hesper.cmd' $out
     [IO.File]::WriteAllText((Join-Path $out 'VERSION'), $version)
     Copy-Item licences\windows-client.txt (Join-Path $out 'THIRD-PARTY.txt')
     python tools\licences.py check $out

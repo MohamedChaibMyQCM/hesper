@@ -48,7 +48,7 @@ foreach ($item in $new, $old) {
     if (Test-Path -LiteralPath $item) { Remove-Item -LiteralPath $item -Recurse -Force }
 }
 New-Item -ItemType Directory -Force $new | Out-Null
-Get-ChildItem -LiteralPath $PSScriptRoot | Where-Object Name -notin 'source.zip', 'Install Hesper.cmd' |
+Get-ChildItem -LiteralPath $PSScriptRoot | Where-Object Name -notin 'source.zip', 'Install Hesper.cmd', 'setup.ps1' |
     Copy-Item -Destination $new -Recurse
 if (Test-Path -LiteralPath $folder) { Move-Item -LiteralPath $folder $old }
 try { Move-Item -LiteralPath $new $folder }

@@ -41,6 +41,6 @@ Unpack the zip and double-click `Install Hesper.cmd`. It installs for your own a
 ## Limits
 
 - English, French and Arabic are complete. Other languages show English for the sentences we changed. An AI wrote the Arabic; a native reader should check it.
-- There is no signature, so Windows warns when you open the app from the internet. The installer speaks English only.
+- There is no signature, so Windows warns when you open the app from the internet. The installer speaks English, French and Arabic; details of a rare error stay in English.
 - The app does not update itself. Install the newer version over it.
 - The "Help" button in error messages opens Moonlight's help page in your browser.

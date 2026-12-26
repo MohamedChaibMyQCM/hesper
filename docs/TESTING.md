@@ -131,3 +131,11 @@ adb shell CLASSPATH=/data/local/tmp/clip.jar app_process / PhoneClipboard set <b
 ```powershell
 $env:HESPER_FILES_TEST = "$env:TEMP\hesper-files"; cargo run -p hesper-host
 ```
+
+## Install window
+
+Runs it with a pretend installer, outside the screen. `-Pictures <folder>` saves what it looked like.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tests\installer\run.ps1
+```
