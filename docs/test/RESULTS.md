@@ -557,6 +557,6 @@ Our Android app on an emulated phone, streaming from our engine on Linux, Wi-Fi 
 | --- | --- | --- |
 | From Wi-Fi off to connected again over mobile data | 14 s, one run | 5.3 s, one run |
 
-Before, the app waited for ten seconds of silence. Now Android tells it that the network is gone. When Wi-Fi came back, the stream stayed on mobile data for the 24 seconds that were watched; when Android moves it back was not tested. Also not tested: a real phone, and a stream through Tailscale, which should move by itself.
+Before, the app waited for ten seconds of silence. Now Android tells it that the network is gone. In a second, longer run Wi-Fi came back: the stream stayed on mobile data for another 47 seconds, until Android closed that connection, and was connected over Wi-Fi 6 seconds later. A phone set to keep mobile data always on may stay on it. Not tested: a real phone, and a stream through Tailscale, which should move by itself.
 
 The same run showed that two buttons of the control bar were cut off in Arabic. Fixed.
