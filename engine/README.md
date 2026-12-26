@@ -19,6 +19,7 @@ The Hesper engine is [Sunshine](https://github.com/SunshineStream/Sunshine) (GPL
 | 0013 | Does not flood a weak connection: spreads out a picture that is too large for the bitrate, and sends one fresh picture at a time after a loss |
 | 0014 | Tells the Host how long a device has been silent, so it does not take silence for a good connection |
 | 0015 | Chooses the bitrate itself while no Host is there, for example before anyone signs in |
+| 0016 | Tells paired devices this PC's Tailscale address, so they find it away from home |
 
 **Encoders that can change bitrate while streaming:** Intel Quick Sync, NVIDIA NVENC and x264. Others keep a fixed bitrate, and the engine says so.
 

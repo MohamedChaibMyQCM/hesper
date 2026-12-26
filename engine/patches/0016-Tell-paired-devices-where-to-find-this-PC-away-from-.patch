@@ -1,0 +1,102 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EOSIA Hesper <hesper@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 19:16:21 +0100
+Subject: [PATCH] Tell paired devices where to find this PC away from home
+
+A device that found the PC on the home network knew only the home address,
+so it could not connect over mobile data.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/network.cpp             | 20 ++++++++++++++++++++
+ src/network.h               |  7 +++++++
+ src/nvhttp.cpp              |  5 +++++
+ tests/unit/test_network.cpp | 13 +++++++++++++
+ 4 files changed, 45 insertions(+)
+
+diff --git a/src/network.cpp b/src/network.cpp
+index ca895e6..ff7c1d0 100644
+--- a/src/network.cpp
++++ b/src/network.cpp
+@@ -65,6 +65,26 @@ namespace net {
+   /**
+    * @brief Classify an address using the configured loopback and LAN ranges without modifying them.
+    */
++  std::string private_network_address() {
++    boost::asio::io_context io;
++    ip::udp::socket socket {io};
++    boost::system::error_code ec;
++    // The address where Tailscale answers on every device. Connecting a UDP socket only picks a route.
++    if (socket.open(ip::udp::v4(), ec); ec) {
++      return {};
++    }
++    if (socket.connect({ip::make_address_v4("100.100.100.100"), 53}, ec); ec) {  // NOSONAR(cpp:S1313)
++      return {};
++    }
++    const auto local = socket.local_endpoint(ec);
++    if (ec) {
++      return {};
++    }
++    const auto range = ip::make_network_v4("100.64.0.0/10"sv);  // NOSONAR(cpp:S1313)
++    const auto address = local.address().to_v4();
++    return ip::make_network_v4(address, 10).network() == range.network() ? address.to_string() : std::string {};
++  }
++
+   net_e from_address(const std::string_view &view) {
+     if (auto addr = normalize_address(ip::make_address(view)); addr.is_v6()) {
+       for (const auto &range : pc_ips_v6) {
+diff --git a/src/network.h b/src/network.h
+index d5a09d4..0886c5b 100644
+--- a/src/network.h
++++ b/src/network.h
+@@ -88,6 +88,13 @@ namespace net {
+    */
+   net_e from_address(const std::string_view &view);
+ 
++  /**
++   * @brief Get this PC's address in a private network such as Tailscale.
++   * @details Asks the system which address it would use. Nothing is sent.
++   * @return IPv4 address in 100.64.0.0/10, or an empty string when there is none.
++   */
++  std::string private_network_address();
++
+   /**
+    * @brief Create an ENet host with the requested address family.
+    *
+diff --git a/src/nvhttp.cpp b/src/nvhttp.cpp
+index 8dff544..a39e804 100644
+--- a/src/nvhttp.cpp
++++ b/src/nvhttp.cpp
+@@ -1309,6 +1309,11 @@ namespace nvhttp {
+ 
+     if (!config::nvhttp.external_ip.empty()) {
+       tree.put("root.ExternalIP", config::nvhttp.external_ip);
++    } else if constexpr (std::is_same_v<SunshineHTTPS, T>) {
++      // Paired devices only: where to find this PC away from home.
++      if (const auto address = net::private_network_address(); !address.empty()) {
++        tree.put("root.ExternalIP", address);
++      }
+     }
+ 
+     auto current_appid = proc::proc.running();
+diff --git a/tests/unit/test_network.cpp b/tests/unit/test_network.cpp
+index 4a4d1fa..15aa77e 100644
+--- a/tests/unit/test_network.cpp
++++ b/tests/unit/test_network.cpp
+@@ -365,3 +365,16 @@ TEST_F(BindAddressTest, HostCreateReturnsEmptyHandleForUnresolvableAddress) {
+ 
+   EXPECT_FALSE(host);
+ }
++
++/**
++ * @brief Test that only an address of a private network such as Tailscale is ever given.
++ */
++TEST(PrivateNetworkAddressTest, IsEmptyOrInTheSharedRange) {
++  const auto address = net::private_network_address();
++  std::cout << "private network address: " << (address.empty() ? "none" : "found") << std::endl;
++  if (!address.empty()) {
++    const auto bytes = boost::asio::ip::make_address_v4(address).to_bytes();
++    EXPECT_EQ(bytes[0], 100);
++    EXPECT_EQ(bytes[1] & 0xC0, 64);
++  }
++}

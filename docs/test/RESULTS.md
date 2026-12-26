@@ -603,3 +603,19 @@ The Hesper app on a Galaxy S23 Ultra, at home on Wi-Fi, with the Host installed 
 On the desktop the app now keeps the pointer itself instead of sending movements, so it knows where it is. When started for a game it still sends movements. If someone moves the mouse on the PC meanwhile, the pointer jumps back at the next touch.
 
 Checked on an emulated phone by what the PC received: moving, clicking, typing, and following the pointer while zoomed. **Not tried yet** on the real phone, and not with a game.
+
+## The phone could not connect over mobile data, 26 December 2026, 19:00
+
+The Hesper app on the S23 was paired at home. On mobile data it did not connect. No stream request reached the engine, although the phone was online in Tailscale.
+
+**Likely cause, from the code:** an app that finds the PC on the home network saves only the home address. The PC never said that it also has a Tailscale address. The earlier mobile test used Moonlight. The phone itself was not inspected.
+
+**Fix (engine patch 0016):** the engine tells its Tailscale address to paired devices. Moonlight's own field for a second address carries it, so the app did not need a change.
+
+| Checked with the Linux test PC and an emulated phone | Result |
+| --- | --- |
+| The engine finds the address by itself (a stand-in address) | The app learned it within 8 seconds |
+| Someone who is not paired asks | Does not get it |
+| Home route cut, only the second address left | The app connected and streamed |
+
+The last row used an address set by hand, because the emulated phone cannot reach a Tailscale address of the test PC. All 1,073 engine tests pass on Windows. **Not tried yet:** the real phone on mobile data. A phone must open Hesper once at home after the update to learn the address.
