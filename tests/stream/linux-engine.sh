@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run a Hesper engine in WSL with a virtual screen and a busy picture. Used by run.py --wsl.
 # The engine lives on its own private network, so the kernel can slow it down.
-# Usage: linux-engine.sh <engine program> <config file> <socket> <base port> [one|two] [frames per second]
+# Usage: linux-engine.sh <engine program> <config file> <socket> <base port> [one|two] [frames per second] [jumpy]
 # "two" adds a second, plain green screen of 1280 x 720 (needs xserver-xorg-video-dummy).
 #        linux-engine.sh room <kbps> [longest queue in ms]
 if [ "$1" = room ]; then
@@ -63,6 +63,15 @@ ip addr add 10.78.0.1/24 dev hesper0
 ip link set hesper0 up
 ip netns exec hesper sh -c 'ip addr add 10.78.0.2/24 dev eth0; ip link set eth0 up; ip link set lo up'
 tc qdisc add dev hesper0 root netem delay 60ms
+if [ "${7:-}" = jumpy ]; then
+  # Replies come now early, now late, as on mobile data on 26 December 2026
+  while true; do
+    for more in 0 40 15 160 5 60 25 0 230 30 10 90 0 180 170 20 300 45; do
+      tc qdisc change dev hesper0 root netem delay "$((190 + more))ms"
+      sleep 0.5
+    done
+  done &
+fi
 # Whole packets, as on a real network, not bundles that the narrow point would drop at once
 ethtool -K hesper0 gso off tso off gro off > /dev/null 2>&1
 ip netns exec hesper ethtool -K eth0 gso off tso off gro off > /dev/null 2>&1

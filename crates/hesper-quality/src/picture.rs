@@ -15,6 +15,8 @@ const JAMMED_FPS: u32 = 5;
 /// Sending this much more than asked means that the frames themselves, with
 /// their padding and repair data, are what costs.
 const TOO_MANY_FRAMES: f64 = 1.5;
+/// Above this bitrate, padding is only a small part of what is sent.
+const PADDING_MATTERS_KBPS: u32 = 700;
 /// Never make the picture smaller than this.
 const LOWEST_HEIGHT: u32 = 360;
 /// Parts of the full width and height. 1080p becomes 720p, then 540p.
@@ -184,7 +186,8 @@ impl PictureControl {
         let up = self.steps[..self.now].iter().position(fits).or(self.now.checked_sub(1));
         let better = up.map(|i| self.steps[i]);
 
-        let frames_cost = used > TOO_MANY_FRAMES && worse.is_some_and(|p| p.same_size(now));
+        let frames_cost =
+            kbps <= PADDING_MATTERS_KBPS && used > TOO_MANY_FRAMES && worse.is_some_and(|p| p.same_size(now));
         let few_bits = has < self.bits * now.pixels_per_second();
         let short = worse.is_some() && !climbing && !light && (few_bits || frames_cost);
         let room = better.is_some_and(|p| {
