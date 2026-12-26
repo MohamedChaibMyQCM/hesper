@@ -1,0 +1,269 @@
+//! Hesper Host: the Hesper app on the computer at home.
+
+mod brain;
+mod web;
+
+use brain::Brain;
+use hesper_config::Store;
+use hesper_device::Pc;
+use hesper_network::{Provider, Tailscale};
+use hesper_telemetry::Level;
+use serde_json::json;
+use std::process::ExitCode;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const PORT: u16 = 47_800;
+
+const HELP: &str = "Hesper Host
+
+  hesper-host             Start Hesper and open its page
+  hesper-host --no-open   Start without opening the page
+  hesper-host doctor      Check this PC and explain what to fix
+  hesper-host sessions    Show the last sessions
+  hesper-host version     Show the version";
+
+/// Everything the threads share.
+pub struct Shared {
+    brain: Mutex<Brain>,
+    pc: Mutex<Option<Pc>>,
+}
+
+impl Shared {
+    pub fn new(store: Store) -> Self {
+        Self {
+            brain: Mutex::new(Brain::new(store)),
+            pc: Mutex::new(None),
+        }
+    }
+
+    pub fn brain(&self) -> MutexGuard<'_, Brain> {
+        // After a panic elsewhere the figures may be old, but still usable.
+        self.brain.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn pc(&self) -> MutexGuard<'_, Option<Pc>> {
+        self.pc.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn state(&self) -> serde_json::Value {
+        let pc = self.pc().clone();
+        let brain = self.brain();
+        json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "engine": brain.engine(),
+            "streams": brain.streams(),
+            "network": brain.network(),
+            "settings": brain.settings(),
+            "sessions": brain.store().sessions(20).unwrap_or_default(),
+            "advice": pc.as_ref().map(Pc::advice).unwrap_or_default(),
+            "pc": pc,
+        })
+    }
+}
+
+/// Run one command. An error is a sentence for the person using Hesper.
+pub fn run(word: &str) -> Result<ExitCode, String> {
+    match word {
+        "" => serve(true),
+        "--no-open" => serve(false),
+        "doctor" => doctor(),
+        "sessions" => sessions(),
+        "version" | "--version" => {
+            println!("Hesper Host {}", env!("CARGO_PKG_VERSION"));
+            Ok(ExitCode::SUCCESS)
+        }
+        "help" | "--help" | "-h" => {
+            println!("{HELP}");
+            Ok(ExitCode::SUCCESS)
+        }
+        other => Err(format!("Unknown command: {other}\n\n{HELP}")),
+    }
+}
+
+fn open_store() -> Result<Store, String> {
+    let path = Store::default_path().ok_or("Windows did not say where to keep app data.")?;
+    Store::open(&path).map_err(|e| format!("Hesper can't open {}: {e}", path.display()))
+}
+
+fn doctor() -> Result<ExitCode, String> {
+    let pc = Pc::look();
+    println!("{}, {} GB memory", pc.processor, pc.memory_gb);
+    for g in &pc.graphics {
+        println!("{}{}", g.name, if g.drives_screen { " (draws the screen)" } else { "" });
+    }
+    for s in &pc.screens {
+        println!("Screen {} x {} at {} Hz", s.width, s.height, s.hz);
+    }
+    let network = Tailscale::find().look();
+    println!(
+        "Private network: {:?}, {} other devices",
+        network.status,
+        network.devices.len()
+    );
+    match hesper_engine::open() {
+        Ok(_) => println!("Engine link: ready"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            println!("Engine link: not there. The installed engine is not the Hesper engine.")
+        }
+        Err(_) => println!("Engine link: in use, so Hesper is already running"),
+    }
+    let advice = pc.advice();
+    println!();
+    for a in &advice {
+        let mark = match a.level {
+            Level::Problem => "Problem",
+            Level::Improve => "Better",
+            Level::Note => "Note",
+        };
+        println!("{mark}: {}\n  {}", a.what, a.action);
+    }
+    if advice.iter().any(|a| a.level == Level::Problem) {
+        return Ok(ExitCode::FAILURE);
+    }
+    println!("Nothing stops this PC from streaming.");
+    Ok(ExitCode::SUCCESS)
+}
+
+fn sessions() -> Result<ExitCode, String> {
+    let list = open_store()?.sessions(20).map_err(|e| e.to_string())?;
+    if list.is_empty() {
+        println!("No sessions yet.");
+    }
+    for s in list {
+        println!(
+            "{} min  {}x{} {} fps {}  {:.1} Mbps  {:.1}% lost  {} ms  {:?}",
+            s.seconds.div_ceil(60),
+            s.width,
+            s.height,
+            s.fps,
+            s.codec,
+            f64::from(s.average_kbps) / 1000.0,
+            s.loss * 100.0,
+            s.average_rtt_ms,
+            s.path
+        );
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn serve(open_page: bool) -> Result<ExitCode, String> {
+    let server = match tiny_http::Server::http(("127.0.0.1", PORT)) {
+        Ok(server) => server,
+        Err(e) => {
+            // Usually Hesper itself, started earlier.
+            let running = page_file().and_then(|f| std::fs::read_to_string(f).ok());
+            return match running {
+                Some(address) if open_page && is_ours(&address) => {
+                    show(&address);
+                    Ok(ExitCode::SUCCESS)
+                }
+                Some(_) => Err("Hesper is already running.".into()),
+                None => Err(format!(
+                    "Hesper can't start, because another program uses port {PORT}. ({e})"
+                )),
+            };
+        }
+    };
+    let mut random = [0u8; 32];
+    getrandom::fill(&mut random).map_err(|e| format!("Windows gave no random numbers: {e}"))?;
+    let key: String = random.iter().map(|b| format!("{b:02x}")).collect();
+    let shared = Arc::new(Shared::new(open_store()?));
+
+    let for_engine = shared.clone();
+    std::thread::spawn(move || follow_engine(&for_engine));
+    let for_pc = shared.clone();
+    std::thread::spawn(move || follow_pc(&for_pc));
+
+    // The part after # stays in the browser; it is never sent anywhere.
+    let address = format!("http://127.0.0.1:{PORT}/#{key}");
+    println!("Hesper is running. Its page, for this PC only:\n{address}");
+    // For the next start of Hesper. Windows keeps this folder private to the
+    // person signed in.
+    if let Some(file) = page_file() {
+        let _ = std::fs::write(file, &address);
+    }
+    if open_page {
+        show(&address);
+    }
+    web::run(&server, PORT, &key, &shared);
+    Ok(ExitCode::SUCCESS)
+}
+
+fn page_file() -> Option<std::path::PathBuf> {
+    Some(Store::default_path()?.with_file_name("page.txt"))
+}
+
+/// Never open anything but our own page, whatever the file says.
+fn is_ours(address: &str) -> bool {
+    address
+        .strip_prefix(&format!("http://127.0.0.1:{PORT}/#"))
+        .is_some_and(|key| key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn show(address: &str) {
+    let _ = std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", address])
+        .spawn();
+}
+
+fn follow_engine(shared: &Shared) {
+    let mut last_problem = String::new();
+    loop {
+        let result = hesper_engine::open().and_then(|link| {
+            let reader = std::io::BufReader::new(link.try_clone()?);
+            hesper_engine::talk(reader, link, |message| {
+                let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                shared.brain().on_message(message, now)
+            })
+        });
+        shared.brain().engine_gone();
+        if let Err(e) = result {
+            // Say it once, not every second.
+            if e.kind() != std::io::ErrorKind::NotFound && e.to_string() != last_problem {
+                last_problem = e.to_string();
+                eprintln!("Engine link: {last_problem}");
+            }
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+fn follow_pc(shared: &Shared) {
+    let tailscale = Tailscale::find();
+    let mut round = 0u64;
+    loop {
+        // Asked often enough to notice a new route during a stream.
+        let busy = !shared.brain().streams().is_empty();
+        if busy || round.is_multiple_of(5) {
+            let network = tailscale.look();
+            shared.brain().set_network(network);
+        }
+        if round.is_multiple_of(10) {
+            let pc = Pc::look();
+            *shared.pc() = Some(pc);
+        }
+        round += 1;
+        std::thread::sleep(Duration::from_secs(3));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_our_own_page_is_opened() {
+        let key = "0a".repeat(32);
+        assert!(is_ours(&format!("http://127.0.0.1:{PORT}/#{key}")));
+        for bad in [
+            String::new(),
+            "calc.exe".into(),
+            format!("http://127.0.0.1:{PORT}/#{key}x"),
+            format!("http://127.0.0.1:{PORT}.evil.example/#{key}"),
+            format!("https://evil.example/#{key}"),
+        ] {
+            assert!(!is_ours(&bad), "{bad}");
+        }
+    }
+}

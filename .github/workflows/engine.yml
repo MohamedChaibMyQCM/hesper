@@ -24,21 +24,8 @@ jobs:
           msystem: ucrt64
           update: true
           path-type: inherit
-          install: >-
-            git
-            mingw-w64-ucrt-x86_64-boost
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-cppwinrt
-            mingw-w64-ucrt-x86_64-curl-winssl
-            mingw-w64-ucrt-x86_64-libtiff
-            mingw-w64-ucrt-x86_64-miniupnpc
-            mingw-w64-ucrt-x86_64-nlohmann-json
-            mingw-w64-ucrt-x86_64-onevpl
-            mingw-w64-ucrt-x86_64-openssl
-            mingw-w64-ucrt-x86_64-opus
-            mingw-w64-ucrt-x86_64-toolchain
-            mingw-w64-ucrt-x86_64-qt6-static
-            mingw-w64-ucrt-x86_64-MinHook
+      - name: Build libraries
+        run: pacman -S --needed --noconfirm $(cat engine/packages.txt)
       - uses: actions/setup-node@v4
         with:
           node-version: lts/*
@@ -52,28 +39,10 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Fetch Sunshine and apply our patches
         run: bash engine/prepare.sh sunshine
-      - name: Python tools
-        working-directory: sunshine
+      - name: Build
         env:
           UV_PYTHON: ${{ steps.python.outputs.python-path }}
-        run: uv sync --locked --no-python-downloads --no-install-project
-      - name: Build
-        working-directory: sunshine
-        env:
-          BUILD_VERSION: '0.1.0'
-          BRANCH: hesper
-          COMMIT: ${{ github.sha }}
-        run: |
-          cmake -B build -G Ninja -S . \
-            -DBUILD_DOCS=OFF \
-            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-            -DSUNSHINE_ASSETS_DIR=assets \
-            -DSUNSHINE_DEFAULT_UPDATE_SOURCE=custom \
-            "-DSUNSHINE_DEFAULT_UPDATE_CHECK_COMMAND=cmd /c exit 1" \
-            -DSUNSHINE_PUBLISHER_NAME="EOSIA Hesper (modified Sunshine)" \
-            -DSUNSHINE_PUBLISHER_WEBSITE="https://github.com/SunshineStream/Sunshine" \
-            -DSUNSHINE_PUBLISHER_ISSUE_URL="https://github.com/${{ github.repository }}/issues"
-          cmake --build build
+        run: bash engine/build.sh sunshine
       - name: Test our link and what it touches
         working-directory: sunshine/build/tests
         run: ./test_sunshine.exe --gtest_filter='HesperLink*:*Nvenc*:*Stream*' --gtest_color=yes
