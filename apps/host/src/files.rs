@@ -186,10 +186,10 @@ fn place(status: Status, address: Option<IpAddr>) -> Result<SocketAddr, String> 
     }
     match (status, address) {
         (Status::Ready, Some(ip)) if hesper_network::is_tailscale(ip) => Ok((ip, PORT).into()),
-        (Status::NotInstalled, _) => Err("Sharing files needs Tailscale, which is not installed on this PC.".into()),
-        (Status::SignedOut, _) => Err("Sharing files needs Tailscale. Sign in to it on this PC.".into()),
-        (Status::Off, _) => Err("Sharing files needs Tailscale. Switch it on.".into()),
-        _ => Err("Waiting for Tailscale.".into()),
+        (Status::NotInstalled, _) => Err("Sharing files needs your private network, which is not set up on this PC.".into()),
+        (Status::SignedOut, _) => Err("Sharing files needs your private network. Sign in to it on this PC.".into()),
+        (Status::Off, _) => Err("Sharing files needs your private network. Switch it on.".into()),
+        _ => Err("Waiting for your private network.".into()),
     }
 }
 
