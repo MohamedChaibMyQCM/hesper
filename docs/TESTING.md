@@ -82,7 +82,7 @@ cargo build --release && cargo build --release --examples
 python tests/stream/run.py <path of build/sunshine in Ubuntu> client.exe target/release/hesper-host.exe --wsl <distribution>
 ```
 
-Add `--pad` to play a controller during the stream, also through the weak period: every button, stick and trigger, and rumble on the way back. A script in that Ubuntu reads it as a game would; it needs `python3-evdev`. Add `--queue 400` for a router that keeps up to 400 ms of data waiting instead of dropping it.
+Add `--pad` to play a controller during the stream, also through the weak period: every button, stick and trigger, and rumble on the way back. A script in that Ubuntu reads it as a game would; it needs `python3-evdev`. Add `--queue 400` for a router that keeps up to 400 ms of data waiting instead of dropping it. Add `--alone` to stream without the Hesper Host, as before anyone signs in; this one also works while Hesper runs on the PC.
 
 Add `--two-screens` to switch to a second screen and back. The test then reads the received video to see that the picture changed. It needs `xserver-xorg-video-dummy` and `x11-xserver-utils` in that Ubuntu.
 
