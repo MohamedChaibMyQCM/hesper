@@ -1,0 +1,211 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hesper build <build@localhost>
+Date: Sat, 26 Dec 2026 16:04:57 +0100
+Subject: [PATCH] Hesper link: do not flood a weak connection
+
+Send a picture that is too large for the bitrate over some time instead
+of all at once. Send one fresh picture at a time, not one for each of
+the many requests that follow a loss.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/hesper_link.cpp             | 24 ++++++++++++++++++++++++
+ src/hesper_link.h               | 28 ++++++++++++++++++++++++++++
+ src/stream.cpp                  | 24 ++++++++++++++++--------
+ tests/unit/test_hesper_link.cpp | 28 ++++++++++++++++++++++++++++
+ 4 files changed, 96 insertions(+), 8 deletions(-)
+
+diff --git a/src/hesper_link.cpp b/src/hesper_link.cpp
+index 7a6f3cc..e641df8 100644
+--- a/src/hesper_link.cpp
++++ b/src/hesper_link.cpp
+@@ -271,6 +271,18 @@ namespace hesper {
+     return static_cast<int>(std::min<std::uint64_t>(static_cast<std::uint64_t>(kbps) * static_cast<std::uint64_t>(fps) / static_cast<std::uint64_t>(frames), 4'000'000));
+   }
+ 
++  std::chrono::nanoseconds spread(std::uint32_t kbps, std::uint64_t bytes) {
++    using namespace std::chrono_literals;
++    // One kbps carries a bit each millisecond. A picture may be as large as 36 ms of the
++    // bitrate: one of 30 a second, with its repair data. The rest leaves at 3 times the bitrate.
++    const std::uint64_t at_once = std::uint64_t {kbps} * 36 / 8;
++    if (kbps == 0 || bytes <= at_once) {
++      return 0ns;
++    }
++    const std::uint64_t ns = (bytes - at_once) * 8 * 1'000'000 / (std::uint64_t {kbps} * 3);
++    return std::min(std::chrono::nanoseconds {ns}, std::chrono::nanoseconds {100ms});
++  }
++
+   int audio_bitrate(int full, int channels, std::uint32_t video_kbps, int now) {
+     if (video_kbps == 0) {
+       return full;
+@@ -338,6 +350,18 @@ namespace hesper {
+     unmatched_requests = std::min(unmatched_requests + 1, MAX_UNMATCHED);
+   }
+ 
++  bool session_link_t::needs_refresh(std::chrono::steady_clock::time_point now) {
++    // The lowest time, so that the loss of the fresh picture itself is never missed.
++    if (const auto rtt = rtt_ms.load(); rtt > 0) {
++      lowest_rtt = lowest_rtt == 0 ? rtt : std::min(lowest_rtt, rtt);
++    }
++    if (last_refresh && now < *last_refresh + std::chrono::milliseconds {lowest_rtt}) {
++      return false;
++    }
++    last_refresh = now;
++    return true;
++  }
++
+   void session_link_t::note_fec_status(const std::string_view &payload) {
+     // Layout of SS_FRAME_FEC_STATUS in moonlight-common-c, big-endian.
+     constexpr std::size_t SIZE = 21;
+diff --git a/src/hesper_link.h b/src/hesper_link.h
+index abac7a7..6e54640 100644
+--- a/src/hesper_link.h
++++ b/src/hesper_link.h
+@@ -15,6 +15,7 @@
+ #include <cstdint>
+ #include <deque>
+ #include <memory>
++#include <optional>
+ #include <mutex>
+ #include <optional>
+ #include <string>
+@@ -154,6 +155,19 @@ namespace hesper {
+      */
+     void note_refresh_request();
+ 
++    /**
++     * @brief Decide whether a request for a fresh picture needs one more.
++     *
++     * After a loss the Client asks many times a second. Until the last fresh picture can have
++     * arrived and an answer come back, a request is about something older. Fresh pictures are
++     * large, and sending one for each request keeps a weak connection flooded. Call from the
++     * control thread only.
++     *
++     * @param now When the request arrived.
++     * @return False when a fresh picture is still on its way.
++     */
++    bool needs_refresh(std::chrono::steady_clock::time_point now);
++
+     /**
+      * @brief Count a frame described by the Client's error-correction report.
+      *
+@@ -191,6 +205,8 @@ namespace hesper {
+     void count_lost(std::uint64_t frames);
+ 
+     std::int64_t last_lost_frame = -1;
++    std::optional<std::chrono::steady_clock::time_point> last_refresh;  ///< When a fresh picture was last allowed.
++    std::uint32_t lowest_rtt = 0;  ///< Lowest round-trip time in this stream; 0 until measured.
+     std::uint64_t unmatched_reports = 0;  ///< Lost frames that may still lead to a refresh request.
+     std::uint64_t unmatched_requests = 0;  ///< Refresh requests that may still be explained by a report.
+     mutable std::mutex peer_mutex;
+@@ -242,6 +258,18 @@ namespace hesper {
+    */
+   int audio_bitrate(int full, int channels, std::uint32_t video_kbps, int now);
+ 
++  /**
++   * @brief Say when the next part of a picture may be sent, so that a large one is no sudden burst.
++   *
++   * A picture of the usual size goes out at once. What is larger, such as a fresh full picture,
++   * is spread out, because routers and phone networks drop what arrives all at once.
++   *
++   * @param kbps Video bitrate the Host asked for; 0 when none.
++   * @param bytes What was already sent of this picture.
++   * @return Time to wait, counted from the start of the picture.
++   */
++  std::chrono::nanoseconds spread(std::uint32_t kbps, std::uint64_t bytes);
++
+   /**
+    * @brief Spaces out frames when the Host asks for fewer than the capture delivers.
+    */
+diff --git a/src/stream.cpp b/src/stream.cpp
+index 211b2e1..9cd9d27 100644
+--- a/src/stream.cpp
++++ b/src/stream.cpp
+@@ -1294,7 +1294,9 @@ namespace stream {
+     server->map(packetTypes[IDX_REQUEST_IDR_FRAME], [&](session_t *session, const std::string_view &payload) {
+       BOOST_LOG(debug) << "type [IDX_REQUEST_IDR_FRAME]"sv;
+ 
+-      session->video.idr_events->raise(true);
++      if (session->link->needs_refresh(std::chrono::steady_clock::now())) {
++        session->video.idr_events->raise(true);
++      }
+       session->link->note_refresh_request();
+     });
+ 
+@@ -1900,6 +1902,16 @@ namespace stream {
+         // Generic Segmentation Offload on Linux can't do more than 64.
+         send_batch_size = std::min<size_t>(64, send_batch_size);
+ 
++        // Spread out a picture that is too large for the bitrate the Host asked for.
++        const auto hesper_kbps = session->link->wanted_kbps.load();
++        const auto time_to_send = [&](size_t packets) -> std::chrono::nanoseconds {
++          const std::chrono::nanoseconds line = std::chrono::nanoseconds {1ms} * static_cast<std::int64_t>(packets) / static_cast<std::int64_t>(ratecontrol_packets_in_1ms);
++          return std::max(line, hesper::spread(hesper_kbps, packets * blocksize));
++        };
++        if (hesper_kbps > 0) {
++          send_batch_size = std::min<size_t>(16, send_batch_size);
++        }
++
+         // Don't ignore the last ratecontrol group of the previous frame
+         auto ratecontrol_frame_start = std::max(ratecontrol_next_frame_start, std::chrono::steady_clock::now());
+ 
+@@ -2001,10 +2013,8 @@ namespace stream {
+               // Do pacing within the frame.
+               // Also trigger pacing before the first send_batch() of the frame
+               // to account for the last send_batch() of the previous frame.
+-              if (ratecontrol_group_packets_sent >= ratecontrol_packets_in_1ms || ratecontrol_frame_packets_sent == 0) {
+-                auto due = ratecontrol_frame_start +
+-                           std::chrono::duration_cast<std::chrono::nanoseconds>(1ms) *
+-                             ratecontrol_frame_packets_sent / ratecontrol_packets_in_1ms;
++              if (hesper_kbps > 0 || ratecontrol_group_packets_sent >= ratecontrol_packets_in_1ms || ratecontrol_frame_packets_sent == 0) {
++                auto due = ratecontrol_frame_start + time_to_send(ratecontrol_frame_packets_sent);
+ 
+                 auto now = std::chrono::steady_clock::now();
+                 if (now < due) {
+@@ -2048,9 +2058,7 @@ namespace stream {
+           }
+ 
+           // remember this in case the next frame comes immediately
+-          ratecontrol_next_frame_start = ratecontrol_frame_start +
+-                                         std::chrono::duration_cast<std::chrono::nanoseconds>(1ms) *
+-                                           ratecontrol_frame_packets_sent / ratecontrol_packets_in_1ms;
++          ratecontrol_next_frame_start = ratecontrol_frame_start + time_to_send(ratecontrol_frame_packets_sent);
+ 
+           frame_network_latency_logger.second_point_now_and_log();
+ 
+diff --git a/tests/unit/test_hesper_link.cpp b/tests/unit/test_hesper_link.cpp
+index a0ac932..4f621c1 100644
+--- a/tests/unit/test_hesper_link.cpp
++++ b/tests/unit/test_hesper_link.cpp
+@@ -357,3 +357,31 @@ TEST(HesperLinkTest, ChangesOnlyTheAppsItShould) {
+   std::filesystem::remove(file);
+   EXPECT_FALSE(std::filesystem::exists(file + ".hesper"));
+ }
++
++TEST(HesperLinkTest, SpreadsOnlyLargePictures) {
++  using namespace std::chrono_literals;
++  EXPECT_EQ(hesper::spread(0, 10'000'000), 0ns);  // No Host: as before.
++  EXPECT_EQ(hesper::spread(12'000, 25'000), 0ns);  // A usual picture at 60 a second.
++  EXPECT_EQ(hesper::spread(12'000, 54'000), 0ns);
++  EXPECT_EQ(hesper::spread(12'000, 54'000 + 45'000), 10ms);  // 360,000 bits at 36 Mbps.
++  EXPECT_LT(hesper::spread(12'000, 100'000), hesper::spread(6'000, 100'000));
++  EXPECT_EQ(hesper::spread(500, 10'000'000), 100ms);  // Never holds the next pictures for long.
++  EXPECT_EQ(hesper::spread(4'000'000, 100'000), 0ns);
++}
++
++TEST(HesperLinkTest, SendsOneFreshPictureAtATime) {
++  using namespace std::chrono_literals;
++  const std::chrono::steady_clock::time_point start {1h};
++  hesper::session_link_t link;
++  EXPECT_TRUE(link.needs_refresh(start));
++  EXPECT_TRUE(link.needs_refresh(start + 1ms));  // Not measured yet: obey.
++
++  link.rtt_ms = 60;
++  EXPECT_FALSE(link.needs_refresh(start + 30ms));
++  EXPECT_TRUE(link.needs_refresh(start + 61ms));  // This one can be about the picture of 1 ms.
++  link.rtt_ms = 400;  // A jam. The next answer may still come fast.
++  EXPECT_FALSE(link.needs_refresh(start + 120ms));
++  EXPECT_TRUE(link.needs_refresh(start + 121ms));
++  link.rtt_ms = 5;  // Moved to a faster connection.
++  EXPECT_TRUE(link.needs_refresh(start + 126ms));
++}

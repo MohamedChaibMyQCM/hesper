@@ -16,6 +16,7 @@ The Hesper engine is [Sunshine](https://github.com/SunshineStream/Sunshine) (GPL
 | 0010 | Tells the Host which apps devices may start, and lets an administrator add or remove one |
 | 0011 | Measures the delay ten times a second. Before, it was almost never measured again during a stream. Ignores answers that are older than their question |
 | 0012 | Only a test: plays controllers through the real Windows driver and reads them as a game does. Skipped on a PC without ViGEmBus |
+| 0013 | Does not flood a weak connection: spreads out a picture that is too large for the bitrate, and sends one fresh picture at a time after a loss |
 
 **Encoders that can change bitrate while streaming:** Intel Quick Sync, NVIDIA NVENC and x264. Others keep a fixed bitrate, and the engine says so.
 

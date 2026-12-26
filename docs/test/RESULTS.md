@@ -442,3 +442,23 @@ Hesper also tests now and then whether more fits. On a very weak connection such
 **The Windows app's installer** was run in a temporary folder with Arabic in its name: install, update, an update while the app is open or a file is in use, an unfinished earlier update, an incomplete package, and removal. The app opened from its shortcut. Windows' usual way to make shortcuts fails when the account name is in Arabic, so the installer uses another. **Not tried:** the real Start menu, Windows Settings, and another PC.
 
 **Tried and dropped:** halving the pictures a second 0.1 s after a sudden drop, instead of after 1 s. In 3 streams 39 to 50% were missing in the first 3 seconds, so it does not help, and it made the picture too small on a very weak connection.
+
+## Full screen from the Windows engine, 26 December 2026
+
+The whole screen was a moving picture, encoded by the Intel chip in HEVC. One run of 90 seconds, on an engine without patch 0013:
+
+| | Pictures a second | Missing |
+| --- | --- | --- |
+| Good connection, 40 Mbps | 54.1 | **11.5%** |
+| First 3 s after the drop to 5 Mbps | 26.0 | 47.3% |
+| After that | 28.6 | 4.2% |
+| 40 Mbps again | 43.1 | 1.6% |
+
+**Pictures were lost on a good connection.** The engine sent up to twice the chosen bitrate, and only about the chosen part arrived. Two causes were found in the source and the logs:
+
+- **Bursts.** Sunshine sends each picture as if the line carried 800 Mbps, so a large one arrives all at once and is partly dropped.
+- **Too many fresh pictures.** After a loss the app asks for a fresh, full picture many times a second. The engine sent one each time, up to 16 within 3 seconds, long before the first could have arrived.
+
+Patch 0013 spreads out pictures that are too large for the bitrate, and sends one fresh picture at a time. With the Linux engine, 4 streams needed 5 to 8 fresh pictures after the drop instead of 8 to 16 (6 streams without this part). The share missing in the first 3 seconds hardly changed: 36 to 48%. In one stream with only the first part, no complete picture arrived for about 2.5 seconds; it is not known whether that can still happen. All engine tests pass.
+
+**Not tried yet:** the Windows engine with patch 0013, full screen. That is where it should matter most, because its full pictures are larger.
