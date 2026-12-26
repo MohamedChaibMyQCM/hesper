@@ -134,7 +134,7 @@ $env:HESPER_FILES_TEST = "$env:TEMP\hesper-files"; cargo run -p hesper-host
 
 ## Install window
 
-Runs it with a pretend installer, outside the screen. `-Pictures <folder>` saves what it looked like.
+Runs both install windows and the two installer programs with pretend packages, outside the screen. It never asks for administrator rights, so that step needs a real installation. `-Pictures <folder>` saves what it looked like.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tests\installer\run.ps1

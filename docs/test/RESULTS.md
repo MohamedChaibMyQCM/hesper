@@ -699,3 +699,12 @@ The very first press after connecting makes the controller appear on the PC, so 
 **The installer window:** all 21 cases pass, with a pretend installation.
 
 **Not tried:** a real controller, rumble in a hand, a controller on a cable, battery level, and a stream with the new app to Windows. [The steps for a real controller](CONTROLLER.md).
+
+## One installer file for each Windows package, 26 December 2026, 22:20
+
+- **Screens:** 184 checks of all states, in three languages, light and dark. Nothing overlaps or is cut off.
+- **The real Windows app** was installed from its single file into a throwaway folder with an Arabic name, updated, and removed: 3 to 5 seconds, nothing left behind.
+- **The whole program** ran on an invisible desktop with a pretend package: open, Enter, progress, done, Esc. It does not close halfway.
+- **The PC package:** its working half reported every step through the pipe, with a pretend `install.ps1` and without administrator rights.
+
+**Not tried:** a real installation on the PC with `Install Hesper.exe`, with Windows' question and the engine.

@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Collects a Hesper release in dist\: the app, the engine, the installer script, and the source.
+  Collects a Hesper release in dist\: the app, the engine, the installer, and the source.
 .PARAMETER EngineMsi
   The engine installer made by the engine build. Without it, only the app is packaged.
 #>
@@ -41,6 +41,8 @@ try {
     git archive --format=zip --output (Join-Path $out 'source.zip') HEAD
     if ($LASTEXITCODE) { throw 'The source could not be packed.' }
     Compress-Archive -Path $out -DestinationPath "$out.zip" -Force
+    # The same package as one program to double-click.
+    & (Join-Path $root 'installers\setup\build.ps1') -Package "$out.zip" -Out (Join-Path $root 'dist\Install Hesper.exe')
     $line = "$((Get-FileHash "$out.zip" -Algorithm SHA256).Hash.ToLower())  $name.zip"
     # Not Out-File: Windows PowerShell would write UTF-16, which sha256sum can't read.
     [IO.File]::WriteAllText("$out.zip.sha256", "$line`n")

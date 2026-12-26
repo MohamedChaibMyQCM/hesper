@@ -147,6 +147,7 @@ if (Test-Path $engine) {
     }
 }
 
+Write-Host 'Adding the Hesper app.'
 New-Item -ItemType Directory -Force $folder | Out-Null
 foreach ($file in 'hesper.exe', 'hesper-host.exe', 'LICENSE', 'NOTICE.md', 'THIRD-PARTY.txt') {
     Copy-Item (Join-Path $PSScriptRoot $file) $folder -Force

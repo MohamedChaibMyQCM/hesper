@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  Runs the install window against a pretend install.ps1, off the screen, and saves pictures of it.
+  Runs the install window and the installer programs with pretend packages, off the screen, and saves pictures.
   Nothing is installed.
 #>
 param([string]$Pictures, [string[]]$Languages = @('en', 'fr', 'ar'))
@@ -47,4 +47,34 @@ foreach ($language in $Languages) {
         finally { Remove-Item -LiteralPath $folder -Recurse -Force }
     }
 }
+# The installer programs, with pretend packages: every screen drawn without a window, and real runs of the working half.
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+$folder = Join-Path ([IO.Path]::GetTempPath()) "Hesper it's a test $(Get-Random)"
+$shots = if ($Pictures) { (Resolve-Path $Pictures).Path } else { Join-Path $folder 'shots' }
+New-Item -ItemType Directory $folder, "$folder\shots" | Out-Null
+try {
+    foreach ($kind in 'host', 'client') {
+        $inside = "$folder\$kind\Hesper-0.1.0"
+        New-Item -ItemType Directory $inside | Out-Null
+        [IO.File]::WriteAllText("$inside\VERSION", '0.1.0')
+        [IO.File]::WriteAllBytes("$inside\$(if ($kind -eq 'host') { 'hesper-host.exe' } else { 'HesperClient.exe' })", (New-Object byte[] 900000))
+        foreach ($file in 'LICENSE', 'NOTICE.md', 'THIRD-PARTY.txt') { [IO.File]::WriteAllText("$inside\$file", "The text of $file`n" * 50) }
+        [IO.File]::WriteAllText("$inside\install.ps1", $(if ($kind -eq 'host') {
+            "Write-Host 'Installing the engine. A running stream will stop.'; Write-Host 'Adding the Hesper app.'; Write-Host 'Windows needs a restart to finish the engine.'"
+        } else { "throw 'Hesper is open. Close it, then try again.'" }))
+        [IO.Compression.ZipFile]::CreateFromDirectory("$folder\$kind", "$folder\$kind.zip")
+        $exe = "$folder\$kind.exe"
+        & (Join-Path $PSScriptRoot '..\..\installers\setup\build.ps1') -Package "$folder\$kind.zip" -Out $exe -Test (Join-Path $PSScriptRoot 'Tests.cs') | Out-Null
+        $said = & $exe shots $shots
+        $wrong = @($said -match '^BAD')
+        $bad += $wrong.Count
+        $wrong
+        "$(if ($LASTEXITCODE) { $bad++; 'BAD' } else { 'ok ' }) $kind.exe, $(@($said -match '^ok').Count) checks of its screens"
+    }
+    $said = & "$folder\host.exe" pipe
+    "$(if ($LASTEXITCODE) { $bad++; 'BAD' } else { 'ok ' }) host.exe tells its window: $said"
+    $said = @(& "$folder\client.exe" run)[-1]
+    "$(if ($said -ne 'fail Hesper is open. Close it, then try again.') { $bad++; 'BAD' } else { 'ok ' }) client.exe says why it failed"
+}
+finally { Remove-Item -LiteralPath $folder -Recurse -Force }
 if ($bad) { throw "$bad cases are wrong." }

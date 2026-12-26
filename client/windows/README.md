@@ -33,11 +33,11 @@ python client/windows/fetch-qt.py build/qt
 client\windows\build.bat build\pc build\qt
 ```
 
-The app is then in `build\pc\out\app`. `client\windows\package.ps1 -App build\pc\out\app` makes the zip, with the licences and the source.
+The app is then in `build\pc\out\app`. `client\windows\package.ps1 -App build\pc\out\app` makes `Install Hesper app.exe`, and a zip with the same parts, the licences and the source.
 
 ## Install
 
-Unpack the zip and double-click `Install Hesper.cmd`. It installs for your own account, without administrator rights, and adds "Hesper Client" to the Start menu. A newer version installs over the old one. Remove it in Windows Settings, Apps; your PCs and settings stay. The app also runs straight from the unpacked folder.
+Double-click `Install Hesper app.exe`. Or unpack the zip and double-click `Install Hesper.cmd`. Both install for your own account, without administrator rights, and add "Hesper Client" to the Start menu. A newer version installs over the old one. Remove it in Windows Settings, Apps; your PCs and settings stay. The app also runs straight from the unpacked folder.
 
 ## Limits
 
