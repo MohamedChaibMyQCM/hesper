@@ -1,6 +1,7 @@
 // A Moonlight client without a window: it receives a stream, throws the
 // picture away, and prints what arrived each second. Started by run.py.
 // Usage: client address rtsp-url app-version codec-support key-hex key-id kbps seconds [file for the video]
+// HESPER_FPS in the environment asks for another frame rate than 60.
 #include <Limelight.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -42,7 +43,7 @@ int main(int argc, char **argv) {
 
   STREAM_CONFIGURATION config;
   LiInitializeStreamConfiguration(&config);
-  config.width = 1920, config.height = 1080, config.fps = 60;
+  config.width = 1920, config.height = 1080, config.fps = getenv("HESPER_FPS") ? atoi(getenv("HESPER_FPS")) : 60;
   config.bitrate = atoi(argv[7]);
   config.packetSize = 1024;
   config.streamingRemotely = STREAM_CFG_REMOTE;

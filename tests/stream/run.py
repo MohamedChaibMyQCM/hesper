@@ -191,6 +191,7 @@ def main():
     ask.add_argument("--slow", type=int, default=5_000, help="kbps while the connection is slow")
     ask.add_argument("--kbps", type=int, default=20_000)
     ask.add_argument("--keep", type=Path, help="copy the engine log here")
+    ask.add_argument("--fps", type=int, default=60)
     ask.add_argument("--two-screens", action="store_true")
     a = ask.parse_args()
     if a.two_screens and not a.wsl:
@@ -228,7 +229,7 @@ def main():
             script = f"/mnt/{script[0].lower()}{script[2:]}"
             linux = ["wsl.exe", "-d", a.wsl, "-u", "root", "--"]
             running.append(subprocess.Popen(
-                [*linux, "bash", script, a.engine, f"{w}/engine.conf", LINK, str(BASE), *(["two"] if a.two_screens else [])],
+                [*linux, "bash", script, a.engine, f"{w}/engine.conf", LINK, str(BASE), "two" if a.two_screens else "one", str(a.fps)],
                 stdin=subprocess.PIPE, stdout=engine_out, stderr=engine_out))
         else:
             running.append(subprocess.Popen([Path(a.engine) / "sunshine.exe", work / "engine.conf"], cwd=a.engine,
@@ -284,12 +285,12 @@ def main():
         # Hard to compress, so the bitrate really matters.
         a.wsl or running.append(subprocess.Popen(
             ["ffplay", "-hide_banner", "-loglevel", "error", "-fs", "-an", "-f", "lavfi",
-             "-i", "testsrc2=s=640x400:r=60,noise=alls=30:allf=t,scale=2560:1600:flags=neighbor"],
+             "-i", f"testsrc2=s=640x400:r={a.fps},noise=alls=30:allf=t,scale=2560:1600:flags=neighbor"],
             stdin=subprocess.DEVNULL))
         time.sleep(2)
 
         secret, number = secrets.token_hex(16), secrets.randbelow(2**31)
-        launched = engine(f"/launch?{who}&appid={app}&mode=1920x1080x60&additionalStates=1&sops=0&rikey={secret}"
+        launched = engine(f"/launch?{who}&appid={app}&mode=1920x1080x{a.fps}&additionalStates=1&sops=0&rikey={secret}"
                           f"&rikeyid={number}&localAudioPlayMode=1&surroundAudioInfo=196610&corever=1{"" if a.plain else "&hesperResize=1"}")
         url = tag(launched, "sessionUrl0")
         if a.wsl:
@@ -299,7 +300,7 @@ def main():
             threading.Thread(target=forward_tcp, args=(BASE + 21,), daemon=True).start()
         client = subprocess.Popen([a.client, front, re.sub(r"//[^:/]+", f"//{front}", url), tag(info, "appversion"),
                                    tag(info, "ServerCodecModeSupport"), secret, str(number), str(a.kbps), str(SECONDS), *([a.save] if a.save else [])],
-                                  stdout=subprocess.PIPE, text=True)
+                                  stdout=subprocess.PIPE, text=True, env={**os.environ, "HESPER_FPS": str(a.fps)})
         running.append(client)
         print("second  room  target  sent  lines  fps | frames  missing  arrived  delay | path, state")
         rows = []

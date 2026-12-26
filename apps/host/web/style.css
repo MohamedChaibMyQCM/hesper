@@ -47,7 +47,7 @@ button:hover,select:hover{border-color:var(--soft)}
 .device{display:grid;grid-template-columns:auto 1fr auto auto;gap:16px;align-items:end;padding:20px 24px}
 .device small{grid-column:1/-1}
 .device label{display:grid;gap:6px;font-size:15px;color:var(--soft)}
-.device input{font:inherit;color:var(--text);background:#1B1D2E;border:1px solid #3A3D55;border-radius:9px;min-height:44px;padding:0 14px;width:100%}
+.device input,input[type=search]{font:inherit;color:var(--text);background:#1B1D2E;border:1px solid #3A3D55;border-radius:9px;min-height:44px;padding:0 14px;width:100%}
 .device .number{width:8ch;font-size:20px;letter-spacing:.2em;font-variant-numeric:tabular-nums}
 button.main{background:#ECEEF6;border-color:#ECEEF6;color:var(--night);font-weight:600}
 button:disabled{opacity:.5;cursor:default}
@@ -88,7 +88,8 @@ pre{background:var(--panel);border-radius:16px;padding:20px 24px;margin:12px 0;f
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 #hours{flex-wrap:wrap;gap:12px 20px}
-input[type=time]{color-scheme:dark}
+input[type=time],input[type=search]{color-scheme:dark}
+#add-app-box{margin-top:18px;display:grid;gap:10px}
 #hours{padding-top:14px}
 #times{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 #restart,#wake-help{margin-top:16px}

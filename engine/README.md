@@ -13,6 +13,7 @@ The Hesper engine is [Sunshine](https://github.com/SunshineStream/Sunshine) (GPL
 | 0007 | Shares copied text with the Client |
 | 0008 | Removes code that is not open source from the Windows engine, and uses Windows' own mouse, keyboard, touch and pen input. Controllers use ViGEmBus ([why](../docs/LICENCES.md)) |
 | 0009 | Tells the Host which screens can be streamed, and switches to another one during a stream |
+| 0010 | Tells the Host which apps devices may start, and lets an administrator add or remove one |
 
 **Encoders that can change bitrate while streaming:** Intel Quick Sync, NVIDIA NVENC and x264. Others keep a fixed bitrate, and the engine says so.
 

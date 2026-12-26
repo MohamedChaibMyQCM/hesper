@@ -4,6 +4,8 @@
 //! request needs a random key, and the address must be exactly ours (which
 //! stops a website that points its own name at 127.0.0.1).
 
+#[cfg(windows)]
+use crate::apps::Wish;
 use crate::http::{self, Limits, Reply, Request};
 use crate::Shared;
 use hesper_config::Settings;
@@ -101,6 +103,14 @@ fn answer(request: &mut Request, port: u16, key: &str, shared: &Arc<Shared>) -> 
             Some(AboutUpdate::Back) => done(crate::updates::go_back(shared)),
             None => problem(400, "That request could not be read."),
         },
+        #[cfg(windows)]
+        ("GET", "/api/programs") => json(200, &serde_json::json!(hesper_device::programs::list())),
+        #[cfg(windows)]
+        ("POST", "/api/apps") => match read_json::<AboutApp>(request) {
+            Some(AboutApp::Allow { path }) => done(allow(shared, &path)),
+            Some(AboutApp::Remove { name }) => done(shared.brain().apps_mut().ask(Wish::Remove { name })),
+            None => problem(400, "That request could not be read."),
+        },
         ("POST", "/api/screen") => match read_json::<AboutScreen>(request) {
             Some(about) => done(shared.brain().choose_screen(&about.name)),
             None => problem(400, "That request could not be read."),
@@ -147,6 +157,25 @@ enum AboutUpdate {
     Look,
     Install,
     Back,
+}
+
+#[cfg(windows)]
+#[derive(Deserialize)]
+#[serde(tag = "do", rename_all = "lowercase")]
+enum AboutApp {
+    Allow { path: String },
+    Remove { name: String },
+}
+
+/// Only what is in the Start menu or on the desktop, under its own name.
+#[cfg(windows)]
+fn allow(shared: &Shared, path: &str) -> Result<(), String> {
+    let program = hesper_device::programs::list().into_iter().find(|p| p.path == path);
+    let program = program.ok_or("That program is not on this PC any more.")?;
+    shared.brain().apps_mut().ask(Wish::Allow {
+        name: program.name,
+        path: program.path,
+    })
 }
 
 #[derive(Deserialize)]

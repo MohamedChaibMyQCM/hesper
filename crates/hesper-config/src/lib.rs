@@ -321,6 +321,8 @@ kinds! {
     FilesRemoved = "files-removed",
     FileReceived = "file-received",
     FileTaken = "file-taken",
+    AppAllowed = "app-allowed",
+    AppRemoved = "app-removed",
     Setting = "setting",
     Updated = "updated",
     Cleared = "cleared",

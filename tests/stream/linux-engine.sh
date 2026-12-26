@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run a Hesper engine in WSL with a virtual screen and a busy picture. Used by run.py --wsl.
 # The engine lives on its own private network, so the kernel can slow it down.
-# Usage: linux-engine.sh <engine program> <config file> <socket> <base port> [two]
+# Usage: linux-engine.sh <engine program> <config file> <socket> <base port> [one|two] [frames per second]
 # "two" adds a second, plain green screen of 1280 x 720 (needs xserver-xorg-video-dummy).
 #        linux-engine.sh room <kbps>
 if [ "$1" = room ]; then
@@ -52,7 +52,7 @@ else
 fi
 # Hard to compress, so the bitrate really matters.
 ffplay -hide_banner -loglevel error -noborder -left 0 -top 0 -an -f lavfi \
-  -i "testsrc2=s=480x270:r=60,noise=alls=30:allf=t,scale=1920:1080:flags=neighbor" < /dev/null > /tmp/hesper-play.log 2>&1 &
+  -i "testsrc2=s=480x270:r=${6:-60},noise=alls=30:allf=t,scale=1920:1080:flags=neighbor" < /dev/null > /tmp/hesper-play.log 2>&1 &
 ip link del hesper0 2> /dev/null
 ip netns del hesper 2> /dev/null
 sleep 1

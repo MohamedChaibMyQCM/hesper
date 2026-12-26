@@ -85,6 +85,20 @@
     <ul id="paired"></ul>
   </section>
 
+  <section id="apps-section" aria-labelledby="apps-title" hidden>
+    <h2 id="apps-title">Apps to start from a device</h2>
+    <p class="quiet">Your devices show these. The desktop always works, and from there a device can open anything, like you at this PC.</p>
+    <ul id="apps" class="list"></ul>
+    <p class="buttons"><button id="add-app" type="button" aria-expanded="false" aria-controls="add-app-box">Add an app</button></p>
+    <div id="add-app-box" hidden>
+      <label for="find-app">Find a program or Steam game on this PC</label>
+      <input id="find-app" type="search" autocomplete="off" spellcheck="false">
+      <ul id="programs" class="list" aria-label="Programs found"></ul>
+      <p id="programs-said" class="quiet" role="status"></p>
+    </div>
+    <p id="apps-said" class="bad" role="status"></p>
+  </section>
+
   <section aria-labelledby="copy-title">
     <h2 id="copy-title">Copy and paste</h2>
     <form id="copying">

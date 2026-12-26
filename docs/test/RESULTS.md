@@ -336,3 +336,28 @@ Real video from our engine on the Linux test PC with two screens: a busy one of 
 | When the virtual screen goes on and off | Right in automatic tests, also during a stream |
 
 **Not tested:** installing the real driver, a stream with the lid closed, encoding on the RTX through the virtual screen, and switching screens with the Windows engine. They need an administrator.
+
+## Approved apps and 120 frames a second, 26 December 2026, 11:15
+
+**Apps,** with the real Windows engine, the real Host and a paired test device:
+
+| Case | Result |
+| --- | --- |
+| Programs found on the Legion | 93, in 0.2 seconds |
+| Allow three programs | The device sees them at once, next to the desktop |
+| Remove them | The device sees only the desktop again |
+| The same app twice, a command with arguments, removing the desktop | Refused, with a clear message |
+| Other settings in the engine's list of apps | Kept (automatic test) |
+
+**Not tested:** starting an approved app from a device, because no screen was on.
+
+**120 frames a second,** 1920 x 1080, H.264, with our engine on the Linux test PC and `--fps 120 --kbps 40000`:
+
+| Connection | Arrived |
+| --- | --- |
+| 40 Mbps, up to about 26 Mbps used | 120 frames a second, none lost |
+| 40 Mbps, about 30 Mbps used | About 100, none lost. This test encodes on the processor, which is probably the limit |
+| Drops to 5 Mbps | Moving again after about 2 seconds, then 30 a second |
+| Back to 40 Mbps | 60 after 7 seconds, 120 allowed again after 14 |
+
+The RTX and Intel encoders were not used here.

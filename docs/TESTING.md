@@ -17,6 +17,7 @@ cargo test --workspace
 | Updates: installed, undone, forged, damaged, old, two at once | `crates/hesper-update/tests/updates.rs`, `apps/host/src/updates.rs` |
 | The Windows clipboard and private marks | `crates/hesper-device/src/clipboard.rs`, in a hidden session with its own clipboard |
 | Virtual screen: when it goes on and off, its settings, which chip draws it | `apps/host/src/screens.rs`, `crates/hesper-device/src/{screens,virtual_driver}.rs` |
+| Approved apps | `apps/host/src/apps.rs`, `crates/hesper-device/src/programs.rs`, and the pairing test below with the real engine |
 | Messages, including broken ones | `crates/hesper-engine/src/lib.rs` |
 | Real encoders changing bitrate | Intel: `engine/tests/`. NVIDIA: `test_hesper_nvenc.cpp` in patch 0003. [Results](test/ENCODERS.md) |
 | The engine patch | `tests/unit/test_hesper_link.cpp` in the patch, run by the engine build |
@@ -63,7 +64,7 @@ bash tests/stream/build.sh <moonlight-common-c folder> client.exe    # MSYS2 UCR
 python tests/stream/run.py <engine build folder> client.exe target/release/hesper-host.exe
 ```
 
-Add `--fixed` to see the same connection without our bitrate control, `--smooth` to keep every frame, or `--slow 2000` for a weaker one.
+Add `--fixed` to see the same connection without our bitrate control, `--smooth` to keep every frame, `--slow 2000` for a weaker one, or `--fps 120 --kbps 40000` for a fast screen.
 
 **Without a screen,** use our engine built for Linux, on a virtual screen, in a throwaway Ubuntu 24.04 (a separate WSL distribution). The Host stays the real Windows program, and the Linux kernel slows the connection down.
 

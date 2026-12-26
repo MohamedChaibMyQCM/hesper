@@ -27,7 +27,11 @@ pub enum Message {
     Paired {
         devices: Vec<Device>,
     },
-    /// What came of a `Pair`, `Refuse` or `Forget`.
+    /// Apps that devices may start.
+    Apps {
+        apps: Vec<App>,
+    },
+    /// What came of a `Pair`, `Refuse` or `Forget`, or of a change to the apps.
     Answer(Answer),
     /// The screens that can be streamed, and the number of the one that is.
     Screens {
@@ -50,6 +54,13 @@ pub struct Device {
     pub name: String,
     #[serde(default, deserialize_with = "lenient_address")]
     pub address: Option<IpAddr>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct App {
+    pub name: String,
+    /// Only shows the desktop.
+    pub desktop: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -134,6 +145,15 @@ pub enum Command {
     },
     Forget {
         id: String,
+    },
+    #[serde(rename = "allow-app")]
+    AllowApp {
+        name: String,
+        path: String,
+    },
+    #[serde(rename = "remove-app")]
+    RemoveApp {
+        name: String,
     },
 }
 

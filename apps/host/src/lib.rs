@@ -1,5 +1,6 @@
 //! Hesper Host: the Hesper app on the computer at home.
 
+mod apps;
 mod brain;
 mod clips;
 mod devices;
@@ -117,6 +118,7 @@ impl Shared {
             "streams": brain.streams(),
             "screens": { "names": brain.screens().0, "now": brain.screens().1 },
             "network": brain.network(),
+            "apps": brain.apps().view(),
             "devices": brain.devices().view(brain.network()),
             "settings": brain.settings(),
             "sessions": brain.store().sessions(20).unwrap_or_default(),

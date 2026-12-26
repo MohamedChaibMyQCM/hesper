@@ -193,6 +193,7 @@ impl Advice {
 /// Advice about a running stream.
 /// `fewer`: the frame rate used instead of the full one, when it was lowered.
 /// `smaller`: the same for the size of the picture.
+/// `old_codec`: the stream uses H.264, which needs more room than HEVC and AV1.
 pub fn advise(
     live: &Live,
     path: Path,
@@ -200,6 +201,7 @@ pub fn advise(
     max_kbps: u32,
     fewer: Option<u32>,
     smaller: Option<(u32, u32)>,
+    old_codec: bool,
 ) -> Vec<Advice> {
     let mut out = Vec::new();
     if !adjustable {
@@ -252,6 +254,13 @@ pub fn advise(
             Level::Improve,
             "This connection is very slow, so the picture is soft.",
             "Choose 720p in Moonlight for sharper text at this speed.",
+        ));
+    }
+    if old_codec && adjustable && live.fps > 20.0 && max_kbps >= 6_000 && live.target_kbps < 5_000 {
+        out.push(Advice::new(
+            Level::Note,
+            "This stream uses H.264, which looks less sharp on a slow connection.",
+            "If your device can play HEVC, choose Automatic or HEVC as its video codec, then connect again.",
         ));
     }
     out.sort_by_key(|a| a.level);
@@ -316,7 +325,7 @@ mod tests {
             target_kbps: 20_000,
             sent_kbps: 20_000,
         };
-        assert_eq!(advise(&live, Path::Home, true, 20_000, None, None), vec![]);
+        assert_eq!(advise(&live, Path::Home, true, 20_000, None, None, false), vec![]);
     }
 
     #[test]
@@ -328,7 +337,7 @@ mod tests {
             target_kbps: 1_500,
             sent_kbps: 2_000,
         };
-        let a = advise(&live, Path::Relay, true, 20_000, None, None);
+        let a = advise(&live, Path::Relay, true, 20_000, None, None, false);
         assert_eq!(a.len(), 4);
         assert_eq!(a[0].what, "50% of frames are getting lost.");
         assert!(a.iter().all(|a| !a.action.is_empty()));

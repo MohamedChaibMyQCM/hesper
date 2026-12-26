@@ -304,6 +304,8 @@ const EVENTS = {
   'files-removed': e => `${e.who} can no longer use the shared folder`,
   'file-received': e => `${e.who} sent ${e.what}`,
   'file-taken': e => `${e.who} got ${e.what}`,
+  'app-allowed': e => `Devices may now start ${e.what}`,
+  'app-removed': e => `Devices can no longer start ${e.what}`,
   setting: e => ({ 'files-on': 'File sharing was switched on', 'files-off': 'File sharing was switched off', 'clipboard-on': 'Clipboard sharing was switched on', 'clipboard-off': 'Clipboard sharing was switched off' }[e.what]),
   updated: e => `Hesper is now version ${e.what}`,
   cleared: () => 'This list was cleared',
@@ -384,6 +386,78 @@ function showHours() {
   $('hours').hidden = !$('awake').checked;
   $('times').hidden = !$('when').value;
 }
+
+let programs = null;
+let allowed = [];
+
+function showApps({ list: apps, busy, problem }) {
+  $('apps-section').hidden = !apps;
+  if (!apps) return;
+  const changed = JSON.stringify(apps) !== JSON.stringify(allowed);
+  allowed = apps;
+  list('apps', apps, app => {
+    const li = document.createElement('li');
+    const name = document.createElement('span');
+    name.textContent = app.name;
+    li.append(name);
+    if (!app.desktop) {
+      const remove = button('Remove');
+      remove.setAttribute('aria-label', `Remove ${app.name}`);
+      remove.addEventListener('click', () => aboutApp({ do: 'remove', name: app.name }));
+      li.append(remove);
+    }
+    return li;
+  });
+  if (changed) showPrograms();
+  for (const b of document.querySelectorAll('#apps button, #programs button')) b.disabled = busy;
+  if (problem) setText('apps-said', problem);
+}
+
+function showPrograms() {
+  if (!programs) return;
+  const words = $('find-app').value.toLowerCase().split(/\s+/).filter(Boolean);
+  const taken = new Set(allowed.map(a => a.name.toLowerCase()));
+  const found = programs.filter(p => !taken.has(p.name.toLowerCase()) && words.every(w => p.name.toLowerCase().includes(w)));
+  list('programs', found.slice(0, 6), program => {
+    const li = document.createElement('li');
+    const name = document.createElement('span');
+    name.textContent = program.name;
+    name.title = program.path;
+    const add = button('Allow');
+    add.setAttribute('aria-label', `Allow ${program.name}`);
+    add.addEventListener('click', () => aboutApp({ do: 'allow', path: program.path }));
+    li.append(name, add);
+    return li;
+  });
+  setText('programs-said', found.length > 6 ? `${found.length - 6} more. Type part of the name.` : found.length ? '' : 'Nothing found. Hesper looks in the Start menu and on the desktop. Apps from the Microsoft Store are not included.');
+}
+
+async function aboutApp(body) {
+  setText('apps-said', '');
+  try {
+    await ask('/api/apps', 'POST', body);
+  } catch (e) {
+    setText('apps-said', e.message);
+  }
+  look();
+}
+
+$('find-app').addEventListener('input', showPrograms);
+$('add-app').addEventListener('click', async () => {
+  const open = $('add-app-box').hidden;
+  $('add-app-box').hidden = !open;
+  $('add-app').setAttribute('aria-expanded', open);
+  $('add-app').textContent = open ? 'Close' : 'Add an app';
+  if (!open) return;
+  $('find-app').focus();
+  setText('programs-said', 'Looking for programs.');
+  try {
+    programs = await ask('/api/programs');
+    showPrograms();
+  } catch (e) {
+    setText('programs-said', e.message);
+  }
+});
 
 let screensShown = '';
 
@@ -470,6 +544,7 @@ function show(state, upToDate) {
   }
   showAdvice([...(stream?.advice ?? []), ...state.advice]);
   showScreens(state);
+  showApps(state.apps);
   showDevices(state.devices);
   if (upToDate) showSettings(state.settings);
   showFiles(state.files);

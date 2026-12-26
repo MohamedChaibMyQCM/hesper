@@ -173,6 +173,41 @@ def main():
         wait("the device is let in", phone.is_let_in)
         assert not devices()["waiting"]
 
+        def offered():
+            return re.findall(r"<AppTitle>(.*?)</AppTitle>", phone.ask(tls=True, path="applist"))
+
+        def apps():
+            return hesper("/api/state")[1]["apps"]
+
+        def about_app(**body):
+            return hesper("/api/apps", body)
+
+        def settled():
+            return not apps()["busy"]
+
+        assert offered() == ["Desktop"] and apps()["list"] == [{"name": "Desktop", "desktop": True}], apps()
+        started = time.time()
+        programs = hesper("/api/programs")[1]
+        print(f"ok   {len(programs)} programs found in {time.time() - started:.1f} s")
+        for program in programs[:3]:
+            assert about_app(do="allow", path=program["path"])[0] == 200
+            wait(f"an app is allowed", settled)
+        names = [p["name"] for p in programs[:3]]
+        assert offered() == ["Desktop", *names], (offered(), names)
+        wait("the page shows it", lambda: [a["name"] for a in apps()["list"]] == ["Desktop", *names])
+        about_app(do="allow", path=programs[0]["path"])
+        wait("the same app twice is refused", lambda: apps()["problem"] and "already" in apps()["problem"])
+        assert about_app(do="allow", path="C:\\Windows\\System32\\cmd.exe /c calc")[0] == 400
+        assert about_app(do="remove", name="Desktop")[0] == 400
+        assert offered() == ["Desktop", *names]
+        for name in names:
+            assert about_app(do="remove", name=name)[0] == 200
+            wait("an app is removed", settled)
+        assert offered() == ["Desktop"], offered()
+        kinds = [e["kind"] for e in hesper("/api/state")[1]["events"]]
+        assert kinds.count("app-allowed") == 3 and kinds.count("app-removed") == 3, kinds
+        assert not list(work.glob("*.hesper")), "nothing half-written is left"
+
         stranger = Device(work, "\x07<b>" + "x" * 5000)
         stranger.start("1111")
         found = wait("a strange name does no harm", lambda: devices()["waiting"])[0]

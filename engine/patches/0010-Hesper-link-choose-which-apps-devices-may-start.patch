@@ -1,0 +1,361 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hesper build <build@localhost>
+Date: Sat, 26 Dec 2026 11:15:35 +0100
+Subject: [PATCH] Hesper link: choose which apps devices may start
+
+The Host sees the list of apps, and an administrator can add or remove one.
+Only a program without arguments or a Steam game is accepted.
+---
+ src/hesper_link.cpp             | 164 +++++++++++++++++++++++++++++++-
+ src/hesper_link.h               |  36 +++++++
+ tests/unit/test_hesper_link.cpp |  52 ++++++++++
+ 3 files changed, 250 insertions(+), 2 deletions(-)
+
+diff --git a/src/hesper_link.cpp b/src/hesper_link.cpp
+index b2d1539..9181788 100644
+--- a/src/hesper_link.cpp
++++ b/src/hesper_link.cpp
+@@ -7,6 +7,8 @@
+ #include <algorithm>
+ #include <array>
+ #include <chrono>
++#include <filesystem>
++#include <fstream>
+ #include <future>
+ #include <mutex>
+ #include <optional>
+@@ -37,6 +39,7 @@
+ #endif
+ 
+ // local includes
++#include "config.h"
+ #include "globals.h"
+ #include "hesper_link.h"
+ #include "logging.h"
+@@ -99,7 +102,7 @@ namespace hesper {
+     /**
+      * @brief Write a list of devices, leaving out the last ones when they do not fit on a line.
+      */
+-    std::string to_list(const char *type, const std::vector<nlohmann::json> &devices) {
++    std::string to_list(const char *type, const std::vector<nlohmann::json> &devices, const char *field = "devices") {
+       auto list = nlohmann::json::array();
+       std::size_t size = 0;
+       for (const auto &device : devices) {
+@@ -109,7 +112,7 @@ namespace hesper {
+         }
+         list.push_back(device);
+       }
+-      return to_line({{"type", type}, {"devices", list}});
++      return to_line({{"type", type}, {field, list}});
+     }
+ 
+     /**
+@@ -517,6 +520,142 @@ namespace hesper {
+     return to_list("paired", list);
+   }
+ 
++  namespace {
++    constexpr std::size_t MAX_APPS = 100;  ///< Most apps in the file when one is added.
++
++    /**
++     * @brief Read a program path or a Steam game, or nothing when it is anything else.
++     *
++     * The engine expands "$" in this file, and a quotation mark would end the path early.
++     */
++    std::optional<nlohmann::json> to_app(const std::string &name, const std::string &path) {
++      constexpr auto STEAM = "steam://rungameid/"sv;
++      if (path.starts_with(STEAM)) {
++        const auto number = std::string_view {path}.substr(STEAM.size());
++        if (number.empty() || number.size() > 20 || number.find_first_not_of("0123456789") != std::string_view::npos) {
++          return std::nullopt;
++        }
++        return nlohmann::json {{"name", name}, {"cmd", path}, {"auto-detach", true}};
++      }
++      const auto letter = [](char c) {
++        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
++      };
++      const auto end = path.size() < 8 || path.size() > 1024 ? std::string {} : path.substr(path.size() - 4);
++      const bool program = end.size() == 4 && end[0] == '.' && (end[1] | 32) == 'e' && (end[2] | 32) == 'x' && (end[3] | 32) == 'e';
++      if (!program || !letter(path[0]) || path[1] != ':' || path[2] != '\\') {
++        return std::nullopt;
++      }
++      if (path.find("\\..\\") != std::string::npos || path.find(':', 2) != std::string::npos || std::ranges::any_of(path, [](unsigned char c) {
++            return c < 32 || c == 127 || c == '"' || c == '$' || c == '/';
++          })) {
++        return std::nullopt;
++      }
++      return nlohmann::json {{"name", name}, {"cmd", "\"" + path + "\""}, {"working-dir", path.substr(0, path.rfind('\\') + 1)}};
++    }
++
++    std::optional<nlohmann::json> read_apps(const std::string &file) {
++      std::ifstream in {file, std::ios::binary};
++      auto tree = nlohmann::json::parse(in, nullptr, false);
++      if (!tree.is_object() || !tree.contains("apps") || !tree["apps"].is_array()) {
++        return std::nullopt;
++      }
++      return tree;
++    }
++
++    /**
++     * @brief Whether an entry only shows the desktop.
++     */
++    bool is_desktop(const nlohmann::json &app) {
++      const auto cmd = text(app, "cmd");
++      const auto detached = app.find("detached");
++      return (!cmd || cmd->empty()) && (detached == app.end() || detached->empty());
++    }
++  }  // namespace
++
++  std::optional<app_command_t> read_app_command(const std::string_view &line) {
++    const auto message = nlohmann::json::parse(line, nullptr, false);
++    if (!message.is_object()) {
++      return std::nullopt;
++    }
++    const auto type = text(message, "type");
++    const auto name = text(message, "name");
++    const auto path = text(message, "path");
++    if (!type || (*type != "allow-app" && *type != "remove-app") || !name || name->empty()) {
++      return std::nullopt;
++    }
++    const bool add = *type == "allow-app";
++    if (add && (!path || name->size() > MAX_NAME || name->find('$') != std::string::npos || std::ranges::any_of(*name, [](unsigned char c) {
++                  return c < 32 || c == 127;
++                }))) {
++      return std::nullopt;
++    }
++    return app_command_t {add, *name, add ? *path : std::string {}};
++  }
++
++  std::string change_apps(const std::string &file, const app_command_t &command) {
++    auto tree = read_apps(file);
++    if (!tree) {
++      return "not-saved";
++    }
++    auto &apps = (*tree)["apps"];
++    const auto found = std::ranges::find_if(apps, [&command](const auto &app) {
++      return app.is_object() && text(app, "name") == command.name;
++    });
++    if (command.add) {
++      const auto app = to_app(command.name, command.path);
++      if (!app) {
++        return "not-valid";
++      }
++      if (found != apps.end()) {
++        return "exists";
++      }
++      if (apps.size() >= MAX_APPS) {
++        return "full";
++      }
++      apps.push_back(*app);
++    } else {
++      if (found == apps.end()) {
++        return "gone";
++      }
++      if (is_desktop(*found)) {
++        return "not-valid";
++      }
++      apps.erase(found);
++    }
++    // A full disk must not leave half a file.
++    const auto next = file + ".hesper";
++    {
++      std::ofstream out {next, std::ios::binary | std::ios::trunc};
++      out << tree->dump(4, ' ', false, nlohmann::json::error_handler_t::replace);
++      out.close();
++      if (!out) {
++        return "not-saved";
++      }
++    }
++    std::error_code error;
++    std::filesystem::rename(next, file, error);
++    if (error) {
++      BOOST_LOG(warning) << "Hesper link: the apps could not be saved: "sv << error.message();
++      std::filesystem::remove(next, error);
++      return "not-saved";
++    }
++    return {};
++  }
++
++  std::string allowed_apps(const std::string &file) {
++    const auto tree = read_apps(file);
++    if (!tree) {
++      return {};
++    }
++    std::vector<nlohmann::json> list;
++    for (const auto &app : (*tree)["apps"]) {
++      if (const auto name = app.is_object() ? text(app, "name") : std::nullopt) {
++        list.push_back({{"name", *name}, {"desktop", is_desktop(app)}});
++      }
++    }
++    return to_list("apps", list, "apps");
++  }
++
+ #ifdef _WIN32
+   namespace {
+     constexpr auto PIPE_NAME = L"\\\\.\\pipe\\hesper-engine";
+@@ -671,6 +810,15 @@ namespace hesper {
+         }
+       }
+ 
++      void handle(HANDLE pipe, const app_command_t &command) {
++        const auto why = host_is_administrator(pipe) ? change_apps(config::stream.file_apps, command) : "not-allowed";
++        if (why.empty()) {
++          // A removed app must not start any more, also from an old list on a device.
++          proc::refresh(config::stream.file_apps);
++        }
++        answer({.kind = {}, .id = "app"}, why.empty(), why.c_str());
++      }
++
+       /**
+        * @brief Check whether this Host may use the shared clipboard. Call after reading from the pipe.
+        *
+@@ -699,6 +847,14 @@ namespace hesper {
+         auto lines = std::exchange(answers, {});
+         if (const auto now = std::chrono::steady_clock::now(); !lines.empty() || now >= next_look) {
+           next_look = now + 500ms;
++          std::error_code error;
++          if (const auto time = std::filesystem::last_write_time(config::stream.file_apps, error); !error && (!lines.empty() || time != apps_time)) {
++            apps_time = time;
++            if (auto apps = allowed_apps(config::stream.file_apps); !apps.empty() && apps != last_apps) {
++              last_apps = apps;
++              lines.push_back(std::move(apps));
++            }
++          }
+           for (auto [last, current] : {std::pair {&last_waiting, waiting_devices()}, std::pair {&last_paired, paired_devices()}}) {
+             if (*last != current) {
+               *last = current;
+@@ -721,6 +877,8 @@ namespace hesper {
+       std::vector<std::string> answers;
+       std::string last_waiting;
+       std::string last_paired;
++      std::string last_apps;
++      std::filesystem::file_time_type apps_time {};
+       std::chrono::steady_clock::time_point next_look {};
+       device_command_t asked {};
+       std::future<bool> pairing;
+@@ -751,6 +909,8 @@ namespace hesper {
+         const auto line = std::string_view {pending}.substr(0, end);
+         if (const auto command = read_device_command(line)) {
+           desk.handle(pipe, *command);
++        } else if (const auto app = read_app_command(line)) {
++          desk.handle(pipe, *app);
+         } else if (!apply_command(line) && !apply_screen_command(line) && !(desk.may_share(pipe) && apply_clipboard_command(line))) {
+           BOOST_LOG(debug) << "Hesper link: ignored a command"sv;
+         }
+diff --git a/src/hesper_link.h b/src/hesper_link.h
+index 09b8396..3208979 100644
+--- a/src/hesper_link.h
++++ b/src/hesper_link.h
+@@ -294,6 +294,42 @@ namespace hesper {
+    */
+   std::string paired_devices();
+ 
++  /**
++   * @brief An answer from the person at this PC about an app that devices may start.
++   */
++  struct app_command_t {
++    bool add;  ///< Allow the app, or remove it.
++    std::string name;  ///< Name that devices see.
++    std::string path;  ///< Program or Steam game to start; only for add.
++  };
++
++  /**
++   * @brief Read one command about an app.
++   *
++   * @param line One JSON object.
++   * @return The command, or nothing when any part of it is not valid.
++   */
++  std::optional<app_command_t> read_app_command(const std::string_view &line);
++
++  /**
++   * @brief Change the file with the apps that devices may start.
++   *
++   * Only a program without arguments or a Steam game can be added, never a free command.
++   *
++   * @param file The engine's apps file.
++   * @param command What to change.
++   * @return Nothing when it is done, or the reason why not.
++   */
++  std::string change_apps(const std::string &file, const app_command_t &command);
++
++  /**
++   * @brief Describe the apps that devices may start.
++   *
++   * @param file The engine's apps file.
++   * @return Message for the Host, or an empty text when the file cannot be read.
++   */
++  std::string allowed_apps(const std::string &file);
++
+   /**
+    * @brief Register a stream so that the Host can see it.
+    *
+diff --git a/tests/unit/test_hesper_link.cpp b/tests/unit/test_hesper_link.cpp
+index a31db16..63e3be1 100644
+--- a/tests/unit/test_hesper_link.cpp
++++ b/tests/unit/test_hesper_link.cpp
+@@ -7,6 +7,8 @@
+ #include "../tests_common.h"
+ 
+ // standard includes
++#include <filesystem>
++#include <fstream>
+ #include <string>
+ 
+ // local includes
+@@ -286,3 +288,53 @@ TEST(HesperLinkTest, ListsScreensAndSwitchesByName) {
+   hesper::note_screens({}, 0);
+   EXPECT_TRUE(hesper::screens().empty());
+ }
++
++TEST(HesperLinkTest, ReadsCommandsAboutApps) {
++  const auto add = hesper::read_app_command(R"({"type":"allow-app","name":"Paint","path":"C:\\Paint.exe"})");
++  ASSERT_TRUE(add);
++  EXPECT_TRUE(add->add);
++  EXPECT_EQ(add->path, "C:\\Paint.exe");
++  const auto remove = hesper::read_app_command(R"({"type":"remove-app","name":"Paint"})");
++  ASSERT_TRUE(remove);
++  EXPECT_FALSE(remove->add);
++  for (const auto *line : {"", "[]", R"({"type":"allow-app","name":"Paint"})", R"({"type":"allow-app","name":"","path":"C:\\a.exe"})", R"({"type":"allow-app","name":"$PATH","path":"C:\\a.exe"})", R"({"type":"allow-app","name":"a\nb","path":"C:\\a.exe"})", R"({"type":"remove-app"})", R"({"type":"forget","id":"1","name":"x"})"}) {
++    EXPECT_FALSE(hesper::read_app_command(line)) << line;
++  }
++}
++
++TEST(HesperLinkTest, ChangesOnlyTheAppsItShould) {
++  const auto file = (std::filesystem::temp_directory_path() / "hesper-link-apps.json").string();
++  std::ofstream {file} << R"({"env":{"A":"1"},"apps":[{"name":"Desktop","image-path":"desktop.png"},{"name":"Mine","cmd":"x --y","prep-cmd":[{"do":"a","undo":"b"}]}]})";
++  const auto read = [&file]() {
++    std::ifstream in {file};
++    return nlohmann::json::parse(in);
++  };
++  EXPECT_EQ(hesper::change_apps(file, {true, "Paint", R"(C:\Program Files\Paint é.EXE)"}), "");
++  EXPECT_EQ(hesper::change_apps(file, {true, "Game", "steam://rungameid/620"}), "");
++  auto now = read();
++  EXPECT_EQ(now["env"]["A"], "1");
++  EXPECT_EQ(now["apps"][1]["prep-cmd"][0]["undo"], "b");
++  EXPECT_EQ(now["apps"][2]["cmd"], R"("C:\Program Files\Paint é.EXE")");
++  EXPECT_EQ(now["apps"][2]["working-dir"], R"(C:\Program Files\)");
++  EXPECT_EQ(now["apps"][3]["cmd"], "steam://rungameid/620");
++
++  EXPECT_EQ(hesper::change_apps(file, {true, "Paint", R"(C:\b.exe)"}), "exists");
++  for (const auto *path : {"", "a.exe", R"(C:\a.bat)", R"(C:\a.exe --bad)", R"(C:\a" --bad.exe)", R"(C:\$(X)\a.exe)", R"(\\server\a.exe)", R"(C:\x\..\a.exe)", R"(C:\a.txt:b.exe)", "C:/a/b/c.exe", "steam://rungameid/", "steam://rungameid/1&calc", "steam://install/1", "https://example.org/a.exe"}) {
++    EXPECT_EQ(hesper::change_apps(file, {true, "Bad", path}), "not-valid") << path;
++  }
++  EXPECT_EQ(hesper::change_apps(file, {false, "Desktop", ""}), "not-valid");
++  EXPECT_EQ(hesper::change_apps(file, {false, "Nothing", ""}), "gone");
++  EXPECT_EQ(hesper::change_apps(file, {false, "Paint", ""}), "");
++  EXPECT_EQ(read()["apps"].size(), 3);
++
++  const auto told = nlohmann::json::parse(hesper::allowed_apps(file));
++  EXPECT_EQ(told["type"], "apps");
++  EXPECT_EQ(told["apps"][0], (nlohmann::json {{"name", "Desktop"}, {"desktop", true}}));
++  EXPECT_EQ(told["apps"][1], (nlohmann::json {{"name", "Mine"}, {"desktop", false}}));
++
++  std::ofstream {file} << "broken";
++  EXPECT_EQ(hesper::change_apps(file, {true, "Paint", R"(C:\Paint.exe)"}), "not-saved");
++  EXPECT_EQ(hesper::allowed_apps(file), "");
++  std::filesystem::remove(file);
++  EXPECT_FALSE(std::filesystem::exists(file + ".hesper"));
++}
+-- 
+2.56.1.windows.2
+

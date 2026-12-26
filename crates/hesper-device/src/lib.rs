@@ -11,6 +11,8 @@ pub mod folders;
 #[cfg(windows)]
 pub mod power;
 #[cfg(windows)]
+pub mod programs;
+#[cfg(windows)]
 pub mod screens;
 #[cfg(windows)]
 pub mod virtual_driver;

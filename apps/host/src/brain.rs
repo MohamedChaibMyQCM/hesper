@@ -2,6 +2,7 @@
 //!
 //! No pipes, clocks or windows in here: messages go in, commands come out.
 
+use crate::apps::{self, Apps, Wish as AppWish};
 use crate::clips::Clips;
 use crate::devices::{self, Desk, Wish};
 use hesper_config::{Event, Kind, Settings, Store};
@@ -78,6 +79,7 @@ pub struct Brain {
     network: Network,
     engine: Option<String>,
     devices: Desk,
+    apps: Apps,
     clips: Clips,
     screens: Vec<String>,
     screen_now: usize,
@@ -98,6 +100,7 @@ impl Brain {
             },
             engine: None,
             devices: Desk::default(),
+            apps: Apps::default(),
             clips: Clips::default(),
             screens: Vec::new(),
             screen_now: 0,
@@ -125,6 +128,14 @@ impl Brain {
     /// The screens that the engine can stream, and which one it does.
     pub fn screens(&self) -> (&[String], usize) {
         (&self.screens, self.screen_now)
+    }
+
+    pub fn apps(&self) -> &Apps {
+        &self.apps
+    }
+
+    pub fn apps_mut(&mut self) -> &mut Apps {
+        &mut self.apps
     }
 
     pub fn choose_screen(&mut self, name: &str) -> Result<(), String> {
@@ -224,6 +235,7 @@ impl Brain {
         let bitrate = self.follow(message, now);
         // A bitrate that has to wait is simply worked out again.
         let mut commands: Vec<_> = self.devices.next_command().or(bitrate).into_iter().collect();
+        commands.extend(self.apps.next_command());
         commands.extend(self.screen_wish.take().map(|name| Command::Screen { name }));
         if let Some((id, clipboard)) = stream {
             let on = self.settings.share_clipboard;
@@ -264,6 +276,18 @@ impl Brain {
             Message::Paired { devices } => {
                 self.compare_paired(&devices, now);
                 self.devices.set_paired(devices);
+                None
+            }
+            Message::Apps { apps } => {
+                self.apps.set(apps);
+                None
+            }
+            Message::Answer(answer) if answer.id == apps::ANSWER => {
+                match self.apps.on_answer(&answer) {
+                    Some(AppWish::Allow { name, .. }) => self.note(now, Kind::AppAllowed, "", &name),
+                    Some(AppWish::Remove { name }) => self.note(now, Kind::AppRemoved, "", &name),
+                    None => {}
+                }
                 None
             }
             Message::Answer(answer) => {
@@ -326,6 +350,7 @@ impl Brain {
     pub fn engine_gone(&mut self, now: u64) {
         self.engine = None;
         self.devices = Desk::default();
+        self.apps = Apps::default();
         self.clips = Clips::default();
         (self.screens, self.screen_wish) = (Vec::new(), None);
         self.end_silent(u64::MAX, now);
@@ -444,6 +469,7 @@ impl Brain {
                         s.last.max_kbps,
                         (now(&s.last).fps < s.last.fps).then(|| now(&s.last).fps),
                         (now(&s.last).height < s.last.height).then(|| (now(&s.last).width, now(&s.last).height)),
+                        s.last.codec == 0,
                     ),
                 }
             })
