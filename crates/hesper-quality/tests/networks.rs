@@ -375,3 +375,24 @@ fn testing_a_known_limit_costs_little() {
     println!("lowest {low}");
     assert!(low > 700.0, "fell to {low}");
 }
+
+/// Mobile data on 26 December 2026: the delay jumped for a second and nothing
+/// was lost, but the bitrate needed more than 20 seconds to come back.
+#[test]
+fn a_passing_jam_is_soon_forgotten() {
+    let mut net = steady(9_000.0, 400.0, 75);
+    net.extra_rtt = |ms| match ms {
+        30_000..30_400 => 250,
+        30_400..31_400 => 600,
+        _ => 0,
+    };
+    let r = run(&net, &video(), &mut hesper(15_000), 60);
+    show("passing jam", &r);
+    let average = |from: u64, to: u64| {
+        let some = r.targets.iter().filter(|(t, _)| (from..to).contains(t));
+        some.clone().map(|(_, k)| *k).sum::<f64>() / some.count() as f64
+    };
+    let (before, after) = (average(29_000, 30_000), average(30_000, 40_000));
+    // It was 44% before Hesper remembered the bitrate from before the jam.
+    assert!(after > before * 0.6, "{before} then {after}");
+}

@@ -77,6 +77,10 @@ const CUT: f64 = 0.80;
 /// Clean time needed before the first raise after a cut.
 const CALM_MS: u64 = 1_500;
 const RAISE_EVERY_MS: u64 = 500;
+/// After a jam that lost nothing, go back quickly to this share of the bitrate
+/// from before it. Half still fits if the connection really got twice as slow.
+const AFTER_JAM: f64 = 0.5;
+const AFTER_JAM_RAISE: f64 = 1.35;
 /// How long a failed level is remembered as the likely limit.
 const CEILING_MEMORY_MS: u64 = 20_000;
 /// Cuts in a row that did not help: the loss is not caused by our bitrate.
@@ -132,6 +136,8 @@ pub struct Controller {
     /// Deep cuts since the last calm moment.
     deep_cuts: u32,
     ignore_loss_until: u64,
+    /// The bitrate before a jam that only delayed, and whether we went up again.
+    jam: Option<(f64, bool)>,
     started: bool,
 }
 
@@ -161,6 +167,7 @@ impl Controller {
             loss_before_cut: 0.0,
             deep_cuts: 0,
             ignore_loss_until: 0,
+            jam: None,
             started: false,
         }
     }
@@ -184,6 +191,7 @@ impl Controller {
         self.ceiling = None;
         self.useless_cuts = 0;
         self.ignore_loss_until = 0;
+        self.jam = None;
         self.last_trouble = at_ms;
         self.settle_until = at_ms + WINDOW_MS;
         let careful = self.target.min(f64::from(self.limits.start_kbps));
@@ -404,7 +412,15 @@ impl Controller {
             CUT
         };
         let next = real * keep.clamp(0.4, most);
-        self.ceiling = Some((real, s.at_ms));
+        self.jam = match self.jam {
+            _ if losing => None,
+            None => Some((real, false)),
+            Some((before, false)) => Some((before, false)),
+            // It came back while we went up: that was no passing jam.
+            Some((_, true)) => None,
+        };
+        // The second cut of one jam says nothing about a lower limit.
+        self.ceiling = Some((self.jam.map_or(real, |(before, _)| before), s.at_ms));
         self.high_rtt_samples = 0;
         // Wait until the effect of this cut can be seen.
         self.settle_until = s.at_ms + u64::from(s.rtt_ms.clamp(50, 400)) + 200;
@@ -427,6 +443,13 @@ impl Controller {
             .is_some_and(|(bad, t)| now > t + CEILING_MEMORY_MS || self.target > bad * 1.05)
         {
             self.ceiling = None;
+        }
+        if let Some((before, _)) = self.jam {
+            if self.target < before * AFTER_JAM {
+                self.jam = Some((before, true));
+                return self.set((self.target * AFTER_JAM_RAISE).min(before * AFTER_JAM), Reason::Room);
+            }
+            self.jam = None;
         }
         let next = match self.ceiling {
             // Near a level that failed: test it gently.

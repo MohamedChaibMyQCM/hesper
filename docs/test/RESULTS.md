@@ -501,7 +501,7 @@ This is not an exact comparison: another moment, and we did not check that the s
 
 **The stream then ended badly.** About 85 seconds in, the phone stopped answering, and ten seconds later the engine closed the stream ("Ping Timeout"). It is not known yet whether the phone lost its connection or the app was left. **A fault of ours:** in those last seconds Hesper kept raising the bitrate, from 4.3 to 8.3 Mbps, because nothing reported a loss. Silence should make it careful instead. Fixed since, see below.
 
-**Also seen:** it often stays at 30 pictures a second although short moments carried 6 to 8 Mbps.
+**Also seen:** it often stays at 30 pictures a second although short moments carried 6 to 8 Mbps. The reason is [below](#back-after-a-passing-jam-26-december-2026).
 
 ## A silent phone, 26 December 2026, 17:00
 
@@ -533,3 +533,18 @@ Our app now has its own control ([what each gesture does](../../client/android/R
 | Three fingers | The keyboard opened, and the place touched before stayed visible |
 
 14 new tests cover the gestures. One found that touching the screen to stop a moving page also clicked; fixed. **Not tried yet:** a real phone, which is what counts here.
+
+## Back after a passing jam, 26 December 2026
+
+In the mobile data stream the picture stayed at 30 a second for most of the time. That was right for the bitrate, but the bitrate was too low: twice the delay jumped for about a second without any loss, Hesper cut twice (from 6.1 to 1.1 Mbps in one case), and then crept back for more than 20 seconds. The second cut of a jam was taken for a new, lower limit.
+
+Now Hesper remembers the bitrate from before a jam that only delayed. Once the delay is normal again for 1.5 seconds it returns quickly to half of it, then climbs as usual. If the jam comes back meanwhile, it forgets this. Simulations only, old and new rules side by side:
+
+| | Before | Now |
+| --- | --- | --- |
+| Average in the 10 s from a deep jam on, compared with just before it (3 cases) | 42 to 45% | 63 to 69% |
+| The same over 54 jams of all shapes | 70% | 78% |
+| 48 steady connections of 2.5 to 14 Mbps: share used | 73.9% | 74.2% |
+| ... pictures lost | 0.28% | 0.26% |
+
+**Not tried yet** on real mobile data.
