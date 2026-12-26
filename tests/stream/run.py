@@ -230,12 +230,15 @@ def main():
     ask.add_argument("--window", action="store_true", help="show the moving picture in a corner, not over the whole screen")
     ask.add_argument("--pad", action="store_true")
     ask.add_argument("--queue", type=int, default=8)
+    ask.add_argument("--alone", action="store_true", help="no Hesper Host, as before anyone signs in")
     a = ask.parse_args()
     with socket.socket() as probe:
-        if probe.connect_ex(("127.0.0.1", HOST_PORT)) == 0:
+        if not a.alone and probe.connect_ex(("127.0.0.1", HOST_PORT)) == 0:
             sys.exit("Hesper is running on this PC. Quit it and stop its engine first: the test needs their places.")
-    if (a.two_screens or a.pad or a.queue != 8) and not a.wsl:
-        sys.exit("--two-screens, --pad and --queue need --wsl.")
+    if (a.two_screens or a.pad or a.alone or a.queue != 8) and not a.wsl:
+        sys.exit("--two-screens, --pad, --alone and --queue need --wsl.")
+    if a.alone and (a.two_screens or a.fixed or a.smooth):
+        sys.exit("--two-screens, --fixed and --smooth need the Host.")
     global SLOW
     SLOW = a.slow
     work = Path(tempfile.mkdtemp(prefix="hesper-stream-"))
@@ -287,27 +290,31 @@ def main():
             except (OSError, http.client.HTTPException):
                 time.sleep(0.3)
 
-        if a.wsl:
-            running.append(subprocess.Popen([a.host.parent / "examples" / "link_to_wsl.exe", a.wsl, LINK],
-                                            stdout=subprocess.DEVNULL, stderr=engine_out))
-        env = {**os.environ, "LOCALAPPDATA": str(work), "HESPER_TEST_ENGINE": "1"}  # Keep the test out of the real history.
-        host = subprocess.Popen([a.host, "--no-open"], stdout=subprocess.PIPE, text=True, env=env)
-        running.append(host)
-        host.stdout.readline()
-        token = host.stdout.readline().split("#")[1].strip()
+        if not a.alone:
+            if a.wsl:
+                running.append(subprocess.Popen([a.host.parent / "examples" / "link_to_wsl.exe", a.wsl, LINK],
+                                                stdout=subprocess.DEVNULL, stderr=engine_out))
+            env = {**os.environ, "LOCALAPPDATA": str(work), "HESPER_TEST_ENGINE": "1"}  # Keep the test out of the real history.
+            host = subprocess.Popen([a.host, "--no-open"], stdout=subprocess.PIPE, text=True, env=env)
+            running.append(host)
+            host.stdout.readline()
+            token = host.stdout.readline().split("#")[1].strip()
 
         def hesper(method, path, body=None):
+            if a.alone:
+                return {"streams": [], "sessions": []}
             c = http.client.HTTPConnection("127.0.0.1", HOST_PORT, timeout=5)
             c.request(method, path, body and json.dumps(body), {"Authorization": f"Bearer {token}"})
             return json.loads(c.getresponse().read())
 
-        hesper("PUT", "/api/settings", {"adaptive": not a.fixed, "adapt_frames": not a.smooth, "limit_kbps": 0})
-        for _ in range(20):
-            if hesper("GET", "/api/state")["engine"]:
-                break
-            time.sleep(0.5)
-        else:
-            sys.exit("The Host did not find the engine.")
+        if not a.alone:
+            hesper("PUT", "/api/settings", {"adaptive": not a.fixed, "adapt_frames": not a.smooth, "limit_kbps": 0})
+            for _ in range(20):
+                if hesper("GET", "/api/state")["engine"]:
+                    break
+                time.sleep(0.5)
+            else:
+                sys.exit("The Host did not find the engine.")
 
         tls = ssl.create_default_context()
         tls.check_hostname, tls.verify_mode = False, ssl.CERT_NONE  # Our own engine, on this PC.

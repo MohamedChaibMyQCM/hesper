@@ -1,0 +1,386 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EOSIA Hesper <hesper@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 17:48:58 +0100
+Subject: [PATCH] Hesper link: choose the bitrate while no Host is there
+
+Before anyone signs in nothing adjusted the stream, and a weak connection froze it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/hesper_link.cpp             | 127 ++++++++++++++++++++++++++++++++
+ src/hesper_link.h               |  60 ++++++++++++++-
+ tests/unit/test_hesper_link.cpp |  90 ++++++++++++++++++++++
+ 3 files changed, 276 insertions(+), 1 deletion(-)
+
+diff --git a/src/hesper_link.cpp b/src/hesper_link.cpp
+index 6214b1a..82dadb3 100644
+--- a/src/hesper_link.cpp
++++ b/src/hesper_link.cpp
+@@ -10,6 +10,7 @@
+ #include <filesystem>
+ #include <fstream>
+ #include <future>
++#include <map>
+ #include <mutex>
+ #include <optional>
+ #include <string>
+@@ -58,6 +59,8 @@ namespace hesper {
+     constexpr std::uint64_t MAX_UNMATCHED = 4;
+     constexpr std::uint32_t MIN_KBPS = 500;  ///< Lowest bitrate the engine accepts.
+     constexpr int MIN_FPS = 10;  ///< Lowest frame rate the engine accepts.
++    constexpr std::uint32_t ALONE_KBPS = 6000;  ///< First bitrate when there never was a Host.
++    constexpr std::uint32_t ALONE_LOSS_KBPS = 2000;  ///< A little loss alone never cuts below this.
+     constexpr std::size_t MAX_LINE = 4096;  ///< Longest command in bytes.
+ 
+     /// Transfer number, length and offset, then at most 1000 bytes. See ControlStream.c in moonlight-common-c.
+@@ -69,6 +72,8 @@ namespace hesper {
+     constexpr std::size_t MAX_LIST = 12 * 1024;  ///< Longest device list in bytes; the Host refuses lines over 16 KB.
+     constexpr std::size_t MAX_NAME = 128;  ///< Longest device name passed on, in bytes.
+ 
++    std::atomic<bool> host_here {false};  ///< True while a Host is connected and decides.
++
+     std::mutex sessions_mutex;
+     std::vector<std::weak_ptr<session_link_t>> sessions;
+     std::uint32_t next_id = 1;
+@@ -313,6 +318,72 @@ namespace hesper {
+     due = std::max(due + step, now + step / 2);
+   }
+ 
++  alone_t::alone_t(clock::time_point now, std::uint32_t kbps, std::uint32_t most, const seen_t &seen):
++      kbps {static_cast<double>(std::clamp(kbps, MIN_KBPS, std::max(most, MIN_KBPS)))},
++      most {static_cast<double>(std::max(most, MIN_KBPS))},
++      window {seen},
++      window_start {now},
++      last_cut {now},
++      last_raise {now},
++      last_quick {now},
++      rtt_start {now},
++      lowest_rtt {seen.rtt_ms} {
++  }
++
++  void alone_t::cut(clock::time_point now, double part, double least) {
++    trouble = kbps;
++    kbps = std::min(kbps, std::max(kbps * part, least));
++    last_cut = last_raise = now;
++  }
++
++  std::uint32_t alone_t::look(clock::time_point now, const seen_t &seen) {
++    if (seen.rtt_ms > 0) {
++      lowest_rtt = lowest_rtt == 0 ? seen.rtt_ms : std::min(lowest_rtt, seen.rtt_ms);
++    }
++    if (now - rtt_start >= 10s) {
++      older_rtt = std::exchange(lowest_rtt, seen.rtt_ms);
++      rtt_start = now;
++    }
++    const auto normal_rtt = older_rtt == 0 ? lowest_rtt : std::min(lowest_rtt, older_rtt);
++    if (seen.rtt_ms <= normal_rtt + std::max(60U, normal_rtt / 2)) {
++      last_quick = now;
++    }
++    const bool may_cut = now - last_cut >= 1s;
++    if (seen.silent_ms >= 1000) {
++      if (may_cut) {
++        cut(now, 0.5, MIN_KBPS);
++      }
++    } else if (now - last_quick >= 300ms) {
++      // Pictures wait in a queue somewhere on the way. One late answer is not enough to say so.
++      if (may_cut) {
++        cut(now, 0.5, MIN_KBPS);
++      }
++    } else if (now - window_start >= 500ms) {
++      const auto sent = seen.frames_sent - window.frames_sent;
++      const auto lost = seen.frames_lost - window.frames_lost;
++      window = seen;
++      window_start = now;
++      if (lost >= 2 && lost * 100 > sent * 3) {
++        if (may_cut) {
++          // Some connections always lose a little, and sending less does not help there.
++          const bool heavy = lost * 5 > sent || seen.rtt_ms > normal_rtt + 30;
++          cut(now, heavy ? 0.5 : 0.8, heavy ? MIN_KBPS : ALONE_LOSS_KBPS);
++        }
++      } else if (seen.silent_ms < 500 && now - last_cut >= 3s && now - last_raise >= 1s) {
++        // Go slowly near the bitrate that was too much, unless that was long ago or clearly wrong.
++        const bool close_to_it = now - last_cut < 15s && kbps * 1.15 > trouble * 0.9 && kbps < trouble * 1.2;
++        kbps = std::min(kbps * (close_to_it ? 1.04 : 1.15), most);
++        last_raise = now;
++      }
++    }
++    return static_cast<std::uint32_t>(kbps);
++  }
++
++  int alone_t::frames(int full) {
++    fewer = kbps < (fewer ? 4000 : 3000);
++    return fewer ? std::min(full, 30) : full;
++  }
++
+   void session_link_t::set_peer(const std::string &address) {
+     std::scoped_lock lock {peer_mutex};
+     peer_address = address;
+@@ -691,6 +762,56 @@ namespace hesper {
+     return to_list("apps", list, "apps");
+   }
+ 
++  namespace {
++    /**
++     * @brief Look after every stream while no Host is there, until the engine stops.
++     */
++    void watch_alone() {
++      auto shutdown = mail::man->event<bool>(mail::shutdown);
++      std::map<std::uint32_t, alone_t> streams;
++      auto host_seen = std::chrono::steady_clock::now();
++      while (!shutdown->peek()) {
++        std::this_thread::sleep_for(100ms);
++        const auto now = std::chrono::steady_clock::now();
++        if (host_here) {
++          host_seen = now;
++          streams.clear();
++          continue;
++        }
++        if (now - host_seen < 2s) {
++          continue;  // The Host may be starting, or starting again.
++        }
++        const auto live = live_sessions();
++        std::erase_if(streams, [&live](const auto &known) {
++          return std::ranges::none_of(live, [&known](const auto &s) {
++            return s->id == known.first;
++          });
++        });
++        for (const auto &s : live) {
++          if (!s->adjustable) {
++            continue;
++          }
++          const alone_t::seen_t seen {s->frames_sent, s->frames_lost, s->rtt_ms, s->silent_ms(now)};
++          auto found = streams.find(s->id);
++          if (found == streams.end()) {
++            BOOST_LOG(info) << "Hesper link: no Host, so the engine chooses the bitrate"sv;
++            const auto before = s->wanted_kbps.load();
++            found = streams.try_emplace(s->id, now, before > 0 ? before : ALONE_KBPS, s->max_kbps, seen).first;
++          }
++          const auto kbps = found->second.look(now, seen);
++          const auto frames = found->second.frames(s->fps);
++          if (host_here) {
++            break;  // It decides from now on.
++          }
++          if (s->wanted_kbps.exchange(kbps) != kbps) {
++            BOOST_LOG(debug) << "Hesper link: bitrate without a Host: "sv << kbps << " kbps"sv;
++          }
++          s->wanted_fps = frames;
++        }
++      }
++    }
++  }  // namespace
++
+ #ifdef _WIN32
+   namespace {
+     constexpr auto PIPE_NAME = L"\\\\.\\pipe\\hesper-engine";
+@@ -1012,6 +1133,7 @@ namespace hesper {
+   }  // namespace
+ 
+   void run() {
++    std::jthread alone {watch_alone};
+     auto shutdown = mail::man->event<bool>(mail::shutdown);
+     SECURITY_ATTRIBUTES security {sizeof(SECURITY_ATTRIBUTES), nullptr, FALSE};
+     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(ACCESS_RULES, SDDL_REVISION_1, &security.lpSecurityDescriptor, nullptr)) {
+@@ -1030,7 +1152,9 @@ namespace hesper {
+     while (!shutdown->peek()) {
+       if (wait_for_host(pipe.value, event.value)) {
+         BOOST_LOG(info) << "Hesper Host connected"sv;
++        host_here = true;
+         serve(pipe.value, event.value);
++        host_here = false;
+         BOOST_LOG(info) << "Hesper Host disconnected"sv;
+       }
+       DisconnectNamedPipe(pipe.value);
+@@ -1107,6 +1231,7 @@ namespace hesper {
+       BOOST_LOG(error) << "Hesper link: could not open the local link"sv;
+     } else {
+       BOOST_LOG(info) << "Hesper link is ready"sv;
++      std::jthread alone {watch_alone};
+       auto shutdown = mail::man->event<bool>(mail::shutdown);
+       while (!shutdown->peek()) {
+         pollfd waiting {link, POLLIN, 0};
+@@ -1115,7 +1240,9 @@ namespace hesper {
+         }
+         if (const int host = accept4(link, nullptr, nullptr, SOCK_CLOEXEC); host >= 0) {
+           BOOST_LOG(info) << "Hesper Host connected"sv;
++          host_here = true;
+           serve(host);
++          host_here = false;
+           close(host);
+           BOOST_LOG(info) << "Hesper Host disconnected"sv;
+         }
+diff --git a/src/hesper_link.h b/src/hesper_link.h
+index 538a096..67fe9f2 100644
+--- a/src/hesper_link.h
++++ b/src/hesper_link.h
+@@ -4,7 +4,8 @@
+  *
+  * The engine reports what the network does, which devices are paired and which ones ask to be.
+  * It accepts a new video bitrate and, from an administrator of this PC, answers about devices.
+- * All decisions are made by the Hesper Host. Without a Host, streaming works as before.
++ * All decisions are made by the Hesper Host. While no Host is there, for example before anyone signs
++ * in, the engine keeps the stream alive with the few rules of alone_t.
+  */
+ #pragma once
+ 
+@@ -109,6 +110,63 @@ namespace hesper {
+     return fall < before + 8 ? 1 : after;
+   }
+ 
++  /**
++   * @brief Choose a bitrate while no Host is there. Simple and careful: it prevents a frozen picture,
++   *        and leaves the best use of a connection to the Host.
++   */
++  class alone_t {
++  public:
++    using clock = std::chrono::steady_clock;
++
++    /// What the stream did so far.
++    struct seen_t {
++      std::uint64_t frames_sent;  ///< Video frames sent since the session started.
++      std::uint64_t frames_lost;  ///< Video frames lost since the session started.
++      std::uint32_t rtt_ms;  ///< Latest round-trip time; 0 until measured.
++      std::int64_t silent_ms;  ///< How long the Client has said nothing.
++    };
++
++    /**
++     * @brief Take over a stream.
++     * @param now The current time.
++     * @param kbps Bitrate to start from.
++     * @param most Highest bitrate the Client allows.
++     * @param seen What the stream did so far.
++     */
++    alone_t(clock::time_point now, std::uint32_t kbps, std::uint32_t most, const seen_t &seen);
++
++    /**
++     * @brief Look at the stream. Call about ten times a second.
++     * @param now The current time.
++     * @param seen What the stream did so far.
++     * @return The bitrate to use now.
++     */
++    std::uint32_t look(clock::time_point now, const seen_t &seen);
++
++    /**
++     * @brief Fewer frames when there is too little room for a sharp picture.
++     * @param full Frame rate the Client asked for.
++     * @return Most frames per second to send now.
++     */
++    int frames(int full);
++
++  private:
++    void cut(clock::time_point now, double part, double least);
++
++    double kbps;  ///< Bitrate now.
++    double most;  ///< Highest bitrate the Client allows.
++    double trouble = 0;  ///< Bitrate that was too much last time.
++    seen_t window;  ///< Counters when the current half second began.
++    clock::time_point window_start;
++    clock::time_point last_cut;
++    clock::time_point last_raise;
++    clock::time_point last_quick;  ///< When an answer last came without a long wait.
++    clock::time_point rtt_start;
++    std::uint32_t lowest_rtt;  ///< Shortest round-trip time since rtt_start; 0 until measured.
++    std::uint32_t older_rtt = 0;  ///< Shortest one of the ten seconds before. Older ones are forgotten, because a device can move to another network.
++    bool fewer = false;  ///< True while sending fewer frames.
++  };
++
+   /**
+    * @brief Counters and requests shared by the stream threads and the link thread.
+    */
+diff --git a/tests/unit/test_hesper_link.cpp b/tests/unit/test_hesper_link.cpp
+index 4584a12..0fb7749 100644
+--- a/tests/unit/test_hesper_link.cpp
++++ b/tests/unit/test_hesper_link.cpp
+@@ -398,3 +398,93 @@ TEST(HesperLinkTest, KnowsHowLongAClientIsSilent) {
+   EXPECT_EQ(link.silent_ms(start + 9s), 0);
+   EXPECT_EQ(link.silent_ms(start + 8s), 0);  // Read on another thread just before.
+ }
++
++namespace {
++  /// A connection with room for some bitrate and a queue of a quarter second.
++  struct fake_road_t {
++    std::uint32_t room;
++    std::uint32_t delay = 40;
++    hesper::alone_t::clock::time_point now {std::chrono::hours {1}};
++    hesper::alone_t::seen_t seen {0, 0, 40, 0};
++    double queue = 0;  ///< Kilobits waiting.
++    double lost = 0;
++
++    std::uint32_t drive(hesper::alone_t &alone, std::uint32_t kbps, int tenths) {
++      for (int i = 0; i < tenths; ++i) {
++        now += std::chrono::milliseconds {100};
++        seen.frames_sent += 6;
++        queue = std::max(0.0, queue + (static_cast<double>(kbps) - room) / 10);
++        if (const double most = room / 4.0; queue > most) {
++          lost += 6 * (queue - most) / (kbps / 10.0);
++          queue = most;
++        }
++        seen.frames_lost = static_cast<std::uint64_t>(lost);
++        seen.rtt_ms = delay + static_cast<std::uint32_t>(queue * 1000 / room);
++        kbps = alone.look(now, seen);
++      }
++      return kbps;
++    }
++  };
++}  // namespace
++
++TEST(HesperLinkAlone, UsesAGoodConnection) {
++  fake_road_t road {100000};
++  hesper::alone_t alone {road.now, 6000, 20000, road.seen};
++  EXPECT_EQ(road.drive(alone, 6000, 150), 20000);
++  EXPECT_EQ(alone.frames(60), 60);
++}
++
++TEST(HesperLinkAlone, FollowsAConnectionThatGetsWeakAndGoodAgain) {
++  fake_road_t road {40000};
++  hesper::alone_t alone {road.now, 6000, 20000, road.seen};
++  auto kbps = road.drive(alone, 6000, 200);
++  road.room = 2000;
++  kbps = road.drive(alone, kbps, 80);
++  EXPECT_LE(kbps, 2600);
++  const auto before = road.seen;
++  kbps = road.drive(alone, kbps, 300);
++  EXPECT_GE(kbps, 900);
++  EXPECT_LT(road.seen.frames_lost - before.frames_lost, (road.seen.frames_sent - before.frames_sent) / 20);
++  EXPECT_EQ(alone.frames(60), 30);
++  road.room = 40000;
++  EXPECT_GE(road.drive(alone, kbps, 400), 10000);
++  EXPECT_EQ(alone.frames(60), 60);
++}
++
++TEST(HesperLinkAlone, ALongerDelayOnANewNetworkIsNotAJam) {
++  fake_road_t road {40000, 5};
++  road.seen.rtt_ms = 5;
++  hesper::alone_t alone {road.now, 6000, 20000, road.seen};
++  const auto kbps = road.drive(alone, 6000, 150);
++  road.delay = 250;
++  EXPECT_GE(road.drive(alone, kbps, 600), 10000);
++}
++
++TEST(HesperLinkAlone, OneLateAnswerIsNotAJam) {
++  fake_road_t road {40000};
++  hesper::alone_t alone {road.now, 6000, 20000, road.seen};
++  auto kbps = road.drive(alone, 6000, 150);
++  road.delay = 400;
++  kbps = road.drive(alone, kbps, 1);
++  road.delay = 40;
++  EXPECT_EQ(road.drive(alone, kbps, 20), 20000);
++}
++
++TEST(HesperLinkAlone, ASilentClientGetsLess) {
++  fake_road_t road {40000};
++  hesper::alone_t alone {road.now, 8000, 20000, road.seen};
++  road.seen.silent_ms = 1500;
++  EXPECT_LE(road.drive(alone, 8000, 35), 2000);
++  EXPECT_GE(road.drive(alone, 500, 200), 500);
++}
++
++TEST(HesperLinkAlone, ALittleLossNeverRuinsThePicture) {
++  fake_road_t road {40000};
++  hesper::alone_t alone {road.now, 6000, 20000, road.seen};
++  std::uint32_t kbps = 6000;
++  for (int i = 0; i < 600; ++i) {
++    road.lost += 0.4;
++    kbps = road.drive(alone, kbps, 1);
++  }
++  EXPECT_GE(kbps, 2000);
++}

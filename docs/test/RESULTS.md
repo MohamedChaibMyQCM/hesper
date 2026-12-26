@@ -560,3 +560,21 @@ Our Android app on an emulated phone, streaming from our engine on Linux, Wi-Fi 
 Before, the app waited for ten seconds of silence. Now Android tells it that the network is gone. In a second, longer run Wi-Fi came back: the stream stayed on mobile data for another 47 seconds, until Android closed that connection, and was connected over Wi-Fi 6 seconds later. A phone set to keep mobile data always on may stay on it. Not tested: a real phone, and a stream through Tailscale, which should move by itself.
 
 The same run showed that two buttons of the control bar were cut off in Arabic. Fixed.
+
+## Before anyone signs in, 26 December 2026, 17:45
+
+After a restart the engine runs before sign-in, but the Hesper Host does not. Until now nothing adjusted the stream then. With patch 0015 the engine does it by itself, with simpler rules than the Host's: less after lost pictures, a growing delay or silence, then slowly more. It never changes the picture size.
+
+Real video from our engine on Linux, no Host, connection cut from 40 Mbps for 35 seconds. One run each:
+
+| | Cut to 5 Mbps | Cut to 1.5 Mbps |
+| --- | --- | --- |
+| First 3 seconds | 23 fps, 60% lost | 3 fps |
+| The other 31 seconds | 41 fps, 10.5% lost | 27 fps, 19% lost |
+| After it is good again | 56 fps, none lost | 39 fps, none lost |
+
+The first version lost 58% at 1.5 Mbps, because it only noticed long delays; fixed. The old engine was not run in the same test, so this is not a before and after comparison.
+
+**A Host that comes and goes:** a small stand-in for the Host connected during a stream and asked for 3.5 Mbps. The engine stopped deciding, used 3.5 Mbps, and went on from there two seconds after the Host left. If automatic quality is switched off in Hesper, that choice only counts while Hesper runs.
+
+1,072 tests pass on Windows, 28 link tests on Linux. **Not tried:** the real sign-in screen, the installed service, and real mobile data.
