@@ -68,6 +68,8 @@ jobs:
             -DBUILD_DOCS=OFF \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DSUNSHINE_ASSETS_DIR=assets \
+            -DSUNSHINE_DEFAULT_UPDATE_SOURCE=custom \
+            "-DSUNSHINE_DEFAULT_UPDATE_CHECK_COMMAND=cmd /c exit 1" \
             -DSUNSHINE_PUBLISHER_NAME="EOSIA Hesper (modified Sunshine)" \
             -DSUNSHINE_PUBLISHER_WEBSITE="https://github.com/SunshineStream/Sunshine" \
             -DSUNSHINE_PUBLISHER_ISSUE_URL="https://github.com/${{ github.repository }}/issues"

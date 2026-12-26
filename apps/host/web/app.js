@@ -24,7 +24,7 @@ const PATH = {
   home: ['your home network', 'Home network'],
   direct: ['a direct, encrypted connection', 'Direct'],
   relay: ['an encrypted relay', 'Relay'],
-  unknown: ['a connection Hesper could not identify', 'Not known'],
+  unknown: ['', 'Not known'],
 };
 
 function setText(id, text) {
@@ -58,7 +58,8 @@ function drawFlow(stream) {
 
 function headline(state, stream) {
   if (stream?.state === 'streaming') {
-    return ['Connected', `${stream.width} x ${stream.height}, over ${PATH[stream.path][0]}.`];
+    const over = PATH[stream.path][0];
+    return ['Connected', `${stream.width} x ${stream.height}${over && `, over ${over}`}.`];
   }
   if (stream?.state === 'reconnecting') return ['Reconnecting', 'The connection paused. Hesper is waiting for it to come back.'];
   if (stream) return ['Connecting', 'Your device was accepted. The picture is about to start.'];
@@ -210,6 +211,7 @@ async function look() {
 }
 
 (async () => {
+  await look();
   for (;;) {
     if (!document.hidden) await look();
     await new Promise(r => setTimeout(r, 500));

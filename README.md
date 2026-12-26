@@ -29,7 +29,7 @@ cargo run -p hesper-host -- doctor
 
 ## Documents
 
-[Specification](docs/SPEC.md) · [Roadmap and status](docs/ROADMAP.md) · [Architecture](docs/ARCHITECTURE.md) · [Protocol](docs/PROTOCOL.md) · [Security](docs/SECURITY.md) · [Decisions](docs/adr/) · [First test results](docs/test/RESULTS.md) · [Brand](docs/BRAND.md)
+[Specification](docs/SPEC.md) · [Roadmap and status](docs/ROADMAP.md) · [Architecture](docs/ARCHITECTURE.md) · [Protocol](docs/PROTOCOL.md) · [Security](docs/SECURITY.md) · [Testing](docs/TESTING.md) · [Decisions](docs/adr/) · [First test results](docs/test/RESULTS.md) · [Brand](docs/BRAND.md)
 
 ## Licence
 

@@ -23,3 +23,5 @@ Then follow Sunshine's own build steps in that folder.
 1. Put the new commit in `SUNSHINE_COMMIT`.
 2. Run `engine/prepare.sh`. If a patch fails, fix it there and export it again with `git format-patch`.
 3. Let the engine workflow build and test it before merging.
+
+**Updates.** Our build switches off Sunshine's own update check, so it can't offer to replace the Hesper engine with plain Sunshine.

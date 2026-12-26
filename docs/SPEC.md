@@ -599,6 +599,8 @@ Build one complete vertical slice before implementing every module.
 
 One repository, modular, without turning every module into a separate service.
 
+**This is the full target layout.** Sunshine and Moonlight already cover capture, encoding, decoding, transport, input, audio and pairing, so those crates won't be written. What exists today is in [the architecture](ARCHITECTURE.md).
+
 ```text
 hesper/
 ├── apps/            host · client · tray · diagnostics
