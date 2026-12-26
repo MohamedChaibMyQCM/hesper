@@ -1,0 +1,28 @@
+<#
+.SYNOPSIS
+  Collects a Hesper release in dist\: the app, the engine, the installer script, and the source.
+.PARAMETER EngineMsi
+  The engine installer made by the engine build. Without it, only the app is packaged.
+#>
+[CmdletBinding()]
+param([string]$EngineMsi)
+$ErrorActionPreference = 'Stop'
+$root = Resolve-Path (Join-Path $PSScriptRoot '..\..')
+Push-Location $root
+try {
+    cargo build --release --locked -p hesper-host
+    if ($LASTEXITCODE) { throw 'The app did not build.' }
+    $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+    $name = "Hesper-$version-windows-x64"
+    $out = Join-Path $root "dist\$name"
+    if (Test-Path $out) { Remove-Item $out -Recurse }
+    New-Item -ItemType Directory $out | Out-Null
+    Copy-Item target\release\hesper.exe, target\release\hesper-host.exe, LICENSE, NOTICE.md, installers\windows-host\install.ps1 $out
+    if ($EngineMsi) { Copy-Item $EngineMsi (Join-Path $out 'hesper-engine.msi') }
+    # GPL-3.0: whoever gets the programs also gets the exact source.
+    git archive --format=zip --output (Join-Path $out 'source.zip') HEAD
+    if ($LASTEXITCODE) { throw 'The source could not be packed.' }
+    Compress-Archive -Path $out -DestinationPath "$out.zip" -Force
+    Get-FileHash "$out.zip" -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $name.zip" } | Tee-Object "$out.zip.sha256"
+}
+finally { Pop-Location }
