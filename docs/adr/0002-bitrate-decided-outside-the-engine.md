@@ -11,7 +11,7 @@ Date: 26 December 2026. Status: accepted.
 - Every decision can be replayed against simulated networks, in milliseconds.
 - The patch to Sunshine stays small, so we can follow new versions.
 - The same figures feed diagnostics and session history.
-- If the Host stops, the stream continues at its last bitrate.
+- If the Host stops, the stream continues. Since engine patch 0015 the engine then adjusts the bitrate itself, with a few simple rules.
 
 **Cost.** One more moving part, and about 100 ms between a problem and the decision.
 

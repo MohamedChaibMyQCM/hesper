@@ -198,7 +198,7 @@ Capture backends must sit behind an abstraction so that one can be replaced with
 
 ### 6.2 Encoding
 
-Use NVIDIA NVENC through a dedicated encoder abstraction. Codec priority: AV1, then HEVC (H.265), then H.264 (AVC). Host and Client must negotiate the codec actually used. Do not assume that every Client can decode AV1 efficiently.
+Use NVIDIA NVENC through a dedicated encoder abstraction. Codec priority: AV1, then HEVC (H.265), then H.264 (AVC). Host and Client must negotiate the codec actually used. Do not assume that every Client can decode AV1 efficiently. **Changed on 26 December 2026 after measuring:** HEVC comes first, and the codec stays the same during a stream ([decision 0003](adr/0003-codec-chosen-when-a-stream-starts.md)).
 
 The Host must detect the GPU model, NVENC availability, codec support, maximum resolution, encoder initialization errors and available encoding sessions.
 
