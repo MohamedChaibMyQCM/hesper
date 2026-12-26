@@ -1,4 +1,4 @@
-From 5380573d4be790ddc7ecb5610ccfcfe43f8cc400 Mon Sep 17 00:00:00 2001
+From fbb2780782e4f42b09a9587385a9b6b571aa11af Mon Sep 17 00:00:00 2001
 From: EOSIA Hesper <hesper@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 04:27:56 +0100
 Subject: [PATCH] Add the Hesper link: live network figures and a new bitrate
@@ -7,18 +7,18 @@ Subject: [PATCH] Add the Hesper link: live network figures and a new bitrate
 Reports round-trip time, frames sent, frames lost and bytes sent to the Hesper Host over a local named pipe, and applies the bitrate the Host asks for inside the running encoder (Quick Sync, x264, NVENC). Without a Host, behaviour is unchanged. Modified for EOSIA Hesper on 26 December 2026.
 ---
  cmake/compile_definitions/common.cmake |   2 +
- src/hesper_link.cpp                    | 298 +++++++++++++++++++++++++
- src/hesper_link.h                      |  79 +++++++
+ src/hesper_link.cpp                    | 309 +++++++++++++++++++++++++
+ src/hesper_link.h                      |  97 ++++++++
  src/main.cpp                           |   3 +
  src/nvenc/nvenc_base.cpp               |  26 +++
  src/nvenc/nvenc_base.h                 |  11 +
  src/nvenc/nvenc_encoder.h              |  10 +
- src/stream.cpp                         |  21 ++
+ src/stream.cpp                         |  22 ++
  src/stream.h                           |   8 +
  src/video.cpp                          |  58 +++++
  src/video.h                            |  10 +
  tests/unit/test_hesper_link.cpp        |  85 +++++++
- 12 files changed, 611 insertions(+)
+ 12 files changed, 641 insertions(+)
  create mode 100644 src/hesper_link.cpp
  create mode 100644 src/hesper_link.h
  create mode 100644 tests/unit/test_hesper_link.cpp
@@ -38,10 +38,10 @@ index b06e994..386885a 100644
          "${CMAKE_SOURCE_DIR}/src/main.cpp"
 diff --git a/src/hesper_link.cpp b/src/hesper_link.cpp
 new file mode 100644
-index 0000000..ff208f3
+index 0000000..9d8e141
 --- /dev/null
 +++ b/src/hesper_link.cpp
-@@ -0,0 +1,298 @@
+@@ -0,0 +1,309 @@
 +/**
 + * @file src/hesper_link.cpp
 + * @brief Local link between this streaming engine and the Hesper Host.
@@ -99,6 +99,16 @@ index 0000000..ff208f3
 +      return static_cast<std::uint16_t>((static_cast<std::uint8_t>(data[at]) << 8) | static_cast<std::uint8_t>(data[at + 1]));
 +    }
 +  }  // namespace
++
++  void session_link_t::set_peer(const std::string &address) {
++    std::scoped_lock lock {peer_mutex};
++    peer_address = address;
++  }
++
++  std::string session_link_t::peer() const {
++    std::scoped_lock lock {peer_mutex};
++    return peer_address;
++  }
 +
 +  void session_link_t::note_lost(std::int64_t first, std::int64_t last) {
 +    if (first < 0 || last < first) {
@@ -167,7 +177,7 @@ index 0000000..ff208f3
 +    constexpr auto PIPE_NAME = L"\\\\.\\pipe\\hesper-engine";
 +    // SYSTEM and administrators: everything. The person at this PC: read and write.
 +    // Nobody else, and never over the network (PIPE_REJECT_REMOTE_CLIENTS).
-+    constexpr auto PIPE_ACCESS = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)";
++    constexpr auto ACCESS_RULES = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)";
 +    constexpr DWORD BUFFER = 64 * 1024;
 +    constexpr std::size_t MAX_LINE = 4096;
 +
@@ -294,6 +304,7 @@ index 0000000..ff208f3
 +            {"frames_sent", s->frames_sent.load()},
 +            {"frames_lost", s->frames_lost.load()},
 +            {"bytes_sent", s->bytes_sent.load()},
++            {"peer", s->peer()},
 +          };
 +          if (!send_line(pipe, event, sample)) {
 +            return;
@@ -312,7 +323,7 @@ index 0000000..ff208f3
 +  void run() {
 +    auto shutdown = mail::man->event<bool>(mail::shutdown);
 +    SECURITY_ATTRIBUTES security {sizeof(SECURITY_ATTRIBUTES), nullptr, FALSE};
-+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(PIPE_ACCESS, SDDL_REVISION_1, &security.lpSecurityDescriptor, nullptr)) {
++    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(ACCESS_RULES, SDDL_REVISION_1, &security.lpSecurityDescriptor, nullptr)) {
 +      BOOST_LOG(error) << "Hesper link: could not prepare access rules"sv;
 +      return;
 +    }
@@ -342,10 +353,10 @@ index 0000000..ff208f3
 +}  // namespace hesper
 diff --git a/src/hesper_link.h b/src/hesper_link.h
 new file mode 100644
-index 0000000..b5bff7b
+index 0000000..8577dca
 --- /dev/null
 +++ b/src/hesper_link.h
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,97 @@
 +/**
 + * @file src/hesper_link.h
 + * @brief Local link between this streaming engine and the Hesper Host.
@@ -359,6 +370,8 @@ index 0000000..b5bff7b
 +#include <atomic>
 +#include <cstdint>
 +#include <memory>
++#include <mutex>
++#include <string>
 +#include <string_view>
 +
 +namespace hesper {
@@ -396,8 +409,24 @@ index 0000000..b5bff7b
 +     */
 +    void note_fec_status(const std::string_view &payload);
 +
++    /**
++     * @brief Remember the address the Client uses, so the Host can tell how it is connected.
++     *
++     * @param address Address without a port.
++     */
++    void set_peer(const std::string &address);
++
++    /**
++     * @brief Return the address the Client uses.
++     *
++     * @return Address without a port; empty until the stream starts.
++     */
++    std::string peer() const;
++
 +  private:
 +    std::int64_t last_lost_frame = -1;
++    mutable std::mutex peer_mutex;
++    std::string peer_address;
 +  };
 +
 +  /**
@@ -548,7 +577,7 @@ index 4c75058..3639e45 100644
  
  }  // namespace nvenc
 diff --git a/src/stream.cpp b/src/stream.cpp
-index a277437..4c1d53c 100644
+index a277437..6f87a82 100644
 --- a/src/stream.cpp
 +++ b/src/stream.cpp
 @@ -25,6 +25,7 @@
@@ -615,7 +644,15 @@ index a277437..4c1d53c 100644
        } catch (const std::exception &e) {
          BOOST_LOG(error) << "Broadcast video failed "sv << e.what();
          std::this_thread::sleep_for(100ms);
-@@ -2457,6 +2472,10 @@ namespace stream {
+@@ -2422,6 +2437,7 @@ namespace stream {
+       const auto addr = boost::asio::ip::make_address(addr_string);
+       session.input = input::alloc(session.mail, session.input_session_id);
+       session.control.expected_peer_address = addr_string;
++      session.link->set_peer(addr_string);
+       BOOST_LOG(debug) << "Expecting incoming session connections from "sv << addr_string;
+ 
+       // Insert this session into the session list
+@@ -2457,6 +2473,10 @@ namespace stream {
      /**
       * @brief Allocate and initialize platform input state for a stream.
       */
@@ -626,7 +663,7 @@ index a277437..4c1d53c 100644
      std::shared_ptr<session_t> alloc(config_t &config, rtsp_stream::launch_session_t &launch_session) {
        auto session = std::make_shared<session_t>();
  
-@@ -2468,6 +2487,8 @@ namespace stream {
+@@ -2468,6 +2488,8 @@ namespace stream {
        session->input_session_id = launch_session.client_cert.empty() ? launch_session.unique_id : launch_session.client_cert;
  
        session->config = config;

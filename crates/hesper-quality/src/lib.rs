@@ -161,11 +161,7 @@ impl Controller {
             return None; // Repeated or out of order.
         }
         self.window.push_back(s);
-        while self
-            .window
-            .front()
-            .is_some_and(|f| f.at_ms + WINDOW_MS <= s.at_ms)
-        {
+        while self.window.front().is_some_and(|f| f.at_ms + WINDOW_MS <= s.at_ms) {
             self.window.pop_front();
         }
 
@@ -224,11 +220,7 @@ impl Controller {
         let floor = self.rtt_floor.iter().map(|(_, r)| *r).min().unwrap_or(0);
         // At least 30 ms of queue, or half as much again on a slow route.
         let limit = floor.saturating_add((floor / 2).max(30));
-        self.high_rtt_samples = if s.rtt_ms > limit {
-            self.high_rtt_samples + 1
-        } else {
-            0
-        };
+        self.high_rtt_samples = if s.rtt_ms > limit { self.high_rtt_samples + 1 } else { 0 };
         // Two in a row: a single late reply is normal on Wi-Fi.
         self.high_rtt_samples >= 2
     }
@@ -303,10 +295,7 @@ impl Controller {
             return None;
         }
         self.last_raise = now;
-        if self
-            .ceiling
-            .is_some_and(|(_, t)| now > t + CEILING_MEMORY_MS)
-        {
+        if self.ceiling.is_some_and(|(_, t)| now > t + CEILING_MEMORY_MS) {
             self.ceiling = None;
         }
         let next = match self.ceiling {
@@ -319,10 +308,7 @@ impl Controller {
     }
 
     fn set(&mut self, kbps: f64, reason: Reason) -> Option<Decision> {
-        let next = kbps.clamp(
-            f64::from(self.limits.min_kbps),
-            f64::from(self.limits.max_kbps),
-        );
+        let next = kbps.clamp(f64::from(self.limits.min_kbps), f64::from(self.limits.max_kbps));
         let changed = next.round() != self.target.round();
         self.target = next;
         changed.then(|| Decision {

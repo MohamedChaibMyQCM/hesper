@@ -1,0 +1,180 @@
+//! The Hesper page, served to this PC only.
+//!
+//! Other programs and websites must not be able to use it, so every data
+//! request needs a random key, and the address must be exactly ours (which
+//! stops a website that points its own name at 127.0.0.1).
+
+use crate::Shared;
+use hesper_config::Settings;
+use serde_json::json;
+use std::io::Read;
+use tiny_http::{Header, Method, Request, Response, Server};
+
+const MAX_BODY: u64 = 4 * 1024;
+
+const PAGE: &str = include_str!("../web/index.html");
+const STYLE: &str = include_str!("../web/style.css");
+const SCRIPT: &str = include_str!("../web/app.js");
+const ICON: &str = include_str!("../../../logo/svg/hesper-app-icon.svg");
+const FONT: &[u8] = include_bytes!("../../../site/fonts/hanken-grotesk-400-800-latin.woff2");
+
+type Reply = Response<std::io::Cursor<Vec<u8>>>;
+
+pub fn run(server: &Server, port: u16, key: &str, shared: &Shared) {
+    for mut request in server.incoming_requests() {
+        let reply = answer(&mut request, port, key, shared);
+        let _ = request.respond(reply); // The page may already be closed.
+    }
+}
+
+fn header<'a>(request: &'a Request, name: &'static str) -> &'a str {
+    request
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv(name))
+        .map_or("", |h| h.value.as_str())
+}
+
+/// Compare without revealing how many characters were right.
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+fn answer(request: &mut Request, port: u16, key: &str, shared: &Shared) -> Reply {
+    if header(request, "Host") != format!("127.0.0.1:{port}") {
+        return problem(403, "Wrong address.");
+    }
+    let path = request.url().split('?').next().unwrap_or("").to_owned();
+    if !path.starts_with("/api/") {
+        return match (request.method(), path.as_str()) {
+            (Method::Get, "/") => file(PAGE.as_bytes(), "text/html; charset=utf-8"),
+            (Method::Get, "/style.css") => file(STYLE.as_bytes(), "text/css; charset=utf-8"),
+            (Method::Get, "/app.js") => file(SCRIPT.as_bytes(), "text/javascript; charset=utf-8"),
+            (Method::Get, "/icon.svg") => file(ICON.as_bytes(), "image/svg+xml"),
+            (Method::Get, "/hanken.woff2") => file(FONT, "font/woff2"),
+            _ => problem(404, "Not found."),
+        };
+    }
+    if !same(header(request, "Authorization"), &format!("Bearer {key}")) {
+        return problem(401, "Open Hesper again from this PC.");
+    }
+    match (request.method().clone(), path.as_str()) {
+        (Method::Get, "/api/state") => json(200, &shared.state()),
+        (Method::Put, "/api/settings") => {
+            let mut body = Vec::new();
+            if request.as_reader().take(MAX_BODY).read_to_end(&mut body).is_err() {
+                return problem(400, "The request was cut off.");
+            }
+            // Only a JSON object: serde would also read `[]` as "all defaults".
+            let object = serde_json::from_slice::<serde_json::Map<_, _>>(&body);
+            let Ok(settings) = object.and_then(|o| serde_json::from_value::<Settings>(o.into())) else {
+                return problem(400, "Those settings could not be read.");
+            };
+            match shared.brain().set_settings(settings) {
+                Ok(()) => json(200, &json!({ "ok": true })),
+                Err(why) => problem(400, &why),
+            }
+        }
+        (Method::Delete, "/api/sessions") => match shared.brain().store().clear_sessions() {
+            Ok(()) => json(200, &json!({ "ok": true })),
+            Err(e) => problem(500, &format!("The history could not be cleared: {e}")),
+        },
+        _ => problem(404, "Not found."),
+    }
+}
+
+fn file(body: &[u8], kind: &str) -> Reply {
+    with_headers(Response::from_data(body), kind)
+}
+
+fn json(status: u16, value: &serde_json::Value) -> Reply {
+    with_headers(
+        Response::from_data(value.to_string()).with_status_code(status),
+        "application/json",
+    )
+}
+
+fn problem(status: u16, why: &str) -> Reply {
+    json(status, &json!({ "error": why }))
+}
+
+fn with_headers(mut reply: Reply, kind: &str) -> Reply {
+    for (name, value) in [
+        ("Content-Type", kind),
+        ("Cache-Control", "no-store"),
+        ("X-Content-Type-Options", "nosniff"),
+        ("Referrer-Policy", "no-referrer"),
+        (
+            "Content-Security-Policy",
+            "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        ),
+    ] {
+        reply.add_header(Header::from_bytes(name, value).expect("fixed header names and values are valid"));
+    }
+    reply
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::net::TcpStream;
+    use std::sync::Arc;
+
+    fn start() -> (u16, Arc<Shared>) {
+        let server = Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let shared = Arc::new(Shared::new(hesper_config::Store::in_memory().unwrap()));
+        let theirs = shared.clone();
+        std::thread::spawn(move || run(&server, port, "secret", &theirs));
+        (port, shared)
+    }
+
+    fn ask(port: u16, first: &str, host: &str, key: &str, body: &str) -> String {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        write!(
+            s,
+            "{first} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {key}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        s.read_to_end(&mut out).unwrap();
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    #[test]
+    fn data_needs_the_key_and_the_right_address() {
+        let (port, _) = start();
+        let us = format!("127.0.0.1:{port}");
+        assert!(ask(port, "GET /", &us, "", "").starts_with("HTTP/1.1 200"));
+        assert!(ask(port, "GET /api/state", &us, "secret", "").starts_with("HTTP/1.1 200"));
+        for key in ["", "secre", "Secret", "secret1"] {
+            assert!(ask(port, "GET /api/state", &us, key, "").starts_with("HTTP/1.1 401"));
+        }
+        for host in ["evil.example", "localhost", &format!("evil.example:{port}")] {
+            assert!(ask(port, "GET /api/state", host, "secret", "").starts_with("HTTP/1.1 403"));
+        }
+        assert!(ask(port, "GET /../Cargo.toml", &us, "secret", "").starts_with("HTTP/1.1 404"));
+    }
+
+    #[test]
+    fn settings_are_checked_before_they_are_kept() {
+        let (port, shared) = start();
+        let us = format!("127.0.0.1:{port}");
+        let put = |body: &str| ask(port, "PUT /api/settings", &us, "secret", body);
+        assert!(put(r#"{"adaptive":true,"limit_kbps":8000}"#).starts_with("HTTP/1.1 200"));
+        assert_eq!(shared.brain().settings().limit_kbps, 8_000);
+        for bad in [
+            r#"{"limit_kbps":5}"#,
+            r#"{"limit_kbps":-1}"#,
+            r#"{"other":1}"#,
+            "",
+            "[]",
+        ] {
+            assert!(put(bad).starts_with("HTTP/1.1 400"), "{bad}");
+        }
+        assert!(put(&" ".repeat(100_000)).contains("400"));
+        assert_eq!(shared.brain().settings().limit_kbps, 8_000);
+    }
+}

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/*"]
+members = ["crates/*", "apps/*"]
 
 [workspace.package]
 version = "0.1.0"
@@ -8,6 +8,16 @@ edition = "2021"
 license = "GPL-3.0-only"
 publish = false
 
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+hesper-config = { path = "crates/hesper-config" }
+hesper-device = { path = "crates/hesper-device" }
+hesper-engine = { path = "crates/hesper-engine" }
+hesper-network = { path = "crates/hesper-network" }
+hesper-quality = { path = "crates/hesper-quality" }
+hesper-session = { path = "crates/hesper-session" }
+hesper-telemetry = { path = "crates/hesper-telemetry" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

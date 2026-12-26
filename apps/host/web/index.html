@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Hesper</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<main>
+  <section class="now" aria-labelledby="headline">
+    <!-- The logo. The bar between the two pillars appears when connected. -->
+    <svg class="signal" id="signal" viewBox="0 0 900 240" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="dusk" x1="0" x2="1">
+          <stop offset="0" stop-color="#FB923C"/><stop offset=".34" stop-color="#F472B6"/>
+          <stop offset=".66" stop-color="#A855F7"/><stop offset="1" stop-color="#6366F1"/>
+        </linearGradient>
+      </defs>
+      <rect class="pillar" x="0" y="0" width="30" height="240"/>
+      <rect class="pillar" x="870" y="0" width="30" height="240"/>
+      <path id="flow" fill="url(#dusk)" d=""/>
+    </svg>
+    <p class="ends"><span id="here">This PC</span><span id="there"></span></p>
+    <h1 id="headline">Starting</h1>
+    <p id="explain"></p>
+    <dl id="figures" hidden>
+      <div><dt>Quality</dt><dd id="f-rate"></dd></div>
+      <div><dt>Lost frames</dt><dd id="f-loss"></dd></div>
+      <div><dt>Network delay</dt><dd id="f-delay"></dd></div>
+      <div><dt>Smoothness</dt><dd id="f-fps"></dd></div>
+    </dl>
+  </section>
+
+  <section id="advice-section" aria-labelledby="advice-title" hidden>
+    <h2 id="advice-title">Worth knowing</h2>
+    <ul id="advice"></ul>
+  </section>
+
+  <section aria-labelledby="settings-title">
+    <h2 id="settings-title">Quality</h2>
+    <form id="settings">
+      <label class="switch">
+        <input type="checkbox" id="adaptive" role="switch">
+        <span><b>Adapt to the connection</b><small>Lowers quality before the picture breaks, and raises it again when there is room.</small></span>
+      </label>
+      <label class="choice">
+        <span><b>Highest quality</b><small id="limit-help"></small></span>
+        <select id="limit" aria-describedby="limit-help">
+          <option value="0">No limit</option>
+          <option value="3000">3 Mbps</option>
+          <option value="5000">5 Mbps</option>
+          <option value="10000">10 Mbps</option>
+          <option value="20000">20 Mbps</option>
+          <option value="50000">50 Mbps</option>
+        </select>
+      </label>
+      <p id="saved" role="status"></p>
+    </form>
+  </section>
+
+  <section aria-labelledby="sessions-title">
+    <div class="row"><h2 id="sessions-title">Last sessions</h2><button id="clear" type="button" hidden>Clear history</button></div>
+    <p id="no-sessions">Nothing yet. Sessions stay on this PC.</p>
+    <div class="scroll" id="sessions-table" hidden>
+      <table>
+        <thead><tr><th scope="col">When</th><th scope="col">Length</th><th scope="col">Connection</th><th scope="col">Average quality</th><th scope="col">Lost frames</th><th scope="col">Delay</th></tr></thead>
+        <tbody id="sessions"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="pc-title">
+    <h2 id="pc-title">This PC</h2>
+    <dl id="pc" class="facts"></dl>
+  </section>
+</main>
+<noscript>Hesper's page needs JavaScript.</noscript>
+</body>
+</html>

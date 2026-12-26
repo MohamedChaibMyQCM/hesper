@@ -1,0 +1,32 @@
+[package]
+name = "hesper-host"
+description = "The Hesper app on the computer at home"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+hesper-config.workspace = true
+hesper-device.workspace = true
+hesper-engine.workspace = true
+hesper-network.workspace = true
+hesper-quality.workspace = true
+hesper-session.workspace = true
+hesper-telemetry.workspace = true
+getrandom = "0.3"
+tiny_http = "0.12"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+] }

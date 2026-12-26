@@ -1,0 +1,217 @@
+'use strict';
+// The key arrives after # in the address, which browsers never send anywhere.
+if (location.hash.length > 1) {
+  sessionStorage.setItem('hesper-key', location.hash.slice(1));
+  history.replaceState(null, '', '/');
+}
+const key = sessionStorage.getItem('hesper-key') || '';
+const $ = id => document.getElementById(id);
+
+async function ask(path, method = 'GET', body) {
+  const reply = await fetch(path, {
+    method,
+    headers: { Authorization: `Bearer ${key}` },
+    body: body && JSON.stringify(body),
+  });
+  const data = await reply.json();
+  if (!reply.ok) throw Object.assign(new Error(data.error), { status: reply.status });
+  return data;
+}
+
+const mbps = kbps => (kbps / 1000).toFixed(kbps < 9950 ? 1 : 0);
+const percent = share => (share > 0 && share < 0.001 ? '<0.1' : (share * 100).toFixed(share < 0.0995 && share > 0 ? 1 : 0));
+const PATH = {
+  home: ['your home network', 'Home network'],
+  direct: ['a direct, encrypted connection', 'Direct'],
+  relay: ['an encrypted relay', 'Relay'],
+  unknown: ['a connection Hesper could not identify', 'Not known'],
+};
+
+function setText(id, text) {
+  if ($(id).textContent !== text) $(id).textContent = text;
+}
+
+function figure(id, value, unit, bad) {
+  const dd = $(id);
+  dd.textContent = value;
+  const small = document.createElement('small');
+  small.textContent = ` ${unit}`;
+  dd.append(small);
+  dd.classList.toggle('bad', !!bad);
+}
+
+// The bar between the pillars is the last two minutes of the stream: its
+// thickness is the quality that was used. Newest on the right.
+function drawFlow(stream) {
+  if (!stream) return $('flow').setAttribute('d', '');
+  const heights = stream.points.map(p => p.target_kbps);
+  heights.push(stream.live.target_kbps);
+  if (heights.length === 1) heights.push(heights[0]);
+  const top = Math.max(...heights, 1);
+  const step = 840 / (heights.length - 1);
+  const half = heights.map(h => 6 + 74 * Math.sqrt(h / top));
+  const point = (h, i, sign) => `${(30 + i * step).toFixed(1)} ${(120 + sign * h).toFixed(1)}`;
+  const upper = half.map((h, i) => point(h, i, -1));
+  const lower = half.map((h, i) => point(h, i, 1)).reverse();
+  $('flow').setAttribute('d', `M${upper.join('L')}L${lower.join('L')}Z`);
+}
+
+function headline(state, stream) {
+  if (stream?.state === 'streaming') {
+    return ['Connected', `${stream.width} x ${stream.height}, over ${PATH[stream.path][0]}.`];
+  }
+  if (stream?.state === 'reconnecting') return ['Reconnecting', 'The connection paused. Hesper is waiting for it to come back.'];
+  if (stream) return ['Connecting', 'Your device was accepted. The picture is about to start.'];
+  if (!state.engine) {
+    return state.pc?.engine === 'running'
+      ? ['The Hesper engine is missing', 'You can stream, but quality will not adapt. The installed engine is not the Hesper version.']
+      : ['Not ready', 'The streaming engine is not running on this PC.'];
+  }
+  if (state.advice.some(a => a.level === 'problem')) return ['Almost ready', 'Fix what is below, then connect.'];
+  return ['Ready', 'Open Moonlight on your phone or laptop and choose this PC.'];
+}
+
+function deviceName(state, stream) {
+  if (!stream) return '';
+  return stream.path === 'relay' && stream.relay ? `Your device, through ${stream.relay.toUpperCase()}` : 'Your device';
+}
+
+function showAdvice(list) {
+  $('advice-section').hidden = !list.length;
+  const text = JSON.stringify(list);
+  if ($('advice').dataset.now === text) return;
+  $('advice').dataset.now = text;
+  $('advice').replaceChildren(...list.map(a => {
+    const li = document.createElement('li');
+    const what = document.createElement('b');
+    const action = document.createElement('small');
+    li.className = a.level;
+    what.textContent = a.what;
+    action.textContent = a.action;
+    li.append(what, action);
+    return li;
+  }));
+}
+
+const length = s => (s < 60 ? `${s} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`);
+
+function showSessions(list) {
+  $('sessions-table').hidden = $('clear').hidden = !list.length;
+  $('no-sessions').hidden = !!list.length;
+  $('sessions').replaceChildren(...list.map(s => {
+    const tr = document.createElement('tr');
+    const when = new Date(s.started * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    for (const text of [when, length(s.seconds), PATH[s.path][1], `${mbps(s.average_kbps)} Mbps`, `${percent(s.loss)}%`, `${s.average_rtt_ms} ms`]) {
+      tr.insertCell().textContent = text;
+    }
+    return tr;
+  }));
+}
+
+function showPc(state) {
+  if (!state.pc) return;
+  const { pc, network } = state;
+  const facts = [
+    ['Processor', pc.processor],
+    ['Memory', `${pc.memory_gb} GB`],
+    ['Graphics', pc.graphics.map(g => g.name).join(' and ')],
+    ['Screen', pc.screens.map(s => `${s.width} x ${s.height}, ${s.hz} Hz`).join(' and ') || 'None'],
+    ['Private network', { ready: `Tailscale, ${network.address}`, 'signed-out': 'Tailscale is signed out', off: 'Tailscale is off', 'not-installed': 'Tailscale is not installed' }[network.status] || 'Not known'],
+    ['Engine', state.engine ? `Hesper ${state.engine}` : 'Not the Hesper version'],
+    ['Hesper', state.version],
+  ];
+  const text = JSON.stringify(facts);
+  if ($('pc').dataset.now === text) return;
+  $('pc').dataset.now = text;
+  $('pc').replaceChildren(...facts.flatMap(([name, value]) => {
+    const dt = document.createElement('dt');
+    const dd = document.createElement('dd');
+    dt.textContent = name;
+    dd.textContent = value;
+    return [dt, dd];
+  }));
+}
+
+let editing = 0; // Don't overwrite a choice that is still being saved.
+
+function showSettings(s) {
+  if (editing) return;
+  $('adaptive').checked = s.adaptive;
+  let option = [...$('limit').options].find(o => +o.value === s.limit_kbps);
+  if (!option) {
+    option = new Option(`${mbps(s.limit_kbps)} Mbps`, s.limit_kbps);
+    $('limit').add(option);
+  }
+  $('limit').value = option.value;
+  explainLimit();
+}
+
+function explainLimit() {
+  const kbps = +$('limit').value;
+  // Repair data adds about a fifth on top of the picture.
+  setText('limit-help', kbps ? `Uses up to about ${(kbps * 1.2 * 3600 / 8 / 1e6).toFixed(1)} GB an hour.` : 'Moonlight sets the highest quality. Choose a limit to save mobile data.');
+}
+
+function show(state) {
+  const stream = state.streams.at(-1);
+  const [title, explain] = headline(state, stream);
+  setText('headline', title);
+  setText('explain', explain);
+  setText('there', deviceName(state, stream));
+  document.title = stream ? `${title} · Hesper` : 'Hesper';
+  drawFlow(stream);
+  $('figures').hidden = !stream;
+  if (stream) {
+    const l = stream.live;
+    figure('f-rate', mbps(l.target_kbps), 'Mbps');
+    figure('f-loss', percent(l.loss), '%', l.loss > 0.05);
+    figure('f-delay', l.rtt_ms || '…', 'ms', l.rtt_ms > 120);
+    figure('f-fps', Math.round(l.fps), 'fps');
+  }
+  showAdvice([...(stream?.advice ?? []), ...state.advice]);
+  showSettings(state.settings);
+  showSessions(state.sessions);
+  showPc(state);
+}
+
+async function save() {
+  editing++;
+  explainLimit();
+  const said = $('saved');
+  try {
+    await ask('/api/settings', 'PUT', { adaptive: $('adaptive').checked, limit_kbps: +$('limit').value });
+    said.className = '';
+    said.textContent = 'Saved.';
+  } catch (e) {
+    said.className = 'bad';
+    said.textContent = e.message;
+  }
+  editing--;
+}
+
+$('settings').addEventListener('change', save);
+$('settings').addEventListener('submit', e => e.preventDefault());
+$('clear').addEventListener('click', async () => {
+  if (!confirm('Clear the session history? This cannot be undone.')) return;
+  await ask('/api/sessions', 'DELETE').catch(() => {});
+  look();
+});
+
+async function look() {
+  try {
+    show(await ask('/api/state'));
+  } catch (e) {
+    drawFlow(null);
+    $('figures').hidden = true;
+    setText('there', '');
+    setText('headline', e.status === 401 ? 'Open Hesper again' : 'Hesper is not running');
+    setText('explain', e.status === 401 ? 'This page is from an earlier start. Open Hesper on this PC to get a new one.' : 'Start Hesper on this PC. This page will continue by itself.');
+  }
+}
+
+(async () => {
+  for (;;) {
+    if (!document.hidden) await look();
+    await new Promise(r => setTimeout(r, 500));
+  }
+})();

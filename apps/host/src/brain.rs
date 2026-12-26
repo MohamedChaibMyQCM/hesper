@@ -1,0 +1,522 @@
+//! Follows every stream and decides its bitrate.
+//!
+//! No pipes, clocks or windows in here: messages go in, commands come out.
+
+use hesper_config::{Settings, Store};
+use hesper_engine::{codec_name, Command, Message, Sample};
+use hesper_network::{Network, Path, Status};
+use hesper_quality::{Controller, Limits};
+use hesper_session::{Session, State};
+use hesper_telemetry::{advise, Advice, Live, Meter, Totals};
+use serde::Serialize;
+use std::collections::VecDeque;
+
+/// A stream that says nothing for this long has ended.
+const GONE_MS: u64 = 2_000;
+/// Without a new frame for this long, the connection is interrupted.
+const STILL_MS: u64 = 2_000;
+/// Shorter streams are not worth a line in the history.
+const WORTH_KEEPING_S: u64 = 5;
+/// One point a second, for the last two minutes.
+const HISTORY: usize = 120;
+
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Point {
+    pub target_kbps: u32,
+    pub sent_kbps: u32,
+    pub loss: f64,
+    pub rtt_ms: u32,
+}
+
+struct Stream {
+    last: Sample,
+    controller: Controller,
+    meter: Meter,
+    session: Session,
+    path: Path,
+    started: u64,
+    last_frame_ms: u64,
+    points: VecDeque<Point>,
+    next_point_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StreamView {
+    pub id: u32,
+    pub state: State,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub codec: &'static str,
+    pub max_kbps: u32,
+    pub adjustable: bool,
+    pub path: Path,
+    pub relay: Option<String>,
+    pub seconds: u64,
+    pub live: Live,
+    pub points: Vec<Point>,
+    pub advice: Vec<Advice>,
+}
+
+pub struct Brain {
+    streams: Vec<Stream>,
+    settings: Settings,
+    store: Store,
+    network: Network,
+    engine: Option<String>,
+}
+
+impl Brain {
+    pub fn new(store: Store) -> Self {
+        Self {
+            streams: Vec::new(),
+            settings: store.settings(),
+            store,
+            network: Network {
+                status: Status::Off,
+                address: None,
+                devices: Vec::new(),
+            },
+            engine: None,
+        }
+    }
+
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    pub fn network(&self) -> &Network {
+        &self.network
+    }
+
+    /// Version of the engine, while it is connected.
+    pub fn engine(&self) -> Option<&str> {
+        self.engine.as_deref()
+    }
+
+    pub fn set_settings(&mut self, settings: Settings) -> Result<(), String> {
+        settings.check()?;
+        self.store
+            .save_settings(&settings)
+            .map_err(|e| format!("The settings could not be saved: {e}"))?;
+        self.settings = settings;
+        for s in &mut self.streams {
+            let now = s.controller.target_kbps();
+            s.controller = Controller::new(Limits {
+                start_kbps: now,
+                ..Limits::for_session(cap(&self.settings, s.last.max_kbps))
+            });
+        }
+        Ok(())
+    }
+
+    pub fn set_network(&mut self, network: Network) {
+        self.network = network;
+        for s in &mut self.streams {
+            let path = find_path(&self.network, &s.last);
+            if path == s.path {
+                continue;
+            }
+            // A path we only just learned about is not a change of route.
+            if s.path != Path::Unknown && path != Path::Unknown {
+                s.controller.route_changed(s.last.at_ms);
+            }
+            s.path = path;
+        }
+    }
+
+    /// Handle one message. `now` is in seconds since 1970.
+    pub fn on_message(&mut self, message: Message, now: u64) -> Option<Command> {
+        match message {
+            Message::Hello { engine, .. } => {
+                self.engine = Some(engine);
+                None
+            }
+            Message::Idle { at_ms } => {
+                self.end_silent(at_ms);
+                None
+            }
+            Message::Sample(sample) => {
+                self.end_silent(sample.at_ms);
+                self.on_sample(sample, now)
+            }
+            Message::Unknown => None,
+        }
+    }
+
+    pub fn engine_gone(&mut self) {
+        self.engine = None;
+        self.end_silent(u64::MAX);
+    }
+
+    fn end_silent(&mut self, at_ms: u64) {
+        let ended: Vec<_> = {
+            let gone = |s: &Stream| s.last.at_ms.saturating_add(GONE_MS) < at_ms;
+            let (ended, live) = std::mem::take(&mut self.streams).into_iter().partition(gone);
+            self.streams = live;
+            ended
+        };
+        for s in ended {
+            if s.meter.seconds() < WORTH_KEEPING_S || s.last.frames_sent == 0 {
+                continue;
+            }
+            let l = &s.last;
+            let summary = s
+                .meter
+                .summary(s.started, l.width, l.height, l.fps, codec_name(l.codec));
+            if let Err(e) = self.store.add_session(&summary) {
+                eprintln!("The session could not be saved: {e}");
+            }
+        }
+    }
+
+    fn on_sample(&mut self, sample: Sample, now: u64) -> Option<Command> {
+        let cap = cap(&self.settings, sample.max_kbps);
+        let index = match self.streams.iter().position(|s| s.last.id == sample.id) {
+            Some(i) => i,
+            None => {
+                let path = find_path(&self.network, &sample);
+                self.streams.push(Stream::new(sample.clone(), cap, path, now));
+                self.streams.len() - 1
+            }
+        };
+        let stream = &mut self.streams[index];
+        stream.update(sample);
+
+        if !stream.last.adjustable {
+            return None;
+        }
+        let wanted = if self.settings.adaptive {
+            stream.controller.target_kbps()
+        } else {
+            cap
+        };
+        // Compared with what the encoder really uses, so a lost or late
+        // command is simply sent again.
+        (wanted != stream.last.kbps).then_some(Command::Bitrate {
+            id: stream.last.id,
+            kbps: wanted,
+        })
+    }
+
+    pub fn streams(&self) -> Vec<StreamView> {
+        self.streams
+            .iter()
+            .map(|s| {
+                let live = s.meter.live();
+                StreamView {
+                    id: s.last.id,
+                    state: s.session.state(),
+                    width: s.last.width,
+                    height: s.last.height,
+                    fps: s.last.fps,
+                    codec: codec_name(s.last.codec),
+                    max_kbps: cap(&self.settings, s.last.max_kbps),
+                    adjustable: s.last.adjustable,
+                    path: s.path,
+                    relay: (s.path == Path::Relay)
+                        .then(|| {
+                            let peer = s.last.peer?.to_canonical();
+                            let device = self.network.devices.iter().find(|d| d.addresses.contains(&peer))?;
+                            device.relay.clone()
+                        })
+                        .flatten(),
+                    seconds: s.meter.seconds(),
+                    live,
+                    points: s.points.iter().copied().collect(),
+                    advice: advise(&live, s.path, s.last.adjustable, s.last.max_kbps),
+                }
+            })
+            .collect()
+    }
+}
+
+fn cap(settings: &Settings, max_kbps: u32) -> u32 {
+    match settings.limit_kbps {
+        0 => max_kbps,
+        limit => limit.min(max_kbps),
+    }
+}
+
+fn find_path(network: &Network, sample: &Sample) -> Path {
+    sample.peer.map_or(Path::Unknown, |peer| network.path_to(peer))
+}
+
+fn totals(s: &Sample) -> Totals {
+    Totals {
+        at_ms: s.at_ms,
+        rtt_ms: s.rtt_ms,
+        kbps: s.kbps,
+        frames_sent: s.frames_sent,
+        frames_lost: s.frames_lost,
+        bytes_sent: s.bytes_sent,
+    }
+}
+
+impl Stream {
+    fn new(first: Sample, cap: u32, path: Path, now: u64) -> Self {
+        let mut session = Session::default();
+        // The engine only reports a stream after it found and accepted a
+        // paired device, so these steps are already behind us.
+        for (state, why) in [
+            (State::Discovering, "A device asked for a stream"),
+            (State::Authenticating, "The engine checked its pairing"),
+            (State::Connecting, "The device is paired"),
+            (State::Negotiating, "Settings agreed"),
+        ] {
+            session
+                .go(state, first.at_ms, why)
+                .expect("the usual order is always allowed");
+        }
+        Self {
+            controller: Controller::new(Limits::for_session(cap)),
+            meter: Meter::new(totals(&first)),
+            session,
+            path,
+            started: now,
+            last_frame_ms: first.at_ms,
+            points: VecDeque::new(),
+            next_point_ms: first.at_ms + 1_000,
+            last: first,
+        }
+    }
+
+    fn update(&mut self, s: Sample) {
+        let sent = s.frames_sent.saturating_sub(self.last.frames_sent);
+        let lost = s.frames_lost.saturating_sub(self.last.frames_lost);
+        if sent > 0 {
+            self.last_frame_ms = s.at_ms;
+        }
+        self.follow_state(sent > 0, s.at_ms);
+        self.meter.add(totals(&s), self.path);
+        self.controller.on_sample(hesper_quality::Sample {
+            at_ms: s.at_ms,
+            rtt_ms: s.rtt_ms,
+            frames_sent: u32::try_from(sent).unwrap_or(u32::MAX),
+            frames_lost: u32::try_from(lost).unwrap_or(u32::MAX),
+            bytes_sent: s.bytes_sent.saturating_sub(self.last.bytes_sent),
+        });
+        self.last = s;
+        if self.last.at_ms >= self.next_point_ms {
+            self.next_point_ms = self.last.at_ms + 1_000;
+            if self.points.len() == HISTORY {
+                self.points.pop_front();
+            }
+            let live = self.meter.live();
+            self.points.push_back(Point {
+                target_kbps: live.target_kbps,
+                sent_kbps: live.sent_kbps,
+                loss: live.loss,
+                rtt_ms: live.rtt_ms,
+            });
+        }
+    }
+
+    fn follow_state(&mut self, frames: bool, at_ms: u64) {
+        let still = at_ms.saturating_sub(self.last_frame_ms) > STILL_MS;
+        let steps: &[(State, &str)] = match (self.session.state(), frames) {
+            (State::Negotiating, true) => &[(State::Streaming, "The first frame was sent")],
+            (State::Reconnecting, true) => &[
+                (State::Negotiating, "Frames are moving again"),
+                (State::Streaming, "Frames are moving again"),
+            ],
+            (State::Streaming, false) if still => &[(State::Reconnecting, "No frames were sent")],
+            _ => &[],
+        };
+        for (state, why) in steps {
+            // These steps are allowed from the states matched above.
+            let _ = self.session.go(*state, at_ms, why);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn brain() -> Brain {
+        Brain::new(Store::in_memory().unwrap())
+    }
+
+    /// A stream over a connection that carries `room` kbps and drops the rest.
+    struct Fake {
+        s: Sample,
+        room: f64,
+    }
+
+    impl Fake {
+        fn new(id: u32, room: f64) -> Self {
+            let s = serde_json::json!({
+                "id": id, "at_ms": 0, "width": 1920, "height": 1080, "fps": 60, "codec": 1,
+                "max_kbps": 15000, "kbps": 15000, "adjustable": true, "rtt_ms": 70,
+                "frames_sent": 0, "frames_lost": 0, "bytes_sent": 0, "peer": "100.64.0.2"
+            });
+            Self {
+                s: serde_json::from_value(s).unwrap(),
+                room,
+            }
+        }
+        fn step(&mut self, b: &mut Brain) -> Option<Command> {
+            self.s.at_ms += 100;
+            self.s.frames_sent += 6;
+            self.s.bytes_sent += u64::from(self.s.kbps) * 100 / 8;
+            if f64::from(self.s.kbps) > self.room {
+                self.s.frames_lost += 4;
+            }
+            let c = b.on_message(Message::Sample(self.s.clone()), 1_000);
+            if let Some(Command::Bitrate { kbps, .. }) = c {
+                self.s.kbps = kbps;
+            }
+            c
+        }
+        fn run(&mut self, b: &mut Brain, seconds: u32) {
+            for _ in 0..seconds * 10 {
+                self.step(b);
+            }
+        }
+    }
+
+    fn network(path: Path) -> Network {
+        Network {
+            status: Status::Ready,
+            address: None,
+            devices: vec![hesper_network::Device {
+                name: "phone".into(),
+                system: "android".into(),
+                online: true,
+                addresses: vec!["100.64.0.2".parse().unwrap()],
+                path,
+                relay: (path == Path::Relay).then(|| "mad".into()),
+            }],
+        }
+    }
+
+    #[test]
+    fn the_first_answer_is_a_careful_start() {
+        let c = Fake::new(1, 50_000.0).step(&mut brain());
+        assert_eq!(c, Some(Command::Bitrate { id: 1, kbps: 6_000 }));
+    }
+
+    #[test]
+    fn it_settles_under_what_the_connection_carries() {
+        let (mut b, mut f) = (brain(), Fake::new(1, 4_000.0));
+        f.run(&mut b, 30);
+        assert!(f.s.kbps <= 4_400, "{}", f.s.kbps);
+        assert_eq!(b.streams()[0].state, State::Streaming);
+        assert_eq!(b.streams()[0].points.len(), 29);
+    }
+
+    #[test]
+    fn a_lost_command_is_sent_again() {
+        let (mut b, mut f) = (brain(), Fake::new(1, 50_000.0));
+        assert!(f.step(&mut b).is_some());
+        f.s.kbps = 15_000; // The engine never got it.
+        assert!(f.step(&mut b).is_some());
+    }
+
+    #[test]
+    fn an_encoder_that_cannot_change_is_left_alone() {
+        let (mut b, mut f) = (brain(), Fake::new(1, 4_000.0));
+        f.s.adjustable = false;
+        assert_eq!(f.step(&mut b), None);
+        assert!(!b.streams()[0].advice.is_empty());
+    }
+
+    #[test]
+    fn switched_off_means_the_chosen_bitrate() {
+        let (mut b, mut f) = (brain(), Fake::new(1, 50_000.0));
+        b.set_settings(Settings {
+            adaptive: false,
+            limit_kbps: 0,
+        })
+        .unwrap();
+        assert_eq!(f.step(&mut b), None); // Already at the Client's own value.
+    }
+
+    #[test]
+    fn a_data_limit_applies_at_once_and_stays() {
+        let (mut b, mut f) = (brain(), Fake::new(1, 50_000.0));
+        f.run(&mut b, 60);
+        assert!(f.s.kbps > 12_000, "{}", f.s.kbps);
+        b.set_settings(Settings {
+            adaptive: true,
+            limit_kbps: 5_000,
+        })
+        .unwrap();
+        f.step(&mut b);
+        assert_eq!(f.s.kbps, 5_000);
+        f.run(&mut b, 60);
+        assert_eq!(f.s.kbps, 5_000);
+        assert!(b
+            .set_settings(Settings {
+                adaptive: true,
+                limit_kbps: 3
+            })
+            .is_err());
+        assert_eq!(b.settings().limit_kbps, 5_000);
+    }
+
+    #[test]
+    fn a_new_route_starts_carefully_but_a_first_look_does_not() {
+        let (mut b, mut f) = (brain(), Fake::new(1, 50_000.0));
+        f.run(&mut b, 60);
+        let before = f.s.kbps;
+        b.set_network(network(Path::Direct));
+        f.step(&mut b);
+        assert!(f.s.kbps >= before);
+        b.set_network(network(Path::Relay));
+        f.step(&mut b);
+        assert_eq!(f.s.kbps, 6_000);
+        let view = &b.streams()[0];
+        assert_eq!((view.path, view.relay.as_deref()), (Path::Relay, Some("mad")));
+    }
+
+    #[test]
+    fn a_finished_stream_is_remembered() {
+        let (mut b, mut f) = (brain(), Fake::new(1, 50_000.0));
+        f.run(&mut b, 10);
+        b.on_message(Message::Idle { at_ms: 10_500 }, 0);
+        assert_eq!(b.streams().len(), 1);
+        b.on_message(Message::Idle { at_ms: 12_500 }, 0);
+        assert!(b.streams().is_empty());
+        let kept = b.store().sessions(10).unwrap();
+        assert_eq!((kept.len(), kept[0].started, kept[0].seconds), (1, 1_000, 9));
+        // A one-second stream is not.
+        Fake::new(2, 50_000.0).run(&mut b, 1);
+        b.engine_gone();
+        assert_eq!(b.store().sessions(10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_pause_shows_as_reconnecting_and_recovers() {
+        let (mut b, mut f) = (brain(), Fake::new(1, 50_000.0));
+        f.run(&mut b, 3);
+        for _ in 0..25 {
+            f.s.at_ms += 100;
+            b.on_message(Message::Sample(f.s.clone()), 0);
+        }
+        assert_eq!(b.streams()[0].state, State::Reconnecting);
+        f.step(&mut b);
+        assert_eq!(b.streams()[0].state, State::Streaming);
+    }
+
+    #[test]
+    fn two_streams_do_not_mix() {
+        let mut b = brain();
+        let (mut good, mut bad) = (Fake::new(1, 50_000.0), Fake::new(2, 3_000.0));
+        for _ in 0..400 {
+            good.step(&mut b);
+            bad.step(&mut b);
+        }
+        assert!(
+            good.s.kbps > 12_000 && bad.s.kbps < 3_500,
+            "{} {}",
+            good.s.kbps,
+            bad.s.kbps
+        );
+    }
+}

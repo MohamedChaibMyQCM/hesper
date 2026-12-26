@@ -1,0 +1,13 @@
+[package]
+name = "hesper-session"
+description = "The states of one remote session"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true

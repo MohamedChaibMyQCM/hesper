@@ -1,0 +1,231 @@
+//! What this PC can do (specification 12), and what may stand in the way.
+
+use hesper_telemetry::{Advice, Level};
+use serde::Serialize;
+
+#[cfg(windows)]
+mod windows_pc;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Maker {
+    Nvidia,
+    Intel,
+    Amd,
+    Other,
+}
+
+impl Maker {
+    pub fn from_id(id: u32) -> Self {
+        match id {
+            0x10DE => Self::Nvidia,
+            0x8086 => Self::Intel,
+            0x1002 | 0x1022 => Self::Amd,
+            _ => Self::Other,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Graphics {
+    pub name: String,
+    pub maker: Maker,
+    pub memory_mb: u64,
+    /// This chip draws at least one screen.
+    pub drives_screen: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Screen {
+    pub width: u32,
+    pub height: u32,
+    pub hz: u32,
+    pub graphics: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Service {
+    Running,
+    Stopped,
+    NotInstalled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Pc {
+    pub processor: String,
+    pub memory_gb: u64,
+    pub windows_build: u32,
+    pub graphics: Vec<Graphics>,
+    pub screens: Vec<Screen>,
+    /// Minutes before sleep while plugged in. 0 = never, `None` = not known.
+    pub sleep_minutes: Option<u32>,
+    pub on_battery: bool,
+    pub engine: Service,
+    pub private_network: Service,
+}
+
+impl Pc {
+    #[cfg(windows)]
+    pub fn look() -> Self {
+        windows_pc::look()
+    }
+
+    /// Everything that stops Hesper, or could make it better.
+    pub fn advice(&self) -> Vec<Advice> {
+        let mut out = Vec::new();
+        let mut add = |level, what: String, action: &str| out.push(Advice::new(level, what, action));
+
+        match self.engine {
+            Service::Running => {}
+            Service::Stopped => add(
+                Level::Problem,
+                "The streaming engine is not running.".into(),
+                "Start SunshineService in Windows Services, or restart this PC.",
+            ),
+            Service::NotInstalled => add(
+                Level::Problem,
+                "The streaming engine is not installed.".into(),
+                "Install the Hesper engine.",
+            ),
+        }
+        match self.private_network {
+            Service::Running => {}
+            Service::Stopped => add(
+                Level::Problem,
+                "Tailscale is not running, so you can only connect at home.".into(),
+                "Open Tailscale from the Start menu.",
+            ),
+            Service::NotInstalled => add(
+                Level::Problem,
+                "Tailscale is not installed, so you can only connect at home.".into(),
+                "Install it from tailscale.com and sign in.",
+            ),
+        }
+        if self.windows_build != 0 && self.windows_build < 22_000 {
+            add(
+                Level::Improve,
+                "Hesper is made for Windows 11.".into(),
+                "It may work here, but we don't test it.",
+            );
+        }
+        if self.screens.is_empty() {
+            add(
+                Level::Problem,
+                "No screen is active, so there is nothing to stream.".into(),
+                "Open the laptop lid or connect a screen.",
+            );
+        }
+        if let Some(m) = self.sleep_minutes.filter(|m| *m > 0) {
+            add(
+                Level::Problem,
+                format!("This PC sleeps after {m} minutes, and you can't reach it while it sleeps."),
+                "In Windows Settings, Power, set sleep to Never while plugged in.",
+            );
+        }
+        if self.on_battery {
+            add(
+                Level::Improve,
+                "This PC is running on its battery.".into(),
+                "Plug it in before you leave. Games will be faster too.",
+            );
+        }
+        let nvidia_idle = self
+            .graphics
+            .iter()
+            .find(|g| g.maker == Maker::Nvidia && !g.drives_screen);
+        let other_draws = self
+            .graphics
+            .iter()
+            .find(|g| g.maker != Maker::Nvidia && g.drives_screen);
+        if let (Some(fast), Some(draws)) = (nvidia_idle, other_draws) {
+            add(
+                Level::Note,
+                format!(
+                    "The {} draws the screen, so it also encodes the stream. The {} still runs your games.",
+                    draws.name, fast.name
+                ),
+                "Nothing to do. To encode on the NVIDIA chip, choose its display mode in the laptop's own settings.",
+            );
+        }
+        out.sort_by_key(|a| a.level);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn legion() -> Pc {
+        let chip = |name: &str, maker, drives_screen| Graphics {
+            name: name.into(),
+            maker,
+            memory_mb: 8_000,
+            drives_screen,
+        };
+        Pc {
+            processor: "Test".into(),
+            memory_gb: 32,
+            windows_build: 26_300,
+            graphics: vec![chip("RTX", Maker::Nvidia, false), chip("UHD", Maker::Intel, true)],
+            screens: vec![Screen {
+                width: 2560,
+                height: 1600,
+                hz: 240,
+                graphics: "UHD".into(),
+            }],
+            sleep_minutes: Some(0),
+            on_battery: false,
+            engine: Service::Running,
+            private_network: Service::Running,
+        }
+    }
+
+    #[test]
+    fn a_ready_laptop_has_no_problems() {
+        let a = legion().advice();
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].level, Level::Note);
+        assert!(a[0].what.contains("UHD"));
+    }
+
+    #[test]
+    fn a_desktop_with_one_nvidia_card_needs_nothing() {
+        let mut pc = legion();
+        pc.graphics.remove(1);
+        pc.graphics[0].drives_screen = true;
+        assert_eq!(pc.advice(), vec![]);
+    }
+
+    #[test]
+    fn problems_come_first() {
+        let mut pc = legion();
+        pc.engine = Service::NotInstalled;
+        pc.private_network = Service::Stopped;
+        pc.sleep_minutes = Some(30);
+        pc.on_battery = true;
+        pc.screens.clear();
+        let a = pc.advice();
+        assert_eq!(a.len(), 6);
+        assert!(a.windows(2).all(|w| w[0].level <= w[1].level));
+        assert!(a.iter().any(|a| a.what.contains("30 minutes")));
+    }
+
+    #[test]
+    fn unknown_sleep_time_is_not_reported_as_a_problem() {
+        let mut pc = legion();
+        pc.sleep_minutes = None;
+        assert_eq!(pc.advice().len(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn looking_at_a_real_pc_works() {
+        let pc = Pc::look();
+        assert!(
+            !pc.processor.is_empty() && pc.memory_gb > 0 && pc.windows_build > 10_000,
+            "{pc:?}"
+        );
+    }
+}

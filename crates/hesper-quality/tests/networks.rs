@@ -227,11 +227,7 @@ fn mobile_relay_that_drops_the_excess() {
     );
     assert!(delay.lost(5, 60) > 0.40);
     assert!(ours.lost(10, 60) < 0.01, "lost {}", ours.lost(10, 60));
-    assert!(
-        ours.kbps(10, 60) > 8_000.0 * 0.55,
-        "used {}",
-        ours.kbps(10, 60)
-    );
+    assert!(ours.kbps(10, 60) > 8_000.0 * 0.55, "used {}", ours.kbps(10, 60));
 }
 
 #[test]
@@ -242,16 +238,8 @@ fn router_that_queues() {
     show("queue: fixed 15M", &fixed);
     show("queue: hesper", &ours);
     assert!(ours.lost(10, 60) < 0.01, "lost {}", ours.lost(10, 60));
-    assert!(
-        ours.worst_rtt(10, 60) < 160,
-        "rtt {}",
-        ours.worst_rtt(10, 60)
-    );
-    assert!(
-        ours.kbps(10, 60) > 8_000.0 * 0.55,
-        "used {}",
-        ours.kbps(10, 60)
-    );
+    assert!(ours.worst_rtt(10, 60) < 160, "rtt {}", ours.worst_rtt(10, 60));
+    assert!(ours.kbps(10, 60) > 8_000.0 * 0.55, "used {}", ours.kbps(10, 60));
 }
 
 #[test]
@@ -284,12 +272,7 @@ fn still_page_then_video() {
 
 #[test]
 fn good_connection_reaches_full_quality() {
-    let r = run(
-        &steady(200_000.0, 50.0, 7),
-        &video(),
-        &mut hesper(20_000),
-        40,
-    );
+    let r = run(&steady(200_000.0, 50.0, 7), &video(), &mut hesper(20_000), 40);
     show("home wi-fi", &r);
     assert!(r.kbps(20, 40) > 19_000.0, "used {}", r.kbps(20, 40));
     assert!(r.lost(0, 40) < 0.001);
@@ -308,12 +291,7 @@ fn weak_radio_link_is_not_congestion() {
 
 #[test]
 fn very_poor_connection_stays_usable() {
-    let r = run(
-        &steady(2_500.0, 100.0, 120),
-        &video(),
-        &mut hesper(20_000),
-        60,
-    );
+    let r = run(&steady(2_500.0, 100.0, 120), &video(), &mut hesper(20_000), 60);
     show("2.5 Mbps", &r);
     assert!(r.lost(15, 60) < 0.02, "lost {}", r.lost(15, 60));
 }

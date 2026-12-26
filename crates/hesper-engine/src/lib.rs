@@ -1,0 +1,162 @@
+//! The local link to the streaming engine. See `docs/PROTOCOL.md`.
+
+use serde::{Deserialize, Serialize};
+use std::io::{self, BufRead, Write};
+use std::net::IpAddr;
+
+pub const PIPE: &str = r"\\.\pipe\hesper-engine";
+pub const PROTOCOL: u32 = 1;
+/// Longer lines are refused, so a broken peer can't fill the memory.
+const MAX_LINE: u64 = 16 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum Message {
+    Hello {
+        v: u32,
+        engine: String,
+    },
+    Idle {
+        at_ms: u64,
+    },
+    Sample(Sample),
+    #[serde(other)]
+    Unknown,
+}
+
+/// Totals since the stream started, so a missed message loses nothing.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Sample {
+    pub id: u32,
+    pub at_ms: u64,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub codec: u32,
+    pub max_kbps: u32,
+    pub kbps: u32,
+    pub adjustable: bool,
+    pub rtt_ms: u32,
+    pub frames_sent: u64,
+    pub frames_lost: u64,
+    pub bytes_sent: u64,
+    #[serde(default, deserialize_with = "lenient_address")]
+    pub peer: Option<IpAddr>,
+}
+
+fn lenient_address<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<IpAddr>, D::Error> {
+    Ok(String::deserialize(d)?.parse().ok())
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum Command {
+    Bitrate { id: u32, kbps: u32 },
+}
+
+pub fn codec_name(codec: u32) -> &'static str {
+    match codec {
+        0 => "H.264",
+        1 => "HEVC",
+        2 => "AV1",
+        _ => "Unknown",
+    }
+}
+
+/// Read messages and answer each one, until the engine closes the link.
+///
+/// Reading and answering take turns on one thread on purpose: Windows runs
+/// operations on a simple pipe handle one at a time, so a waiting read would
+/// block a write. The engine speaks at least once a second.
+pub fn talk<L, F>(mut reader: L, mut writer: impl Write, mut on_message: F) -> io::Result<()>
+where
+    L: BufRead,
+    F: FnMut(Message) -> Option<Command>,
+{
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let read = io::Read::take(&mut reader, MAX_LINE).read_until(b'\n', &mut line)?;
+        if read == 0 {
+            return Ok(());
+        }
+        if line.last() != Some(&b'\n') {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unfinished or oversized message",
+            ));
+        }
+        let Ok(message) = serde_json::from_slice::<Message>(&line) else {
+            continue; // A newer engine may say things we don't know yet.
+        };
+        if let Message::Hello { v, .. } = message {
+            if v != PROTOCOL {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    format!("the engine speaks version {v} of the link, this Host speaks {PROTOCOL}"),
+                ));
+            }
+        }
+        if let Some(command) = on_message(message) {
+            let mut out = serde_json::to_vec(&command)?;
+            out.push(b'\n');
+            writer.write_all(&out)?;
+        }
+    }
+}
+
+/// Open the link to the engine on this PC.
+pub fn open() -> io::Result<std::fs::File> {
+    std::fs::OpenOptions::new().read(true).write(true).open(PIPE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = r#"{"type":"sample","id":3,"at_ms":100,"width":1920,"height":1080,"fps":60,"codec":1,"max_kbps":15000,"kbps":6000,"adjustable":true,"rtt_ms":70,"frames_sent":6,"frames_lost":1,"bytes_sent":75000,"peer":"100.64.0.2","new_field":1}"#;
+
+    fn run(input: &str) -> (io::Result<()>, Vec<Message>, String) {
+        let (mut seen, mut out) = (vec![], vec![]);
+        let result = talk(input.as_bytes(), &mut out, |m| {
+            let reply = matches!(m, Message::Sample(_)).then_some(Command::Bitrate { id: 3, kbps: 5000 });
+            seen.push(m);
+            reply
+        });
+        (result, seen, String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn reads_samples_and_answers() {
+        let hello = r#"{"v":1,"type":"hello","engine":"0.1.0"}"#;
+        let (r, seen, out) = run(&format!("{hello}\n{SAMPLE}\n"));
+        r.unwrap();
+        assert_eq!(out, "{\"type\":\"bitrate\",\"id\":3,\"kbps\":5000}\n");
+        let Message::Sample(s) = &seen[1] else { panic!() };
+        assert_eq!((s.frames_lost, s.peer), (1, "100.64.0.2".parse().ok()));
+    }
+
+    #[test]
+    fn a_missing_or_strange_address_is_no_problem() {
+        for peer in [r#","peer":"""#, r#","peer":"???""#, ""] {
+            let line = SAMPLE.replace(r#","peer":"100.64.0.2""#, peer);
+            let (_, seen, _) = run(&format!("{line}\n"));
+            let Message::Sample(s) = &seen[0] else { panic!("{peer}") };
+            assert_eq!(s.peer, None);
+        }
+    }
+
+    #[test]
+    fn skips_what_it_does_not_understand() {
+        let (r, seen, _) = run(&format!("garbage\n{{\"type\":\"later\"}}\n{SAMPLE}\n"));
+        r.unwrap();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0], Message::Unknown);
+    }
+
+    #[test]
+    fn refuses_another_version_and_endless_lines() {
+        assert!(run("{\"v\":2,\"type\":\"hello\",\"engine\":\"9\"}\n").0.is_err());
+        assert!(run(&"x".repeat(100_000)).0.is_err());
+    }
+}
