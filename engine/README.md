@@ -5,18 +5,21 @@ The Hesper engine is [Sunshine](https://github.com/SunshineStream/Sunshine) (GPL
 | Patch | What it does |
 | --- | --- |
 | 0001 | Adds the Hesper link: reports delay, lost frames and data sent, and changes the bitrate inside the running encoder |
+| 0002 | Quick Sync HEVC: holds low bitrates instead of running away ([measurements](../docs/test/ENCODERS.md)) |
 
 **Encoders that can change bitrate while streaming:** Intel Quick Sync, NVIDIA NVENC and x264. Others keep a fixed bitrate, and the engine says so.
 
 ## Build
 
-GitHub Actions builds it (`.github/workflows/engine.yml`). To build it yourself you need MSYS2 with the packages listed there:
+In an MSYS2 UCRT64 shell, with Node.js, uv, Python 3.14 and the .NET SDK installed on Windows:
 
 ```sh
-engine/prepare.sh build/sunshine
+pacman -S --needed $(cat engine/packages.txt)
+bash engine/prepare.sh build/sunshine
+bash engine/build.sh build/sunshine
 ```
 
-Then follow Sunshine's own build steps in that folder.
+On a slow connection, run `engine/fetch-deps.sh` first and pass the options it prints to `engine/build.sh`. GitHub Actions uses the same scripts (`.github/workflows/engine.yml`).
 
 ## Move to a newer Sunshine
 

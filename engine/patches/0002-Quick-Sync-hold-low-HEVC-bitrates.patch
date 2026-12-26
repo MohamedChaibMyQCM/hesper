@@ -1,0 +1,28 @@
+From 109224c90a08f1dbfaeb06ea84c7e3c86a4c3e20 Mon Sep 17 00:00:00 2001
+From: EOSIA Hesper <hesper@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 04:59:23 +0100
+Subject: [PATCH 2/2] Quick Sync: hold low HEVC bitrates
+
+Low-delay rate control lets HEVC output run away at low bitrates, with or without a change while streaming. Measured with engine/tests/bitrate_change.c in the Hesper repository. H.264 and AV1 keep it. Modified for EOSIA Hesper on 26 December 2026.
+---
+ src/video.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/video.cpp b/src/video.cpp
+index 8abd983..9363581 100644
+--- a/src/video.cpp
++++ b/src/video.cpp
+@@ -1074,7 +1074,9 @@ namespace video {
+         {"preset"s, &config::video.qsv.qsv_preset},
+         {"forced_idr"s, 1},
+         {"async_depth"s, 1},
+-        {"low_delay_brc"s, 1},
++        // Low-delay rate control can't hold a low HEVC bitrate: on a busy 1080p60 picture at
++        // 1.5 Mbps an Intel UHD (Raptor Lake) produced over 500 Mbps, or the encoder failed.
++        {"low_delay_brc"s, 0},
+         {"low_power"s, 1},
+         {"recovery_point_sei"s, 0},
+         {"pic_timing_sei"s, 0},
+-- 
+2.56.1.windows.2
+

@@ -10,6 +10,7 @@ cargo test --workspace
 | Host decisions, several streams, limits, history | `apps/host/src/brain.rs` |
 | Page protection: key, address, bad settings | `apps/host/src/web.rs` |
 | Messages, including broken ones | `crates/hesper-engine/src/lib.rs` |
+| Real encoders changing bitrate | `engine/tests/`, [results](test/ENCODERS.md) |
 | The engine patch | `tests/unit/test_hesper_link.cpp` in the patch, run by the engine build |
 
 ## Try the Host without a stream

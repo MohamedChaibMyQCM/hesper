@@ -2,7 +2,8 @@
 # Build the patched engine. Run in an MSYS2 UCRT64 shell, after engine/prepare.sh.
 # Needs Node.js, uv and Python 3.14 from Windows on the PATH.
 set -euo pipefail
-source_folder="$(cd "${1:?Usage: engine/build.sh <Sunshine folder>}" && pwd)"
+source_folder="$(cd "${1:?Usage: engine/build.sh <Sunshine folder> [CMake options]}" && pwd)"
+shift
 repo="${GITHUB_REPOSITORY:-MohamedChaibMyQCM/hesper}"
 cd "$source_folder"
 
@@ -11,7 +12,7 @@ uv sync --locked --no-python-downloads --no-install-project
 # Our build never offers to replace itself with plain Sunshine.
 BUILD_VERSION="${BUILD_VERSION:-0.1.0}" BRANCH=hesper COMMIT="$(git rev-parse HEAD)" cmake -B build -G Ninja -S . \
   -DBUILD_DOCS=OFF \
-  -DBUILD_WERROR=ON \
+  -DBUILD_WERROR=ON "$@" \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo \
   -DSUNSHINE_ASSETS_DIR=assets \
   -DSUNSHINE_DEFAULT_UPDATE_SOURCE=custom \
