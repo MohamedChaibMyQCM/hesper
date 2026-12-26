@@ -260,7 +260,7 @@ A second AI reader, who had not written the code, read everything that other dev
 | --- | --- | --- |
 | One request that promised a huge body could stop Hesper | Any device in the private network | Fixed, tested on the running program |
 | One endless line filled the memory: 570 MB after 300 MB sent | The same | Cut off after 2 MB sent. Hesper stays at 15 MB |
-| 3,000 half requests: 2,750 threads, 179 MB | The same | 28 threads, 14 MB. While it lasts, that one address is kept out and others are not |
+| 3,000 half requests: 2,750 threads, 179 MB | The same | 28 threads, 14 MB. While it lasts, that address is kept out. Others should still get in, because the limit is for each address, but that was not tried |
 | Slow requests could block sharing, also after it was switched off | The same | Fixed, tested |
 | Hesper's own page could be blocked | Another account on the PC | Fixed, same server |
 | While the engine was stopped, another program could take its place and receive copied text | Another account on the PC | Refused, tested on the running program |
@@ -271,4 +271,4 @@ The first five came from the library `tiny_http`, which has no such limits. Hesp
 
 **After the change:** 122 automatic tests pass. All 12 pairing checks pass with our real Windows engine. 315 MB went both ways through a browser, identical. **Not tested:** the check of the engine's owner with the engine installed as a service.
 
-**File speed during a stream,** measured for the first time, with a stand-in for the engine: 3 MB took 8.4 seconds to send and 11.4 to get while the picture had 2.7 to 20 Mbps.
+**File speed during a stream,** measured for the first time, with a stand-in for the engine: 3 MB took 8.4 seconds to send and 11.4 to get while the picture adapted to a weak connection. Its exact share was not measured.
