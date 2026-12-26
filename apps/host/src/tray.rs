@@ -131,6 +131,9 @@ fn about(window: HWND) -> NOTIFYICONDATAW {
 
 fn words(shared: &Shared) -> String {
     let brain = shared.brain();
+    if brain.devices().is_waiting() {
+        return "Hesper: a device wants to connect".into();
+    }
     match brain.streams().last() {
         Some(s) => format!("Hesper: streaming, {:.1} Mbps", f64::from(s.live.target_kbps) / 1000.0),
         None if brain.engine().is_some() => "Hesper: ready".into(),

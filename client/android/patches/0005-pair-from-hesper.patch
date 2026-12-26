@@ -1,0 +1,121 @@
+From 3ea52c1de01a810c1e3a027c6796abfb4ca18ca3 Mon Sep 17 00:00:00 2001
+From: EOSIA Hesper <hesper@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 07:01:18 +0100
+Subject: [PATCH] Pair from Hesper's page: send this device's name
+
+---
+ .../java/com/eosia/hesper/DeviceName.java     | 16 ++++++++++++++
+ .../com/limelight/nvstream/http/NvHTTP.java   |  5 +++--
+ app/src/main/res/values-fr/strings.xml        |  2 +-
+ app/src/main/res/values/strings.xml           |  2 +-
+ .../java/com/eosia/hesper/DeviceNameTest.java | 22 +++++++++++++++++++
+ 5 files changed, 43 insertions(+), 4 deletions(-)
+ create mode 100644 app/src/main/java/com/eosia/hesper/DeviceName.java
+ create mode 100644 app/src/test/java/com/eosia/hesper/DeviceNameTest.java
+
+diff --git a/app/src/main/java/com/eosia/hesper/DeviceName.java b/app/src/main/java/com/eosia/hesper/DeviceName.java
+new file mode 100644
+index 0000000..66b45ce
+--- /dev/null
++++ b/app/src/main/java/com/eosia/hesper/DeviceName.java
+@@ -0,0 +1,16 @@
++// Part of EOSIA Hesper. SPDX-License-Identifier: GPL-3.0-only
++package com.eosia.hesper;
++
++/** The name the PC shows while this device waits to be paired. */
++public class DeviceName {
++    private static final int LONGEST = 40;
++
++    /** Keeps only what can't change the meaning of a request. The request itself is encoded later. */
++    public static String clean(String model) {
++        String name = model == null ? "" : model.replaceAll("[^\\p{L}\\p{N} ()._-]+", " ").trim();
++        if (name.isEmpty()) {
++            return "Android";
++        }
++        return name.length() > LONGEST ? name.substring(0, LONGEST) : name;
++    }
++}
+diff --git a/app/src/main/java/com/limelight/nvstream/http/NvHTTP.java b/app/src/main/java/com/limelight/nvstream/http/NvHTTP.java
+index ccf1921..64ed39e 100644
+--- a/app/src/main/java/com/limelight/nvstream/http/NvHTTP.java
++++ b/app/src/main/java/com/limelight/nvstream/http/NvHTTP.java
+@@ -46,6 +46,7 @@ import org.xmlpull.v1.XmlPullParser;
+ import org.xmlpull.v1.XmlPullParserException;
+ import org.xmlpull.v1.XmlPullParserFactory;
+ 
++import com.eosia.hesper.DeviceName;
+ import com.limelight.BuildConfig;
+ import com.limelight.LimeLog;
+ import com.limelight.nvstream.ConnectionContext;
+@@ -706,12 +707,12 @@ public class NvHTTP {
+ 
+     String executePairingCommand(String additionalArguments, boolean enableReadTimeout) throws HostHttpResponseException, IOException {
+         return openHttpConnectionToString(enableReadTimeout ? httpClientLongConnectTimeout : httpClientLongConnectNoReadTimeout,
+-                baseUrlHttp, "pair", "devicename=roth&updateState=1&" + additionalArguments);
++                baseUrlHttp, "pair", "devicename=" + DeviceName.clean(Build.MODEL) + "&updateState=1&" + additionalArguments);
+     }
+ 
+     String executePairingChallenge() throws HostHttpResponseException, IOException {
+         return openHttpConnectionToString(httpClientLongConnectTimeout, getHttpsUrl(true),
+-                "pair", "devicename=roth&updateState=1&phrase=pairchallenge");
++                "pair", "devicename=" + DeviceName.clean(Build.MODEL) + "&updateState=1&phrase=pairchallenge");
+     }
+ 
+     public void unpair() throws IOException {
+diff --git a/app/src/main/res/values-fr/strings.xml b/app/src/main/res/values-fr/strings.xml
+index 7db5def..7eba380 100644
+--- a/app/src/main/res/values-fr/strings.xml
++++ b/app/src/main/res/values-fr/strings.xml
+@@ -243,7 +243,7 @@
+ \nEssayez de désactiver le mode HDR, de changer la résolution du stream ou la résolution de votre PC hôte.</string>
+     <string name="title_full_range">Forcer la vidéo en gamme complète (expérimental)</string>
+     <string name="summary_full_range">Cela causera une perte de détails dans les zones claires et sombres si votre appareil n\'affiche pas correctement la vidéo avec une gamme de couleurs complète.</string>
+-    <string name="pair_pairing_help">Sur votre PC, ouvrez https://localhost:47990 dans un navigateur, choisissez PIN, puis saisissez-y ce code.</string>
++    <string name="pair_pairing_help">Sur votre PC, ouvrez Hesper avec l\'icône près de l\'horloge, puis saisissez-y ce code.</string>
+     <string name="category_gamepad_settings">Paramètres manette</string>
+     <string name="perf_overlay_hostprocessinglatency">Latence de traitement de l\'hôte min/max/moyenne : %1$.1f/%2$.1f/%3$.1f ms</string>
+     <string name="fps_suffix_fps">FPS</string>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index c64cdcc..3faafd3 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -30,7 +30,7 @@
+     <string name="pair_pc_ingame">Computer is currently in a game. You must close the game before pairing.</string>
+     <string name="pair_pairing_title">Pairing</string>
+     <string name="pair_pairing_msg">Please enter the following PIN on the target PC:</string>
+-    <string name="pair_pairing_help">On your PC, open https://localhost:47990 in a browser, choose PIN, then type the number there.</string>
++    <string name="pair_pairing_help">On your PC, open Hesper from the icon next to the clock, then type the number there.</string>
+     <string name="pair_incorrect_pin">Incorrect PIN</string>
+     <string name="pair_fail">Pairing failed</string>
+     <string name="pair_already_in_progress">Pairing already in progress</string>
+diff --git a/app/src/test/java/com/eosia/hesper/DeviceNameTest.java b/app/src/test/java/com/eosia/hesper/DeviceNameTest.java
+new file mode 100644
+index 0000000..e8b96f3
+--- /dev/null
++++ b/app/src/test/java/com/eosia/hesper/DeviceNameTest.java
+@@ -0,0 +1,22 @@
++// Part of EOSIA Hesper. SPDX-License-Identifier: GPL-3.0-only
++package com.eosia.hesper;
++
++import static org.junit.Assert.assertEquals;
++
++import org.junit.Test;
++
++public class DeviceNameTest {
++    @Test
++    public void aNameCanNotChangeTheRequest() {
++        assertEquals("SM-S938B (EU)", DeviceName.clean(" SM-S938B (EU) "));
++        assertEquals("a pin 1", DeviceName.clean("a&pin=1#%"));
++        assertEquals("T\u00e9l\u00e9phone 9", DeviceName.clean("T\u00e9l\u00e9phone+9\n"));
++    }
++
++    @Test
++    public void anEmptyOrEndlessNameIsReplaced() {
++        assertEquals("Android", DeviceName.clean(null));
++        assertEquals("Android", DeviceName.clean(" & "));
++        assertEquals(40, DeviceName.clean(new String(new char[500]).replace('\0', 'x')).length());
++    }
++}
+-- 
+2.56.1.windows.2
+

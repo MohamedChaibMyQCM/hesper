@@ -30,5 +30,5 @@ bash client/android/build.sh build/android release    # unsigned release
 ## Limits
 
 - Other languages still have Moonlight's translations, with English for the sentences we changed. There is no Arabic yet.
-- Pairing still uses the engine's own page on the PC.
+- Pairing from Hesper's page needs the Hesper engine on the PC. With plain Sunshine, use Sunshine's own page.
 - There is no signed release yet.

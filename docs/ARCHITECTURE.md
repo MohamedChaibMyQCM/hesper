@@ -4,7 +4,7 @@
 flowchart LR
   subgraph PC["Your PC"]
     Page["Hesper page<br>127.0.0.1 only"] --- Host
-    Host["Hesper Host<br>decides and explains"] <-->|"figures, bitrate"| Engine["Engine<br>patched Sunshine"]
+    Host["Hesper Host<br>decides and explains"] <-->|"figures, bitrate, pairing"| Engine["Engine<br>patched Sunshine"]
     Host -->|asks| TS1["Tailscale"]
   end
   Engine <-->|"video, sound, control"| Client["Hesper for Android<br>or Moonlight"]

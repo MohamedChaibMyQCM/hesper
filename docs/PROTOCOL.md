@@ -23,9 +23,23 @@ For each stream, about every 100 ms:
 
 Without a stream, once a second: `{"type":"idle","at_ms":1000}`.
 
+When a list of devices changes, and once at the start:
+
+- `{"type":"waiting","devices":[{"id":"...","name":"Pixel 9","address":"100.64.0.2"}]}`: devices that show a number and wait. The name is whatever the device says, so never trust it.
+- `{"type":"paired","devices":[{"id":"...","name":"My phone"}]}`: newest first. A list that would not fit on a line is cut.
+
+After `pair`, `refuse` or `forget`: `{"type":"answer","id":"...","ok":false,"why":"wrong-number"}`. Other reasons: `not-allowed`, `busy`, `gone`.
+
 ## Host to engine
 
-`{"type":"bitrate","id":1,"kbps":8000}`. The engine keeps it between 500 and `max_kbps`, and ignores anything it does not understand.
+| Message | Meaning |
+| --- | --- |
+| `{"type":"bitrate","id":1,"kbps":8000}` | Use this bitrate. The engine keeps it between 500 and `max_kbps` |
+| `{"type":"pair","id":"...","pin":"0412","name":"My phone"}` | Accept a waiting device. One at a time; the answer can take 10 seconds |
+| `{"type":"refuse","id":"..."}` | Turn a waiting device away |
+| `{"type":"forget","id":"..."}` | Remove a paired device and end its stream |
+
+The last three work only if the person running the Host is an administrator of this PC. The engine ignores anything it does not understand.
 
 ## Rules
 

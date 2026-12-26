@@ -2,6 +2,7 @@
 //!
 //! No pipes, clocks or windows in here: messages go in, commands come out.
 
+use crate::devices::Desk;
 use hesper_config::{Settings, Store};
 use hesper_engine::{codec_name, Command, Message, Sample};
 use hesper_network::{Network, Path, Status};
@@ -64,6 +65,7 @@ pub struct Brain {
     store: Store,
     network: Network,
     engine: Option<String>,
+    devices: Desk,
 }
 
 impl Brain {
@@ -78,7 +80,16 @@ impl Brain {
                 devices: Vec::new(),
             },
             engine: None,
+            devices: Desk::default(),
         }
+    }
+
+    pub fn devices(&self) -> &Desk {
+        &self.devices
+    }
+
+    pub fn devices_mut(&mut self) -> &mut Desk {
+        &mut self.devices
     }
 
     pub fn store(&self) -> &Store {
@@ -131,6 +142,12 @@ impl Brain {
 
     /// Handle one message. `now` is in seconds since 1970.
     pub fn on_message(&mut self, message: Message, now: u64) -> Option<Command> {
+        let bitrate = self.follow(message, now);
+        // A bitrate that has to wait is simply worked out again.
+        self.devices.next_command().or(bitrate)
+    }
+
+    fn follow(&mut self, message: Message, now: u64) -> Option<Command> {
         match message {
             Message::Hello { engine, .. } => {
                 self.engine = Some(engine);
@@ -144,12 +161,25 @@ impl Brain {
                 self.end_silent(sample.at_ms);
                 self.on_sample(sample, now)
             }
+            Message::Waiting { devices } => {
+                self.devices.set_waiting(devices);
+                None
+            }
+            Message::Paired { devices } => {
+                self.devices.set_paired(devices);
+                None
+            }
+            Message::Answer(answer) => {
+                self.devices.on_answer(answer);
+                None
+            }
             Message::Unknown => None,
         }
     }
 
     pub fn engine_gone(&mut self) {
         self.engine = None;
+        self.devices = Desk::default();
         self.end_silent(u64::MAX);
     }
 
@@ -505,6 +535,17 @@ mod tests {
         assert_eq!(b.streams()[0].state, State::Reconnecting);
         f.step(&mut b);
         assert_eq!(b.streams()[0].state, State::Streaming);
+    }
+
+    #[test]
+    fn a_pairing_answer_goes_before_a_bitrate() {
+        let (mut b, mut f) = (brain(), Fake::new(1, 50_000.0));
+        b.on_message(crate::devices::tests::waiting("a1", "Pixel"), 0);
+        b.devices_mut().refuse("a1").unwrap();
+        assert_eq!(f.step(&mut b), Some(Command::Refuse { id: "a1".into() }));
+        assert!(matches!(f.step(&mut b), Some(Command::Bitrate { .. })));
+        b.engine_gone();
+        assert!(b.devices().view(b.network())["waiting"].as_array().unwrap().is_empty());
     }
 
     #[test]

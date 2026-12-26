@@ -20,8 +20,34 @@ pub enum Message {
         at_ms: u64,
     },
     Sample(Sample),
+    /// Devices that ask to be paired and wait for their number.
+    Waiting {
+        devices: Vec<Device>,
+    },
+    Paired {
+        devices: Vec<Device>,
+    },
+    /// What came of a `Pair`, `Refuse` or `Forget`.
+    Answer(Answer),
     #[serde(other)]
     Unknown,
+}
+
+/// A device, as the engine knows it. The name comes from the device itself.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    #[serde(default, deserialize_with = "lenient_address")]
+    pub address: Option<IpAddr>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Answer {
+    pub id: String,
+    pub ok: bool,
+    #[serde(default)]
+    pub why: String,
 }
 
 /// Totals since the stream started, so a missed message loses nothing.
@@ -52,6 +78,9 @@ fn lenient_address<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<IpAd
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Command {
     Bitrate { id: u32, kbps: u32 },
+    Pair { id: String, pin: String, name: String },
+    Refuse { id: String },
+    Forget { id: String },
 }
 
 pub fn codec_name(codec: u32) -> &'static str {
@@ -144,6 +173,47 @@ mod tests {
             let Message::Sample(s) = &seen[0] else { panic!("{peer}") };
             assert_eq!(s.peer, None);
         }
+    }
+
+    #[test]
+    fn reads_devices_and_answers() {
+        let (r, seen, _) = run(concat!(
+            r#"{"type":"waiting","devices":[{"id":"a1","name":"roth","address":"::ffff:100.64.0.2"}]}"#,
+            "\n",
+            r#"{"type":"paired","devices":[{"id":"b2","name":"Phone"}]}"#,
+            "\n",
+            r#"{"type":"answer","id":"a1","ok":false,"why":"wrong-number"}"#,
+            "\n"
+        ));
+        r.unwrap();
+        let Message::Waiting { devices } = &seen[0] else {
+            panic!()
+        };
+        assert!(devices[0].address.is_some());
+        let Message::Paired { devices } = &seen[1] else {
+            panic!()
+        };
+        assert_eq!((devices[0].name.as_str(), devices[0].address), ("Phone", None));
+        let Message::Answer(answer) = &seen[2] else { panic!() };
+        assert!(!answer.ok);
+    }
+
+    #[test]
+    fn asks_in_the_words_the_engine_knows() {
+        let pair = Command::Pair {
+            id: "a1".into(),
+            pin: "0412".into(),
+            name: "Phone".into(),
+        };
+        assert_eq!(
+            serde_json::to_string(&pair).unwrap(),
+            r#"{"type":"pair","id":"a1","pin":"0412","name":"Phone"}"#
+        );
+        let forget = Command::Forget { id: "b2".into() };
+        assert_eq!(
+            serde_json::to_string(&forget).unwrap(),
+            r#"{"type":"forget","id":"b2"}"#
+        );
     }
 
     #[test]

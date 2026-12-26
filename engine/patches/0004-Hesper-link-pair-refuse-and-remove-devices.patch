@@ -1,0 +1,459 @@
+From 8d529124a0d9705c2125eb71a0527f0b7ea5067f Mon Sep 17 00:00:00 2001
+From: Hesper build <build@localhost>
+Date: Sat, 26 Dec 2026 07:01:17 +0100
+Subject: [PATCH 4/4] Hesper link: pair, refuse and remove devices
+
+Tells the Hesper Host which devices wait to be paired and which are paired, and accepts its answers, only from an administrator of this PC. Removing a device also ends its stream. Modified for EOSIA Hesper on 26 December 2026.
+---
+ src/hesper_link.cpp             | 238 ++++++++++++++++++++++++++++++--
+ src/hesper_link.h               |  42 +++++-
+ tests/unit/test_hesper_link.cpp |  37 +++++
+ 3 files changed, 308 insertions(+), 9 deletions(-)
+
+diff --git a/src/hesper_link.cpp b/src/hesper_link.cpp
+index 9d8e141..bdfa9f8 100644
+--- a/src/hesper_link.cpp
++++ b/src/hesper_link.cpp
+@@ -6,9 +6,12 @@
+ // standard includes
+ #include <algorithm>
+ #include <chrono>
++#include <future>
+ #include <mutex>
++#include <optional>
+ #include <string>
+ #include <thread>
++#include <utility>
+ #include <vector>
+ 
+ // lib includes
+@@ -16,14 +19,21 @@
+ 
+ // platform includes
+ #ifdef _WIN32
++  // Boost needs winsock2.h, and it must come before Windows.h.
++  // clang-format off
++  #include <winsock2.h>
+   #include <Windows.h>
+   #include <sddl.h>
++  // clang-format on
+ #endif
+ 
+ // local includes
+ #include "globals.h"
+ #include "hesper_link.h"
+ #include "logging.h"
++#include "nvhttp.h"
++#include "process.h"
++#include "rtsp.h"
+ 
+ using namespace std::literals;
+ 
+@@ -33,6 +43,9 @@ namespace hesper {
+     constexpr std::int64_t MAX_LOST_PER_REPORT = 600;  ///< Never trust a longer gap from the network.
+     constexpr std::uint32_t MIN_KBPS = 500;  ///< Lowest bitrate the engine accepts.
+ 
++    constexpr std::size_t MAX_LIST = 12 * 1024;  ///< Longest device list in bytes; the Host refuses lines over 16 KB.
++    constexpr std::size_t MAX_NAME = 128;  ///< Longest device name passed on, in bytes.
++
+     std::mutex sessions_mutex;
+     std::vector<std::weak_ptr<session_link_t>> sessions;
+     std::uint32_t next_id = 1;
+@@ -51,6 +64,37 @@ namespace hesper {
+       return live;
+     }
+ 
++    /**
++     * @brief Write a message on one line, whatever bytes a device put in its name.
++     */
++    std::string to_line(const nlohmann::json &message) {
++      return message.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
++    }
++
++    /**
++     * @brief Write a list of devices, leaving out the last ones when they do not fit on a line.
++     */
++    std::string to_list(const char *type, const std::vector<nlohmann::json> &devices) {
++      auto list = nlohmann::json::array();
++      std::size_t size = 0;
++      for (const auto &device : devices) {
++        size += to_line(device).size() + 1;
++        if (size > MAX_LIST) {
++          break;
++        }
++        list.push_back(device);
++      }
++      return to_line({{"type", type}, {"devices", list}});
++    }
++
++    /**
++     * @brief Read a text field, or nothing when it is missing or not text.
++     */
++    std::optional<std::string> text(const nlohmann::json &message, const char *field) {
++      const auto found = message.find(field);
++      return found != message.end() && found->is_string() ? std::optional {found->get<std::string>()} : std::nullopt;
++    }
++
+     std::uint16_t read_be16(const std::string_view &data, std::size_t at) {
+       return static_cast<std::uint16_t>((static_cast<std::uint8_t>(data[at]) << 8) | static_cast<std::uint8_t>(data[at + 1]));
+     }
+@@ -128,6 +172,52 @@ namespace hesper {
+     return false;
+   }
+ 
++  std::optional<device_command_t> read_device_command(const std::string_view &line) {
++    using enum device_command_t::kind_e;
++    const auto message = nlohmann::json::parse(line, nullptr, false);
++    if (!message.is_object()) {
++      return std::nullopt;
++    }
++    const auto type = text(message, "type");
++    const auto id = text(message, "id");
++    if (!type || !id) {
++      return std::nullopt;
++    }
++    if (*type == "forget" && !id->empty() && id->size() <= 64) {
++      return device_command_t {FORGET, *id, {}, {}};
++    }
++    if (!nvhttp::is_valid_pairing_id(*id)) {
++      return std::nullopt;
++    }
++    if (*type == "refuse") {
++      return device_command_t {REFUSE, *id, {}, {}};
++    }
++    const auto pin = text(message, "pin");
++    const auto name = text(message, "name");
++    if (*type != "pair" || !pin || !name || !nvhttp::is_valid_pairing_pin(*pin) || !nvhttp::is_valid_pairing_name(*name)) {
++      return std::nullopt;
++    }
++    return device_command_t {PAIR, *id, *pin, *name};
++  }
++
++  std::string waiting_devices() {
++    std::vector<nlohmann::json> list;
++    for (const auto &device : nvhttp::get_pending_pairings()) {
++      list.push_back({{"id", device.id}, {"name", device.name.substr(0, MAX_NAME)}, {"address", device.address}});
++    }
++    return to_list("waiting", list);
++  }
++
++  std::string paired_devices() {
++    std::vector<nlohmann::json> list;
++    for (const auto &device : nvhttp::get_all_clients()) {
++      list.push_back({{"id", device.value("uuid", "")}, {"name", device.value("name", "").substr(0, MAX_NAME)}});
++    }
++    // Newest first: it must be there when the list is cut.
++    std::ranges::reverse(list);
++    return to_list("paired", list);
++  }
++
+ #ifdef _WIN32
+   namespace {
+     constexpr auto PIPE_NAME = L"\\\\.\\pipe\\hesper-engine";
+@@ -191,8 +281,47 @@ namespace hesper {
+       }
+     }
+ 
+-    bool send_line(HANDLE pipe, HANDLE event, const nlohmann::json &message) {
+-      const auto line = message.dump() + '\n';
++    /**
++     * @brief Check whether the person using the Host is an administrator of this PC.
++     *
++     * Windows normally runs their programs without that power, and marks the group as "deny only".
++     * It still says who they are, which is the question here: someone who could not install the
++     * engine must not be able to let a device control this PC. Call after reading from the pipe.
++     */
++    bool host_is_administrator(HANDLE pipe) {
++      if (!ImpersonateNamedPipeClient(pipe)) {
++        return false;
++      }
++      HANDLE opened = nullptr;
++      const bool has_token = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &opened) != FALSE;
++      if (!RevertToSelf()) {
++        // Never continue with the wrong identity.
++        BOOST_LOG(fatal) << "Hesper link: could not return to the engine's own identity"sv;
++        std::abort();
++      }
++      if (!has_token) {
++        return false;
++      }
++      handle_t token {opened};
++      DWORD size = 0;
++      GetTokenInformation(token.value, TokenGroups, nullptr, 0, &size);
++      std::vector<std::uint8_t> buffer(size);
++      if (size == 0 || !GetTokenInformation(token.value, TokenGroups, buffer.data(), size, &size)) {
++        return false;
++      }
++      std::uint8_t administrators[SECURITY_MAX_SID_SIZE];
++      DWORD sid_size = sizeof(administrators);
++      if (!CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, administrators, &sid_size)) {
++        return false;
++      }
++      const auto *groups = reinterpret_cast<const TOKEN_GROUPS *>(buffer.data());
++      return std::any_of(groups->Groups, groups->Groups + groups->GroupCount, [&administrators](const auto &group) {
++        return EqualSid(group.Sid, administrators) != FALSE;
++      });
++    }
++
++    bool send_line(HANDLE pipe, HANDLE event, std::string line) {
++      line += '\n';
+       OVERLAPPED operation {};
+       operation.hEvent = event;
+       ResetEvent(event);
+@@ -203,7 +332,91 @@ namespace hesper {
+       return finish(pipe, operation, 500, moved) && moved == line.size();
+     }
+ 
+-    bool read_commands(HANDLE pipe, HANDLE event, std::string &pending) {
++    /**
++     * @brief Answers about devices, and tells the Host when the lists change.
++     */
++    class device_desk_t {
++    public:
++      void handle(HANDLE pipe, const device_command_t &command) {
++        using enum device_command_t::kind_e;
++        if (!host_is_administrator(pipe)) {
++          answer(command, false, "not-allowed");
++          return;
++        }
++        switch (command.kind) {
++          case PAIR:
++            if (pairing.valid()) {
++              answer(command, false, "busy");
++              return;
++            }
++            // Waits for the device to finish, so it must not hold up the live figures.
++            asked = command;
++            pairing = std::async(std::launch::async, [command]() {
++              return nvhttp::pin(command.id, command.pin, command.name);
++            });
++            return;
++          case REFUSE:
++            answer(command, nvhttp::cancel_pairing(command.id), "gone");
++            return;
++          case FORGET:
++            // A lost phone must stop seeing this PC now, not when its stream ends.
++            const auto certificate = nvhttp::get_cert_by_uuid(command.id);
++            const bool removed = nvhttp::unpair_client(command.id);
++            if (removed && !certificate.empty()) {
++              rtsp_stream::terminate_sessions_by_cert(certificate);
++              if (rtsp_stream::session_count() == 0 && proc::proc.running() > 0) {
++                proc::proc.terminate();
++              }
++            }
++            answer(command, removed, "gone");
++            return;
++        }
++      }
++
++      /**
++       * @brief Collect what the Host has not been told yet.
++       */
++      std::vector<std::string> news() {
++        if (pairing.valid() && pairing.wait_for(0s) == std::future_status::ready) {
++          bool ok = false;
++          try {
++            ok = pairing.get();
++          } catch (const std::exception &e) {
++            BOOST_LOG(warning) << "Hesper link: pairing failed: "sv << e.what();
++          }
++          answer(asked, ok, "wrong-number");
++        }
++        auto lines = std::exchange(answers, {});
++        if (const auto now = std::chrono::steady_clock::now(); !lines.empty() || now >= next_look) {
++          next_look = now + 500ms;
++          for (auto [last, current] : {std::pair {&last_waiting, waiting_devices()}, std::pair {&last_paired, paired_devices()}}) {
++            if (*last != current) {
++              *last = current;
++              lines.push_back(current);
++            }
++          }
++        }
++        return lines;
++      }
++
++    private:
++      void answer(const device_command_t &command, bool ok, const char *why) {
++        nlohmann::json message {{"type", "answer"}, {"id", command.id}, {"ok", ok}};
++        if (!ok) {
++          message["why"] = why;
++        }
++        answers.push_back(to_line(message));
++      }
++
++      std::vector<std::string> answers;
++      std::string last_waiting;
++      std::string last_paired;
++      std::chrono::steady_clock::time_point next_look {};
++      device_command_t asked {};
++      std::future<bool> pairing;
++    };
++
++    bool read_commands(HANDLE pipe, HANDLE event, std::string &pending, device_desk_t &desk) {
+       DWORD available = 0;
+       if (!PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr)) {
+         return false;
+@@ -224,7 +437,10 @@ namespace hesper {
+       }
+       pending.append(chunk, 0, moved);
+       for (auto end = pending.find('\n'); end != std::string::npos; end = pending.find('\n')) {
+-        if (!apply_command(std::string_view {pending}.substr(0, end))) {
++        const auto line = std::string_view {pending}.substr(0, end);
++        if (const auto command = read_device_command(line)) {
++          desk.handle(pipe, *command);
++        } else if (!apply_command(line)) {
+           BOOST_LOG(debug) << "Hesper link: ignored a command"sv;
+         }
+         pending.erase(0, end + 1);
+@@ -236,12 +452,18 @@ namespace hesper {
+       auto shutdown = mail::man->event<bool>(mail::shutdown);
+       const auto started = std::chrono::steady_clock::now();
+       std::string pending;
++      device_desk_t desk;
+       int idle_rounds = 0;
+ 
+-      if (!send_line(pipe, event, {{"v", PROTOCOL}, {"type", "hello"}, {"engine", PROJECT_VERSION}})) {
++      if (!send_line(pipe, event, to_line({{"v", PROTOCOL}, {"type", "hello"}, {"engine", PROJECT_VERSION}}))) {
+         return;
+       }
+-      while (!shutdown->peek() && read_commands(pipe, event, pending)) {
++      while (!shutdown->peek() && read_commands(pipe, event, pending, desk)) {
++        for (auto &line : desk.news()) {
++          if (!send_line(pipe, event, std::move(line))) {
++            return;
++          }
++        }
+         const auto live = live_sessions();
+         const auto at = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+         for (const auto &s : live) {
+@@ -262,13 +484,13 @@ namespace hesper {
+             {"bytes_sent", s->bytes_sent.load()},
+             {"peer", s->peer()},
+           };
+-          if (!send_line(pipe, event, sample)) {
++          if (!send_line(pipe, event, to_line(sample))) {
+             return;
+           }
+         }
+         // One message a second also tells the Host that the engine is alive.
+         idle_rounds = live.empty() ? idle_rounds + 1 : 0;
+-        if (idle_rounds % 10 == 1 && !send_line(pipe, event, {{"type", "idle"}, {"at_ms", at}})) {
++        if (idle_rounds % 10 == 1 && !send_line(pipe, event, to_line({{"type", "idle"}, {"at_ms", at}}))) {
+           return;
+         }
+         std::this_thread::sleep_for(100ms);
+diff --git a/src/hesper_link.h b/src/hesper_link.h
+index 8577dca..0093c1d 100644
+--- a/src/hesper_link.h
++++ b/src/hesper_link.h
+@@ -2,7 +2,8 @@
+  * @file src/hesper_link.h
+  * @brief Local link between this streaming engine and the Hesper Host.
+  *
+- * The engine reports what the network does and accepts one command: a new video bitrate.
++ * The engine reports what the network does, which devices are paired and which ones ask to be.
++ * It accepts a new video bitrate and, from an administrator of this PC, answers about devices.
+  * All decisions are made by the Hesper Host. Without a Host, streaming works as before.
+  */
+ #pragma once
+@@ -12,6 +13,7 @@
+ #include <cstdint>
+ #include <memory>
+ #include <mutex>
++#include <optional>
+ #include <string>
+ #include <string_view>
+ 
+@@ -78,6 +80,44 @@ namespace hesper {
+    */
+   bool apply_command(const std::string_view &line);
+ 
++  /**
++   * @brief An answer from the person at this PC about a device.
++   */
++  struct device_command_t {
++    enum class kind_e {
++      PAIR,  ///< Accept a waiting device with the number it shows.
++      REFUSE,  ///< Turn a waiting device away.
++      FORGET  ///< Remove a paired device.
++    };
++
++    kind_e kind;  ///< What to do.
++    std::string id;  ///< Pairing request, or paired device for FORGET.
++    std::string pin;  ///< Number shown on the device; PAIR only.
++    std::string name;  ///< Name to remember the device by; PAIR only.
++  };
++
++  /**
++   * @brief Read one command about a device.
++   *
++   * @param line One JSON object.
++   * @return The command, or nothing when any part of it is not valid.
++   */
++  std::optional<device_command_t> read_device_command(const std::string_view &line);
++
++  /**
++   * @brief Describe the devices that are waiting for a pairing number.
++   *
++   * @return Message for the Host. Names come from the devices, so they are cut to a safe length.
++   */
++  std::string waiting_devices();
++
++  /**
++   * @brief Describe the paired devices, newest first.
++   *
++   * @return Message for the Host.
++   */
++  std::string paired_devices();
++
+   /**
+    * @brief Register a stream so that the Host can see it.
+    *
+diff --git a/tests/unit/test_hesper_link.cpp b/tests/unit/test_hesper_link.cpp
+index 21915e3..b5d2d05 100644
+--- a/tests/unit/test_hesper_link.cpp
++++ b/tests/unit/test_hesper_link.cpp
+@@ -83,3 +83,40 @@ TEST(HesperLinkTest, RejectsUnknownCommandsAndSessions) {
+   EXPECT_FALSE(hesper::apply_command(R"({"type":"bitrate","id":4294967295,"kbps":5000})"));
+   EXPECT_EQ(link->wanted_kbps, 0u);
+ }
++
++TEST(HesperLinkTest, ReadsAnswersAboutDevices) {
++  using enum hesper::device_command_t::kind_e;
++  const std::string id = "0123456789abcdef0123456789abcdef";
++  const auto pair = hesper::read_device_command(R"({"type":"pair","id":")" + id + R"(","pin":"0412","name":"Phone"})");
++  ASSERT_TRUE(pair);
++  EXPECT_EQ(pair->kind, PAIR);
++  EXPECT_EQ(pair->id, id);
++  EXPECT_EQ(pair->pin, "0412");
++  EXPECT_EQ(pair->name, "Phone");
++  const auto refuse = hesper::read_device_command(R"({"type":"refuse","id":")" + id + R"("})");
++  ASSERT_TRUE(refuse);
++  EXPECT_EQ(refuse->kind, REFUSE);
++  const auto forget = hesper::read_device_command(R"({"type":"forget","id":"4D7BB2DD-5704-A405-B41C-891A022932E1"})");
++  ASSERT_TRUE(forget);
++  EXPECT_EQ(forget->kind, FORGET);
++}
++
++TEST(HesperLinkTest, RejectsBrokenAnswersAboutDevices) {
++  const std::string id = "0123456789abcdef0123456789abcdef";
++  for (const auto &line : {
++         std::string {},
++         std::string {"[]"},
++         std::string {R"({"type":"bitrate","id":1,"kbps":5000})"},
++         std::string {R"({"type":"forget","id":""})"},
++         R"({"type":"forget","id":")" + std::string(65, 'a') + R"("})",
++         std::string {R"({"type":"refuse","id":"short"})"},
++         R"({"type":"pair","id":")" + id + R"("})",
++         R"({"type":"pair","id":")" + id + R"(","pin":412,"name":"Phone"})",
++         R"({"type":"pair","id":")" + id + R"(","pin":"04121","name":"Phone"})",
++         R"({"type":"pair","id":")" + id + R"(","pin":"04a2","name":"Phone"})",
++         R"({"type":"pair","id":")" + id + R"(","pin":"0412","name":""})",
++         R"({"type":"pair","id":")" + id + R"(","pin":"0412","name":")" + std::string(129, 'a') + R"("})",
++       }) {
++    EXPECT_FALSE(hesper::read_device_command(line)) << line;
++  }
++}
+-- 
+2.56.1.windows.2
+

@@ -1,6 +1,7 @@
 //! Hesper Host: the Hesper app on the computer at home.
 
 mod brain;
+mod devices;
 mod report;
 #[cfg(windows)]
 mod tray;
@@ -58,6 +59,7 @@ impl Shared {
             "engine": brain.engine(),
             "streams": brain.streams(),
             "network": brain.network(),
+            "devices": brain.devices().view(brain.network()),
             "settings": brain.settings(),
             "sessions": brain.store().sessions(20).unwrap_or_default(),
             "advice": pc.as_ref().map(|pc| pc.advice(brain.settings().keep_awake)).unwrap_or_default(),

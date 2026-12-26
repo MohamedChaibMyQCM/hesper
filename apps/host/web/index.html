@@ -11,6 +11,13 @@
 </head>
 <body>
 <main>
+  <section id="waiting-section" aria-labelledby="waiting-title" hidden>
+    <h2 id="waiting-title">A device wants to connect</h2>
+    <p class="quiet">It will see and control this PC. Only accept a device that is yours.</p>
+    <div id="waiting"></div>
+  </section>
+  <p id="device-said" role="status"></p>
+
   <section class="now" aria-labelledby="headline">
     <!-- The logo. The bar between the two pillars appears when connected. -->
     <svg class="signal" id="signal" viewBox="0 0 900 240" preserveAspectRatio="none" aria-hidden="true">
@@ -60,6 +67,12 @@
       </label>
       <p id="saved" role="status"></p>
     </form>
+  </section>
+
+  <section id="paired-section" aria-labelledby="paired-title" hidden>
+    <h2 id="paired-title">Your devices</h2>
+    <p id="no-paired" class="quiet">None yet. Open Hesper or Moonlight on your phone or laptop and choose this PC. It shows a number to type here.</p>
+    <ul id="paired"></ul>
   </section>
 
   <section aria-labelledby="away-title">

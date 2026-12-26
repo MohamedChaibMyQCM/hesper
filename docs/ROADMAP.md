@@ -9,7 +9,7 @@ Updated 26 December 2026. "Tested" says exactly what was tested.
 | 1 | Install the Host on the Legion | **Ready, not installed.** The package is built. Installing it needs administrator approval |
 | 2 | Detect the RTX 5070 and its codecs | **Works.** The page and `doctor` show each chip, what it can encode, and which one draws the screen |
 | 3 | A Client on another device | **Works** with Moonlight on a real phone. Our own Android app is tested on an emulated phone only |
-| 4 | Pair securely | **Works** (Sunshine and Moonlight) |
+| 4 | Pair securely | **Works** from Hesper's own page, without Sunshine's page or password. Tested with the real engine and our app on an emulated phone, not yet with the installed service ([results](test/RESULTS.md#pairing-from-hespers-page-26-december-2026-0700)) |
 | 5 | Connect over another network | **Works.** Tested once on mobile data, through a relay |
 | 6 | Desktop at 1080p, 60 fps | **Works at home.** Not on mobile data yet: 20 to 35 fps, before our bitrate control |
 | 7 | Mouse, keyboard and sound | Part of Sunshine and Moonlight. Not measured |
@@ -24,7 +24,7 @@ Updated 26 December 2026. "Tested" says exactly what was tested.
 | Phase | What | Status |
 | --- | --- | --- |
 | 0. Research | Prototype, measurements, decisions | Done. Bitrate changes are tested on the real Intel and NVIDIA encoders |
-| 1. Host | Host app, page, diagnostics, history | Built, with a tray icon, keeping the PC awake while plugged in, a problem report, and an install script that also starts it with Windows. The script has not been run |
+| 1. Host | Host app, page, diagnostics, history | Built, with pairing, a tray icon, keeping the PC awake while plugged in, a problem report, and an install script that also starts it with Windows. The script has not been run |
 | 2. Remote and adaptive | Path detection, real-time bitrate | Built, waiting for the real test |
 | 3. Client | Our own app, from Moonlight | [Android](../client/android/README.md): built and tested on an emulated phone. No signed release. Windows not started |
 | 4. Games | RTX encoding when Intel draws the screen, 120 fps, controllers | Not started, but the RTX encoder already obeys our bitrate control. The RTX reached 86 fps at 2560 x 1600 in a separate test |

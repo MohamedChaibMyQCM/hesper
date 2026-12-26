@@ -6,6 +6,8 @@
 
 use crate::Shared;
 use hesper_config::Settings;
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
 use serde_json::json;
 use std::io::Read;
 use tiny_http::{Header, Method, Request, Response, Server};
@@ -61,26 +63,45 @@ fn answer(request: &mut Request, port: u16, key: &str, shared: &Shared) -> Reply
     match (request.method().clone(), path.as_str()) {
         (Method::Get, "/api/state") => json(200, &shared.state()),
         (Method::Get, "/api/report") => file(crate::report::write(shared).as_bytes(), "text/plain; charset=utf-8"),
-        (Method::Put, "/api/settings") => {
-            let mut body = Vec::new();
-            if request.as_reader().take(MAX_BODY).read_to_end(&mut body).is_err() {
-                return problem(400, "The request was cut off.");
-            }
-            // Only a JSON object: serde would also read `[]` as "all defaults".
-            let object = serde_json::from_slice::<serde_json::Map<_, _>>(&body);
-            let Ok(settings) = object.and_then(|o| serde_json::from_value::<Settings>(o.into())) else {
-                return problem(400, "Those settings could not be read.");
-            };
-            match shared.brain().set_settings(settings) {
-                Ok(()) => json(200, &json!({ "ok": true })),
-                Err(why) => problem(400, &why),
-            }
-        }
+        (Method::Put, "/api/settings") => match body::<Settings>(request) {
+            Some(settings) => done(shared.brain().set_settings(settings)),
+            None => problem(400, "Those settings could not be read."),
+        },
+        // The engine does the work. What came of it is in the state, a moment later.
+        (Method::Post, "/api/devices") => match body::<AboutDevice>(request) {
+            Some(AboutDevice::Pair { id, pin, name }) => done(shared.brain().devices_mut().pair(&id, &pin, &name)),
+            Some(AboutDevice::Refuse { id }) => done(shared.brain().devices_mut().refuse(&id)),
+            Some(AboutDevice::Forget { id }) => done(shared.brain().devices_mut().forget(&id)),
+            None => problem(400, "That request could not be read."),
+        },
         (Method::Delete, "/api/sessions") => match shared.brain().store().clear_sessions() {
             Ok(()) => json(200, &json!({ "ok": true })),
             Err(e) => problem(500, &format!("The history could not be cleared: {e}")),
         },
         _ => problem(404, "Not found."),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "do", rename_all = "lowercase")]
+enum AboutDevice {
+    Pair { id: String, pin: String, name: String },
+    Refuse { id: String },
+    Forget { id: String },
+}
+
+fn body<T: DeserializeOwned>(request: &mut Request) -> Option<T> {
+    let mut body = Vec::new();
+    request.as_reader().take(MAX_BODY).read_to_end(&mut body).ok()?;
+    // Only a JSON object: serde would also read `[]` as "all defaults".
+    let object: serde_json::Map<_, _> = serde_json::from_slice(&body).ok()?;
+    serde_json::from_value(object.into()).ok()
+}
+
+fn done(result: Result<(), String>) -> Reply {
+    match result {
+        Ok(()) => json(200, &json!({ "ok": true })),
+        Err(why) => problem(400, &why),
     }
 }
 
@@ -158,6 +179,33 @@ mod tests {
             assert!(ask(port, "GET /api/state", host, "secret", "").starts_with("HTTP/1.1 403"));
         }
         assert!(ask(port, "GET /../Cargo.toml", &us, "secret", "").starts_with("HTTP/1.1 404"));
+    }
+
+    #[test]
+    fn devices_are_answered_only_with_the_key() {
+        let (port, shared) = start();
+        shared
+            .brain()
+            .on_message(crate::devices::tests::waiting("a1", "Pixel"), 0);
+        let us = format!("127.0.0.1:{port}");
+        let post = |key: &str, body: &str| ask(port, "POST /api/devices", &us, key, body);
+        let pair = r#"{"do":"pair","id":"a1","pin":"0412","name":"Pixel"}"#;
+        assert!(post("wrong!", pair).starts_with("HTTP/1.1 401"));
+        for bad in [
+            "",
+            "{}",
+            r#"{"do":"open","id":"a1"}"#,
+            r#"{"do":"pair","id":"a1"}"#,
+            r#"{"do":"pair","id":"a1","pin":"12","name":"Pixel"}"#,
+            r#"{"do":"forget","id":"a1"}"#,
+        ] {
+            assert!(post("secret", bad).starts_with("HTTP/1.1 400"), "{bad}");
+        }
+        assert_eq!(shared.brain().devices_mut().next_command(), None);
+        assert!(post("secret", pair).starts_with("HTTP/1.1 200"));
+        assert!(shared.brain().devices_mut().next_command().is_some());
+        // The number never comes back out.
+        assert!(!ask(port, "GET /api/state", &us, "secret", "").contains("0412"));
     }
 
     #[test]

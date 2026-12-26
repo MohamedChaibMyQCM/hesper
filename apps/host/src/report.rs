@@ -49,6 +49,9 @@ pub fn write(shared: &Shared) -> String {
         add("Tailscale service", service(pc.private_network).into());
     }
     add("Hesper engine", brain.engine().unwrap_or("not connected").into());
+    if let Some(count) = brain.devices().paired_count() {
+        add("Paired devices", count.to_string());
+    }
     let network = brain.network();
     let online = network.devices.iter().filter(|d| d.online).count();
     add(
@@ -130,12 +133,19 @@ mod tests {
                 relay: Some("mad".into()),
             }],
         });
+        for message in [
+            r#"{"type":"waiting","devices":[{"id":"a1","name":"marias-phone","address":"100.64.0.2"}]}"#,
+            r#"{"type":"paired","devices":[{"id":"b2","name":"marias-phone"}]}"#,
+        ] {
+            shared.brain().on_message(serde_json::from_str(message).unwrap(), 0);
+        }
         #[cfg(windows)]
         {
             *shared.pc() = Some(hesper_device::Pc::look());
         }
         let text = write(&shared);
         assert!(text.contains("Ready, 1 other devices, 1 online"), "{text}");
+        assert!(text.contains("Paired devices: 1"), "{text}");
         let mut private = vec!["marias-phone".to_owned(), "100.64.".into(), "mad\n".into()];
         for name in ["USERNAME", "COMPUTERNAME", "USERPROFILE"] {
             private.extend(std::env::var(name).ok().filter(|v| v.len() > 3));

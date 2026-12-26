@@ -116,3 +116,20 @@ Tested on an emulated Android 15 phone with 16 KB memory pages, streaming a movi
 **Not tested:** a real phone, a real change from Wi-Fi to mobile data, sound quality, touch and controllers.
 
 **Emulator flaw:** its network loses the last byte when a waiting connection closes, which breaks pairing and the start of a stream. The same request from Windows arrived whole. `tests/android/link.py` avoids this for streams; for pairing, use `adb reverse`.
+
+## Pairing from Hesper's page, 26 December 2026, 07:00
+
+The real Hesper engine and Host on the Legion, on separate ports, next to the installed Sunshine.
+
+| Check | Result |
+| --- | --- |
+| Our Android app on an emulated phone: the request and its name appear on the page, the number is accepted, the app opens the PC | Yes |
+| Wrong number | Refused, explained on the page, and the device can start again |
+| Refuse a device, remove a paired one | It is no longer let in |
+| A name of 5,000 characters with control characters | Cut and cleaned |
+| 60 paired devices with very long names | The list is cut and the link survives |
+| The number in the engine's log | Not there, even in the debug log |
+
+**Found on the way:** a list that is too long left out the newest device, so it could not be removed. The newest now comes first.
+
+**Not tested:** the engine as an installed Windows service, a person who is not an administrator, removing a device during a stream, and Moonlight on another system.

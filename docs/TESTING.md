@@ -9,6 +9,7 @@ cargo test --workspace
 | Bitrate on simulated networks: a relay that drops the excess, a router that queues it, random loss, a halved connection, 2.5 Mbps | `crates/hesper-quality/tests/networks.rs` |
 | Host decisions, several streams, limits, history | `apps/host/src/brain.rs` |
 | Page protection: key, address, bad settings | `apps/host/src/web.rs` |
+| Pairing answers, device names | `apps/host/src/devices.rs` |
 | Messages, including broken ones | `crates/hesper-engine/src/lib.rs` |
 | Real encoders changing bitrate | Intel: `engine/tests/`. NVIDIA: `test_hesper_nvenc.cpp` in patch 0003. [Results](test/ENCODERS.md) |
 | The engine patch | `tests/unit/test_hesper_link.cpp` in the patch, run by the engine build |
@@ -26,6 +27,17 @@ In a second terminal:
 ```powershell
 cargo run -p hesper-host
 ```
+
+## Pair devices with the real engine
+
+Pairs with a right and a wrong number, refuses, removes, and tries strange names and a list that is too long. Needs no screen, and does not touch an installed Sunshine. Close Hesper first.
+
+```sh
+pip install cryptography
+python tests/pairing/run.py <engine build folder> target/release/hesper-host.exe
+```
+
+With `--serve` it only keeps the engine and the page running, so you can pair a real app on port 41989.
 
 ## Stream this PC to itself
 

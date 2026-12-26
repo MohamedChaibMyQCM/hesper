@@ -69,7 +69,7 @@ function headline(state, stream) {
       : ['Not ready', 'The streaming engine is not running on this PC.'];
   }
   if (state.advice.some(a => a.level === 'problem')) return ['Almost ready', 'Fix what is below, then connect.'];
-  return ['Ready', 'Open Moonlight on your phone or laptop and choose this PC.'];
+  return ['Ready', 'Open Hesper or Moonlight on your phone or laptop and choose this PC.'];
 }
 
 function deviceName(state, stream) {
@@ -90,6 +90,88 @@ function showAdvice(list) {
     what.textContent = a.what;
     action.textContent = a.action;
     li.append(what, action);
+    return li;
+  }));
+}
+
+async function answerDevice(body) {
+  try {
+    await ask('/api/devices', 'POST', body);
+    sayDevice('One moment.');
+  } catch (e) {
+    sayDevice(e.message, true);
+  }
+  look();
+}
+
+function sayDevice(text, bad) {
+  setText('device-said', text);
+  $('device-said').classList.toggle('bad', !!bad);
+}
+
+function field(name, attributes) {
+  const label = document.createElement('label');
+  const input = Object.assign(document.createElement('input'), attributes);
+  label.append(name, input);
+  return [label, input];
+}
+
+function button(text, attributes) {
+  return Object.assign(document.createElement('button'), { type: 'button', textContent: text }, attributes);
+}
+
+function waitingDevice(device) {
+  const form = document.createElement('form');
+  form.className = 'device';
+  form.dataset.id = device.id;
+  const from = document.createElement('small');
+  from.textContent = device.address ? `From ${device.address}` : 'From an unknown address';
+  const [numberLabel, number] = field('Number on the device', { className: 'number', inputMode: 'numeric', autocomplete: 'off', maxLength: 4, pattern: '[0-9]{4}', required: true });
+  const [nameLabel, name] = field('Name', { value: device.name || 'My device', maxLength: 40, autocomplete: 'off', required: true });
+  const refuse = button('Refuse');
+  refuse.addEventListener('click', () => answerDevice({ do: 'refuse', id: device.id }));
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    answerDevice({ do: 'pair', id: device.id, pin: number.value, name: name.value });
+  });
+  form.append(from, numberLabel, nameLabel, button('Accept', { type: 'submit', className: 'main' }), refuse);
+  return form;
+}
+
+let answered = ''; // The last answer that was shown.
+
+function showDevices({ waiting, paired, asked, answer }) {
+  // Forms stay in place while someone is typing in them.
+  $('waiting-section').hidden = !waiting.length;
+  const shown = new Map([...$('waiting').children].map(f => [f.dataset.id, f]));
+  for (const device of waiting) {
+    if (!shown.delete(device.id)) $('waiting').append(waitingDevice(device));
+  }
+  shown.forEach(form => form.remove());
+  for (const b of document.querySelectorAll('#waiting button, #paired button')) b.disabled = !!asked;
+
+  if (asked) answered = '';
+  else if (answer && answered !== JSON.stringify(answer)) {
+    answered = JSON.stringify(answer);
+    sayDevice(answer.ok ? 'Done.' : answer.what, !answer.ok);
+  }
+
+  $('paired-section').hidden = !paired;
+  if (!paired) return;
+  $('no-paired').hidden = !!paired.length;
+  const text = JSON.stringify(paired);
+  if ($('paired').dataset.now === text) return;
+  $('paired').dataset.now = text;
+  $('paired').replaceChildren(...paired.map(device => {
+    const li = document.createElement('li');
+    const name = document.createElement('span');
+    name.textContent = device.name || 'Unnamed device';
+    const remove = button('Remove');
+    remove.setAttribute('aria-label', `Remove ${name.textContent}`);
+    remove.addEventListener('click', () => {
+      if (confirm(`Remove ${name.textContent}? If it is connected now, it is cut off. It needs a new number to come back.`)) answerDevice({ do: 'forget', id: device.id });
+    });
+    li.append(name, remove);
     return li;
   }));
 }
@@ -151,7 +233,7 @@ function showSettings(s) {
 function explainLimit() {
   const kbps = +$('limit').value;
   // Repair data adds about a fifth on top of the picture.
-  setText('limit-help', kbps ? `Uses up to about ${(kbps * 1.2 * 3600 / 8 / 1e6).toFixed(1)} GB an hour.` : 'Moonlight sets the highest quality. Choose a limit to save mobile data.');
+  setText('limit-help', kbps ? `Uses up to about ${(kbps * 1.2 * 3600 / 8 / 1e6).toFixed(1)} GB an hour.` : 'Your device sets the highest quality. Choose a limit to save mobile data.');
 }
 
 function show(state) {
@@ -171,6 +253,7 @@ function show(state) {
     figure('f-fps', Math.round(l.fps), 'fps');
   }
   showAdvice([...(stream?.advice ?? []), ...state.advice]);
+  showDevices(state.devices);
   showSettings(state.settings);
   showSessions(state.sessions);
   showPc(state);

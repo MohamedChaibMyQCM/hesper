@@ -39,6 +39,20 @@ button:hover,select:hover{border-color:var(--soft)}
 
 .row{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
 .row h2{margin:0}
+#device-said{color:var(--soft)}
+#device-said:empty{display:none}
+#device-said.bad{color:var(--ember)}
+.quiet{color:var(--soft);max-width:60ch}
+#waiting{display:grid;gap:16px;margin-top:20px}
+.device{display:grid;grid-template-columns:auto 1fr auto auto;gap:16px;align-items:end;padding:20px 24px}
+.device small{grid-column:1/-1}
+.device label{display:grid;gap:6px;font-size:15px;color:var(--soft)}
+.device input{font:inherit;color:var(--text);background:#1B1D2E;border:1px solid #3A3D55;border-radius:9px;min-height:44px;padding:0 14px;width:100%}
+.device .number{width:8ch;font-size:20px;letter-spacing:.2em;font-variant-numeric:tabular-nums}
+button.main{background:#ECEEF6;border-color:#ECEEF6;color:var(--night);font-weight:600}
+button:disabled{opacity:.5;cursor:default}
+#paired{list-style:none}
+#paired li{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 #no-sessions{color:var(--soft)}
 .scroll{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -55,6 +69,8 @@ pre{background:var(--panel);border-radius:16px;padding:20px 24px;margin:12px 0;f
 @media (max-width:640px){
   main{padding-top:24px;gap:44px}
   #figures{grid-template-columns:1fr 1fr}
+  .device{grid-template-columns:1fr 1fr}
+  .device label{grid-column:1/-1}
   .choice{flex-direction:column;align-items:stretch;gap:12px}
   .facts{grid-template-columns:1fr;gap:0}
   .facts dd{margin-bottom:12px}
