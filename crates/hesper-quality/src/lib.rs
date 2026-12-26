@@ -1,0 +1,416 @@
+//! Real-time bitrate control (specification 6.5).
+//!
+//! The rule: a softer picture that moves is better than a sharp picture that
+//! breaks. The controller is a pure state machine. It never reads a clock and
+//! never touches the network, so every decision can be replayed in a test.
+//!
+//! Two independent signals mean "too much":
+//! * **frames are being lost**, even if delay looks normal (a relay or mobile
+//!   network that simply drops the excess);
+//! * **delay is rising** above its usual level (a router that queues it).
+
+use std::collections::VecDeque;
+
+/// What happened on the network since the previous sample.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sample {
+    /// Time on any clock that only moves forward, in milliseconds.
+    pub at_ms: u64,
+    /// Latest round-trip time, or 0 when it is not known yet.
+    pub rtt_ms: u32,
+    pub frames_sent: u32,
+    pub frames_lost: u32,
+    /// Everything sent for video, including error-correction data.
+    pub bytes_sent: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Limits {
+    pub min_kbps: u32,
+    pub max_kbps: u32,
+    pub start_kbps: u32,
+}
+
+impl Limits {
+    /// Limits for a session where the Client allows at most `max_kbps`.
+    /// Starts carefully: a fixed high starting value is never trusted.
+    pub fn for_session(max_kbps: u32) -> Self {
+        let max_kbps = max_kbps.max(MIN_KBPS);
+        Self {
+            min_kbps: MIN_KBPS,
+            max_kbps,
+            start_kbps: max_kbps.min(START_KBPS),
+        }
+    }
+}
+
+const MIN_KBPS: u32 = 1_000;
+const START_KBPS: u32 = 6_000;
+
+/// How far back the controller looks.
+const WINDOW_MS: u64 = 500;
+/// Share of frames lost that counts as congestion.
+const LOSS_LIMIT: f64 = 0.03;
+/// Above this share the measured delivery rate is trusted more than the target.
+const HEAVY_LOSS: f64 = 0.10;
+/// Smallest cut, and the headroom left under a measured limit.
+const CUT: f64 = 0.80;
+/// Clean time needed before the first raise after a cut.
+const CALM_MS: u64 = 1_500;
+const RAISE_EVERY_MS: u64 = 500;
+/// How long a failed level is remembered as the likely limit.
+const CEILING_MEMORY_MS: u64 = 20_000;
+/// Cuts in a row that did not help: the loss is not caused by our bitrate.
+const USELESS_CUTS: u32 = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reason {
+    /// Frames were lost.
+    Loss,
+    /// Delay rose clearly above its usual level.
+    Delay,
+    /// The connection is clean and has room.
+    Room,
+    /// The route changed, so earlier measurements no longer apply.
+    Route,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Decision {
+    pub kbps: u32,
+    pub reason: Reason,
+}
+
+#[derive(Debug, Clone)]
+pub struct Controller {
+    limits: Limits,
+    target: f64,
+    window: VecDeque<Sample>,
+    /// Lowest recent delay: one minimum per 10 seconds, for one minute.
+    rtt_floor: VecDeque<(u64, u32)>,
+    high_rtt_samples: u32,
+    settle_until: u64,
+    last_trouble: u64,
+    last_raise: u64,
+    /// Level that recently failed, and when.
+    ceiling: Option<(f64, u64)>,
+    useless_cuts: u32,
+    loss_before_cut: f64,
+    ignore_loss_until: u64,
+    started: bool,
+}
+
+impl Controller {
+    pub fn new(limits: Limits) -> Self {
+        let min = limits.min_kbps.max(1);
+        let max = limits.max_kbps.max(min);
+        let limits = Limits {
+            min_kbps: min,
+            max_kbps: max,
+            start_kbps: limits.start_kbps.clamp(min, max),
+        };
+        Self {
+            target: f64::from(limits.start_kbps),
+            limits,
+            window: VecDeque::new(),
+            rtt_floor: VecDeque::new(),
+            high_rtt_samples: 0,
+            settle_until: 0,
+            last_trouble: 0,
+            last_raise: 0,
+            ceiling: None,
+            useless_cuts: 0,
+            loss_before_cut: 0.0,
+            ignore_loss_until: 0,
+            started: false,
+        }
+    }
+
+    pub fn target_kbps(&self) -> u32 {
+        self.target.round() as u32
+    }
+
+    pub fn limits(&self) -> Limits {
+        self.limits
+    }
+
+    /// The connection moved, for example from direct to relay. Old delay and
+    /// limits say nothing about the new route, so start carefully again.
+    pub fn route_changed(&mut self, at_ms: u64) -> Option<Decision> {
+        self.window.clear();
+        self.rtt_floor.clear();
+        self.high_rtt_samples = 0;
+        self.ceiling = None;
+        self.useless_cuts = 0;
+        self.ignore_loss_until = 0;
+        self.last_trouble = at_ms;
+        self.settle_until = at_ms + WINDOW_MS;
+        let careful = self.target.min(f64::from(self.limits.start_kbps));
+        self.set(careful, Reason::Route)
+    }
+
+    /// Feed one sample, ideally every 100 to 250 ms. Returns a new bitrate
+    /// only when it should change.
+    pub fn on_sample(&mut self, s: Sample) -> Option<Decision> {
+        if !self.started {
+            self.started = true;
+            self.last_trouble = s.at_ms;
+            self.last_raise = s.at_ms;
+        }
+        if self.window.back().is_some_and(|last| s.at_ms <= last.at_ms) {
+            return None; // Repeated or out of order.
+        }
+        self.window.push_back(s);
+        while self
+            .window
+            .front()
+            .is_some_and(|f| f.at_ms + WINDOW_MS <= s.at_ms)
+        {
+            self.window.pop_front();
+        }
+
+        let rtt_high = self.rtt_is_high(s);
+        let (loss, sent_kbps) = self.measure();
+
+        if s.at_ms < self.settle_until {
+            return None; // The last change has not reached the Client yet.
+        }
+
+        let losing = loss > LOSS_LIMIT && s.at_ms >= self.ignore_loss_until;
+        if losing || rtt_high {
+            return self.cut(s, loss, sent_kbps, losing);
+        }
+        if loss <= LOSS_LIMIT {
+            self.useless_cuts = 0;
+        }
+        self.maybe_raise(s.at_ms, sent_kbps)
+    }
+
+    fn measure(&self) -> (f64, f64) {
+        let (mut sent, mut lost, mut bytes) = (0u64, 0u64, 0u64);
+        for s in &self.window {
+            sent += u64::from(s.frames_sent);
+            lost += u64::from(s.frames_lost);
+            bytes += s.bytes_sent;
+        }
+        // One lost frame on a nearly still screen is not a trend.
+        let loss = if lost < 2 || sent == 0 {
+            0.0
+        } else {
+            (lost as f64 / sent as f64).min(1.0)
+        };
+        let span = match (self.window.front(), self.window.back()) {
+            (Some(a), Some(b)) if b.at_ms > a.at_ms => {
+                // The first sample covers the interval before it.
+                let n = self.window.len() as f64;
+                (b.at_ms - a.at_ms) as f64 * n / (n - 1.0)
+            }
+            _ => WINDOW_MS as f64,
+        };
+        (loss, bytes as f64 * 8.0 / span)
+    }
+
+    fn rtt_is_high(&mut self, s: Sample) -> bool {
+        if s.rtt_ms == 0 {
+            return false;
+        }
+        match self.rtt_floor.back_mut() {
+            Some((t, low)) if s.at_ms < *t + 10_000 => *low = (*low).min(s.rtt_ms),
+            _ => self.rtt_floor.push_back((s.at_ms, s.rtt_ms)),
+        }
+        while self.rtt_floor.len() > 6 {
+            self.rtt_floor.pop_front();
+        }
+        let floor = self.rtt_floor.iter().map(|(_, r)| *r).min().unwrap_or(0);
+        // At least 30 ms of queue, or half as much again on a slow route.
+        let limit = floor.saturating_add((floor / 2).max(30));
+        self.high_rtt_samples = if s.rtt_ms > limit {
+            self.high_rtt_samples + 1
+        } else {
+            0
+        };
+        // Two in a row: a single late reply is normal on Wi-Fi.
+        self.high_rtt_samples >= 2
+    }
+
+    /// How fast delay grew over the window: ms of new queue per ms.
+    fn rtt_growth(&self) -> f64 {
+        let low = self
+            .window
+            .iter()
+            .filter(|s| s.rtt_ms > 0)
+            .min_by_key(|s| (s.rtt_ms, std::cmp::Reverse(s.at_ms)));
+        match (low, self.window.back()) {
+            (Some(a), Some(b)) if b.at_ms > a.at_ms && b.rtt_ms > a.rtt_ms => {
+                f64::from(b.rtt_ms - a.rtt_ms) / (b.at_ms - a.at_ms) as f64
+            }
+            _ => 0.0,
+        }
+    }
+
+    fn cut(&mut self, s: Sample, loss: f64, sent_kbps: f64, losing: bool) -> Option<Decision> {
+        self.last_trouble = s.at_ms;
+
+        if losing {
+            // Did the previous cut change anything?
+            if self.loss_before_cut > 0.0 && loss > self.loss_before_cut * 0.7 {
+                self.useless_cuts += 1;
+            } else {
+                self.useless_cuts = 0;
+            }
+            self.loss_before_cut = loss;
+            // Light loss that ignores our cuts is a poor radio link, not a
+            // full one. Cutting further would only make the picture worse.
+            if self.useless_cuts >= USELESS_CUTS && loss < HEAVY_LOSS {
+                self.useless_cuts = 0;
+                self.loss_before_cut = 0.0;
+                self.ignore_loss_until = s.at_ms + CEILING_MEMORY_MS;
+                self.last_trouble = 0;
+                return None;
+            }
+        }
+
+        // On a still page we send far less than the target, so the target is
+        // unproven and what we really sent is the better starting point.
+        let real = if sent_kbps > 0.0 {
+            self.target.min(sent_kbps)
+        } else {
+            self.target
+        };
+        let next = if losing && loss > HEAVY_LOSS {
+            // Frames break from a few lost packets, so frame loss overstates
+            // packet loss. Never cut to less than 40% in one step.
+            (real * (1.0 - loss)).max(real * 0.4).min(real * CUT)
+        } else {
+            // A queue that grows by 40 ms every 100 ms means that 40% of what
+            // we send does not fit.
+            (real * (1.0 - self.rtt_growth())).clamp(real * 0.4, real * CUT)
+        };
+        self.ceiling = Some((real, s.at_ms));
+        self.high_rtt_samples = 0;
+        // Wait until the effect of this cut can be seen.
+        self.settle_until = s.at_ms + u64::from(s.rtt_ms.clamp(50, 400)) + 200;
+        self.window.clear();
+        self.set(next, if losing { Reason::Loss } else { Reason::Delay })
+    }
+
+    fn maybe_raise(&mut self, now: u64, sent_kbps: f64) -> Option<Decision> {
+        if now < self.last_trouble + CALM_MS || now < self.last_raise + RAISE_EVERY_MS {
+            return None;
+        }
+        // A still page proves nothing about how much would fit.
+        if sent_kbps < self.target * 0.7 {
+            return None;
+        }
+        self.last_raise = now;
+        if self
+            .ceiling
+            .is_some_and(|(_, t)| now > t + CEILING_MEMORY_MS)
+        {
+            self.ceiling = None;
+        }
+        let next = match self.ceiling {
+            // Near a level that failed: test it gently.
+            Some((bad, _)) if self.target >= bad * 0.85 => self.target * 1.015,
+            Some((bad, _)) => (self.target * 1.08).min(bad * 0.86),
+            None => self.target * 1.08,
+        };
+        self.set(next, Reason::Room)
+    }
+
+    fn set(&mut self, kbps: f64, reason: Reason) -> Option<Decision> {
+        let next = kbps.clamp(
+            f64::from(self.limits.min_kbps),
+            f64::from(self.limits.max_kbps),
+        );
+        let changed = next.round() != self.target.round();
+        self.target = next;
+        changed.then(|| Decision {
+            kbps: self.target_kbps(),
+            reason,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample(at_ms: u64, rtt_ms: u32, lost: u32, kbps: u64) -> Sample {
+        Sample {
+            at_ms,
+            rtt_ms,
+            frames_sent: 6,
+            frames_lost: lost,
+            bytes_sent: kbps * 100 / 8,
+        }
+    }
+
+    #[test]
+    fn stays_inside_its_limits() {
+        let mut c = Controller::new(Limits::for_session(12_000));
+        for i in 1..3_000u64 {
+            let lost = if i % 400 > 200 { 6 } else { 0 };
+            c.on_sample(sample(i * 100, 50, lost, u64::from(c.target_kbps())));
+            assert!((1_000..=12_000).contains(&c.target_kbps()));
+        }
+    }
+
+    #[test]
+    fn strange_limits_do_not_panic() {
+        for (min, max, start) in [(0, 0, 0), (9_000, 100, 5), (1, u32::MAX, u32::MAX)] {
+            let mut c = Controller::new(Limits {
+                min_kbps: min,
+                max_kbps: max,
+                start_kbps: start,
+            });
+            for i in 0..50 {
+                c.on_sample(sample(i, u32::MAX, u32::MAX, u64::from(u32::MAX)));
+            }
+            assert!(c.target_kbps() >= 1);
+        }
+    }
+
+    #[test]
+    fn repeated_or_old_samples_are_ignored() {
+        let mut c = Controller::new(Limits::for_session(20_000));
+        c.on_sample(sample(1_000, 40, 0, 6_000));
+        assert_eq!(c.on_sample(sample(1_000, 40, 6, 6_000)), None);
+        assert_eq!(c.on_sample(sample(400, 40, 6, 6_000)), None);
+    }
+
+    #[test]
+    fn one_lost_frame_or_one_late_reply_changes_nothing() {
+        let mut c = Controller::new(Limits::for_session(20_000));
+        for i in 1..=10 {
+            c.on_sample(sample(i * 100, 40, 0, 6_000));
+        }
+        assert_eq!(c.on_sample(sample(1_100, 40, 1, 6_000)), None);
+        assert_eq!(c.on_sample(sample(1_200, 200, 0, 6_000)), None);
+        assert_eq!(c.target_kbps(), 6_000);
+    }
+
+    #[test]
+    fn a_still_page_never_raises_the_bitrate() {
+        let mut c = Controller::new(Limits::for_session(20_000));
+        for i in 1..=600 {
+            assert_eq!(c.on_sample(sample(i * 100, 40, 0, 300)), None);
+        }
+    }
+
+    #[test]
+    fn a_new_route_starts_carefully() {
+        let mut c = Controller::new(Limits::for_session(20_000));
+        for i in 1..=300 {
+            c.on_sample(sample(i * 100, 8, 0, u64::from(c.target_kbps())));
+        }
+        assert_eq!(c.target_kbps(), 20_000);
+        let d = c.route_changed(30_100).unwrap();
+        assert_eq!((d.kbps, d.reason), (6_000, Reason::Route));
+        // The relay's higher delay is the new normal, not congestion.
+        for i in 302..=330 {
+            let d = c.on_sample(sample(i * 100, 70, 0, u64::from(c.target_kbps())));
+            assert!(d.is_none_or(|d| d.reason == Reason::Room));
+        }
+    }
+}

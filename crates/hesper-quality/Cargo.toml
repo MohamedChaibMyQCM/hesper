@@ -1,0 +1,10 @@
+[package]
+name = "hesper-quality"
+description = "Decides the video bitrate, in real time, from what the network does"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

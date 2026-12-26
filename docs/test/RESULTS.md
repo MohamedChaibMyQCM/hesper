@@ -1,0 +1,87 @@
+# Test results, 26 December 2026
+
+**Status: the first real stream worked, on home Wi-Fi.** Test 1 is partly done: about 1.5 minutes, not 5. Test 3, on mobile data, ran for 2 minutes 20 seconds: it connected, but a fixed 20 Mbps was too much. Tests 2, 4 and 5 are still to do. The open or closed choice is still open.
+
+## First stream: Legion to an Android phone, home Wi-Fi
+
+Sunshine to Moonlight, 1080p, 60 fps requested, HEVC, about 15 Mbps of video. Session from 04:05:42 to 04:07:16. The numbers are 17 readings, one every 2 seconds, from Moonlight's overlay in a 34-second screen recording.
+
+| Measure | Result |
+| --- | --- |
+| Frames lost on the network | 0.00% in every reading |
+| Network delay | 5 to 9 ms, mostly 7 |
+| PC capture and encoding, average | 6 to 14 ms, mostly 8 to 9. Highest single peak: 36.6 ms |
+| Phone decoding | 3.6 to 4.6 ms |
+| Frame rate | 57 to 60 fps in the fastest readings; 26 to 50 in others |
+
+- Network, PC and phone decoding add up to roughly 20 ms. This leaves out touch input and the phone's screen, so the delay you feel is higher.
+- Lower frame rates are at least partly normal: Sunshine sends fewer frames when little on the screen changes. This recording can't separate that from real slowdowns.
+- **The stream did not use Tailscale.** Tailscale had carried no data to the phone, so Moonlight used the local Wi-Fi. Tailscale is still untested.
+- The Intel chip encoded, not the RTX. The recorder was not running, so there are no PC load or heat figures.
+- Sunshine installed "Steam Streaming Speakers", a virtual sound device, on the PC when the stream started.
+
+## Second stream: phone on mobile data
+
+Same settings: 1080p, 60 fps, HEVC, about 15 Mbps of video, Intel encoder. Session from 04:11:29 to 04:13:49. 18 readings from a 61-second screen recording.
+
+| Measure | Mostly still screen | Video playing |
+| --- | --- | --- |
+| Frames lost on the network | 0% | Mostly 45 to 65%, highest 65% |
+| Frame rate | 42 to 60 fps | Mostly 20 to 35 fps |
+| Network delay | 62 to 68 ms | 64 to 76 ms |
+| PC capture and encoding, average | 7 to 9 ms | 6 to 22 ms |
+| Phone decoding | 4 to 5 ms | 4 to 5 ms |
+
+- Moonlight warned "Slow connection to PC, reduce your bitrate". Nothing reduced it automatically.
+- **Delay barely rose while frames were being lost.** A controller must watch loss as well as delay.
+- Home upload measured 38 to 44 Mbps just after the test, so it was probably not the limit. The relay or the mobile connection is more likely.
+- **The whole stream went through a Tailscale relay:** all 82 recorder samples. The path became direct at 04:14:05, 16 seconds after the stream ended. The phone may have been back on home Wi-Fi by then, so this does not prove that mobile data can connect directly.
+- So this test can't separate the two suspects: the relay's limit and the mobile connection's limit.
+- The PC was not working hard: CPU 13% on average, RTX unused and 57 °C at most, never slowed by heat.
+- Sunshine logged 62 failed sends in the second before the client connected, and none after. Cause unknown.
+
+**Result:** real-time adaptive bitrate became a core requirement of Hesper (specification, 6.5).
+
+## Installed
+
+Sunshine 2026.914.233613 and Tailscale 1.106.6. Both files matched their official SHA-256 and had valid signatures. Both services run.
+
+## Findings
+
+| Check | Result |
+| --- | --- |
+| Encoder Sunshine chose | **Intel Quick Sync, H.264 and HEVC.** It rejected the RTX: "Encoder [nvenc] is not supported on this GPU" |
+| Why | The screen runs on the Intel chip, and Sunshine captures and encodes on the chip that drives the screen |
+| AV1 in Sunshine now | Not available: this Intel chip can't encode it |
+| Network type | Good sign for a direct connection: UDP works, and the router keeps the same port mapping for different destinations |
+| Nearest Tailscale relay | Madrid, 29.5 ms. Paris is 42.1 ms |
+| Sunshine setup page | Password set by the owner; the page now refuses visitors without it |
+
+## Encoding the real screen, 2560 × 1600, HEVC, 30 Mbps
+
+Measured with ffmpeg, not Sunshine. Short runs on a mostly still desktop. No picture was saved.
+
+| Route | Asked for 60 fps, 15 s | Asked for 120 fps, 15 s |
+| --- | --- | --- |
+| Intel captures, copied through memory, Intel encodes | 57 fps | Not run |
+| Intel captures, copied to the RTX, RTX encodes | 58 fps | 86 fps |
+| Intel captures and encodes, no copy | **Stopped after 248 frames** | Only a 2-second run: 68 fps |
+
+- Averages include start-up time, so 60 fps looks reachable with both chips. The RTX route did not reach 120 fps this way.
+- The no-copy failure happened at the same frame, 248, in both runs that lasted long enough. The same Intel encoder ran for 15 seconds when the picture was copied first. So the fault looks tied to the no-copy route in ffmpeg, not to the Intel encoder. The exact cause is unknown, and it says nothing about Sunshine.
+
+## Sunshine over Tailscale
+
+From this PC, Sunshine answered on its Tailscale address: its four TCP ports opened and it reported itself free, with no paired client. This does not prove that another device can reach it, and no video was sent.
+
+## What it means for Hesper
+
+- The RTX can encode a screen shown by the Intel chip if the picture is copied across first. Sunshine did not do this here. Laptops with two graphics chips are common, so Hesper should handle this case itself. The specification's phase 0 should test it.
+- For the Sunshine tests, there are two fair options: test as it is now, on Intel; or switch the laptop to its RTX-only display mode, if it has one, and restart.
+
+## Still to do
+
+1. Repeat test 3 at 720p, 60 fps and 5 Mbps, to see whether the bitrate was too high for this route. If the path is direct, also repeat it at 20 Mbps, to see how much the relay cost.
+2. Test 4, `away-drop`: lose the connection for 20 seconds, then return.
+3. Test 2, `home-game`: a game with a controller.
+4. Test 5, `lock-screen`: Win + L, then try to sign in from the phone.

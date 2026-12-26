@@ -1,0 +1,9 @@
+/* EOSIA Hesper design tokens. Same colours as EOSIA, in dusk order. */
+:root{
+  --hs-night:#07080E; --hs-panel:#10111C; --hs-text:#F1F2F6; --hs-soft:#969BAD;
+  --hs-logo-light:#ECEEF6; --hs-navy:#131736; --hs-paper:#F4F3F8;
+  --hs-ember:#FB923C; --hs-rose:#F472B6; --hs-violet:#A855F7; --hs-indigo:#6366F1;
+  --hs-dusk:linear-gradient(90deg,#FB923C,#F472B6 34%,#A855F7 66%,#6366F1);
+  --hs-font:'Hanken Grotesk',system-ui,sans-serif; --hs-font-ar:'IBM Plex Sans Arabic',system-ui,sans-serif;
+  --hs-radius-button:9px; --hs-radius-panel:16px;
+}

@@ -1,0 +1,90 @@
+name: Engine
+on:
+  push:
+    paths: ['engine/**', '.github/workflows/engine.yml']
+  pull_request:
+    paths: ['engine/**', '.github/workflows/engine.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: engine-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: ucrt64
+          update: true
+          path-type: inherit
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-cppwinrt
+            mingw-w64-ucrt-x86_64-curl-winssl
+            mingw-w64-ucrt-x86_64-miniupnpc
+            mingw-w64-ucrt-x86_64-nlohmann-json
+            mingw-w64-ucrt-x86_64-onevpl
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-opus
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-qt6-static
+            mingw-w64-ucrt-x86_64-MinHook
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.x'
+      - id: python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - uses: astral-sh/setup-uv@v6
+      - name: Fetch Sunshine and apply our patches
+        run: bash engine/prepare.sh sunshine
+      - name: Python tools
+        working-directory: sunshine
+        env:
+          UV_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: uv sync --locked --no-python-downloads --no-install-project
+      - name: Build
+        working-directory: sunshine
+        env:
+          BUILD_VERSION: '0.1.0'
+          BRANCH: hesper
+          COMMIT: ${{ github.sha }}
+        run: |
+          cmake -B build -G Ninja -S . \
+            -DBUILD_DOCS=OFF \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DSUNSHINE_ASSETS_DIR=assets \
+            -DSUNSHINE_PUBLISHER_NAME="EOSIA Hesper (modified Sunshine)" \
+            -DSUNSHINE_PUBLISHER_WEBSITE="https://github.com/SunshineStream/Sunshine" \
+            -DSUNSHINE_PUBLISHER_ISSUE_URL="https://github.com/${{ github.repository }}/issues"
+          cmake --build build
+      - name: Test our link and what it touches
+        working-directory: sunshine/build/tests
+        run: ./test_sunshine.exe --gtest_filter='HesperLink*:*Nvenc*:*Stream*' --gtest_color=yes
+      - name: Package
+        working-directory: sunshine/build
+        run: |
+          cpack -G ZIP
+          cpack -G WIX
+          mkdir -p ../../out
+          find . -maxdepth 2 \( -name '*.zip' -o -name '*.msi' \) -exec cp {} ../../out/ \;
+          ls -l ../../out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hesper-engine-windows-x64
+          path: out/
+          if-no-files-found: warn

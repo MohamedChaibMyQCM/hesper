@@ -1,0 +1,319 @@
+//! Runs the controller against simulated networks, packet by packet.
+//! The targets come from section 6.5 of the specification.
+
+use hesper_quality::{Controller, Limits, Sample};
+
+const FPS: u64 = 60;
+const PACKET: u64 = 1_250; // bytes
+const FEC: f64 = 0.20; // Sunshine's default share of repair packets
+
+/// A connection with one narrow point.
+struct Net {
+    kbps: Box<dyn Fn(u64) -> f64>,
+    base_rtt: u32,
+    /// Queue before packets are dropped, in ms. Small = drops at once.
+    queue_ms: f64,
+    random_loss: f64,
+}
+
+/// Share of the bitrate the picture really needs: 1.0 = video, 0.05 = still.
+type Motion = Box<dyn Fn(u64) -> f64>;
+
+trait Policy {
+    fn kbps(&self) -> f64;
+    fn sample(&mut self, s: Sample);
+}
+struct Hesper(Controller);
+impl Policy for Hesper {
+    fn kbps(&self) -> f64 {
+        f64::from(self.0.target_kbps())
+    }
+    fn sample(&mut self, s: Sample) {
+        self.0.on_sample(s);
+    }
+}
+struct Fixed(f64);
+impl Policy for Fixed {
+    fn kbps(&self) -> f64 {
+        self.0
+    }
+    fn sample(&mut self, _: Sample) {}
+}
+/// Watches only delay: over 100 ms for 2 seconds, then 70%.
+struct DelayOnly(f64, u64);
+impl Policy for DelayOnly {
+    fn kbps(&self) -> f64 {
+        self.0
+    }
+    fn sample(&mut self, s: Sample) {
+        if s.rtt_ms <= 100 {
+            self.1 = s.at_ms;
+        } else if s.at_ms >= self.1 + 2_000 {
+            self.0 *= 0.7;
+            self.1 = s.at_ms;
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Second {
+    lost: f64,
+    kbps: f64,
+    rtt: u32,
+}
+struct Run {
+    seconds: Vec<Second>,
+    /// (time, target) every 100 ms.
+    targets: Vec<(u64, f64)>,
+}
+impl Run {
+    fn lost(&self, from: usize, to: usize) -> f64 {
+        let s = &self.seconds[from..to];
+        s.iter().map(|x| x.lost).sum::<f64>() / s.len() as f64
+    }
+    fn kbps(&self, from: usize, to: usize) -> f64 {
+        let s = &self.seconds[from..to];
+        s.iter().map(|x| x.kbps).sum::<f64>() / s.len() as f64
+    }
+    fn worst_rtt(&self, from: usize, to: usize) -> u32 {
+        self.seconds[from..to].iter().map(|x| x.rtt).max().unwrap()
+    }
+    /// Time from `at` until the target first is at or under `limit`.
+    fn time_under(&self, at: u64, limit: f64) -> u64 {
+        self.targets
+            .iter()
+            .find(|(t, k)| *t >= at && *k <= limit)
+            .map_or(u64::MAX, |(t, _)| t - at)
+    }
+}
+
+/// Small repeatable random numbers, so a failure can always be replayed.
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> f64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+fn run(net: &Net, motion: &Motion, policy: &mut dyn Policy, secs: u64) -> Run {
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut backlog = 0.0f64; // bytes waiting at the narrow point
+    let mut out = Run {
+        seconds: vec![],
+        targets: vec![],
+    };
+    // Loss reports reach the Host one round trip later.
+    let mut reports: std::collections::VecDeque<(u64, u32)> = Default::default();
+    let (mut sent, mut bytes) = (0u32, 0u64);
+    let (mut s_sent, mut s_lost, mut s_bytes, mut s_rtt) = (0u32, 0u32, 0u64, 0u32);
+
+    for ms in 0..secs * 1000 {
+        let rate = (net.kbps)(ms) / 8.0; // bytes per ms
+        backlog = (backlog - rate).max(0.0);
+
+        if ms * FPS / 1000 != (ms + 1) * FPS / 1000 {
+            // Real frames vary in size.
+            let size = policy.kbps() * 125.0 / FPS as f64 * motion(ms) * (0.85 + 0.3 * rng.next());
+            let data = ((size / PACKET as f64).ceil() as u64).max(1);
+            let repair = ((data as f64 * FEC).ceil() as u64).max(1);
+            let mut missing = 0;
+            // A frame is spread over about 12 ms, as Sunshine does.
+            for _ in 0..data + repair {
+                let room = rate * net.queue_ms.max(4.0) + rate * 12.0;
+                if backlog + PACKET as f64 > room || rng.next() < net.random_loss {
+                    missing += 1;
+                } else {
+                    backlog += PACKET as f64;
+                }
+            }
+            let queue = (backlog / rate.max(1.0)) as u64;
+            sent += 1;
+            s_sent += 1;
+            bytes += (data + repair) * PACKET;
+            s_bytes += data * PACKET;
+            if missing > repair {
+                s_lost += 1;
+                reports.push_back((ms + u64::from(net.base_rtt) + queue, 1));
+            }
+        }
+        if ms % 100 == 99 {
+            // The queue always holds part of the current frame; ignore that.
+            let queue = (backlog / rate.max(1.0) - 12.0).max(0.0);
+            let rtt = net.base_rtt + queue as u32;
+            s_rtt = s_rtt.max(rtt);
+            let mut lost = 0;
+            while reports.front().is_some_and(|(t, _)| *t <= ms) {
+                lost += reports.pop_front().unwrap().1;
+            }
+            policy.sample(Sample {
+                at_ms: ms + 1,
+                rtt_ms: rtt,
+                frames_sent: sent,
+                frames_lost: lost,
+                bytes_sent: bytes,
+            });
+            (sent, bytes) = (0, 0);
+            out.targets.push((ms + 1, policy.kbps()));
+        }
+        if ms % 1000 == 999 {
+            out.seconds.push(Second {
+                lost: f64::from(s_lost) / f64::from(s_sent.max(1)),
+                kbps: s_bytes as f64 * 8.0 / 1000.0,
+                rtt: s_rtt,
+            });
+            (s_sent, s_lost, s_bytes, s_rtt) = (0, 0, 0, 0);
+        }
+    }
+    out
+}
+
+fn hesper(max: u32) -> Hesper {
+    Hesper(Controller::new(Limits::for_session(max)))
+}
+fn video() -> Motion {
+    Box::new(|_| 1.0)
+}
+fn steady(kbps: f64, queue_ms: f64, rtt: u32) -> Net {
+    Net {
+        kbps: Box::new(move |_| kbps),
+        base_rtt: rtt,
+        queue_ms,
+        random_loss: 0.0,
+    }
+}
+/// 20 Mbps, then 10 from second 20, then 20 again from second 40.
+fn halving(queue_ms: f64) -> Net {
+    Net {
+        kbps: Box::new(|ms| {
+            if (20_000..40_000).contains(&ms) {
+                10_000.0
+            } else {
+                20_000.0
+            }
+        }),
+        base_rtt: 70,
+        queue_ms,
+        random_loss: 0.0,
+    }
+}
+
+fn show(name: &str, r: &Run) {
+    let line: Vec<String> = r
+        .seconds
+        .iter()
+        .step_by(5)
+        .map(|s| format!("{:.1}M/{:.0}%/{}ms", s.kbps / 1000.0, s.lost * 100.0, s.rtt))
+        .collect();
+    println!("{name:<28} {}", line.join("  "));
+}
+
+/// The test of 26 December 2026: a route that drops the excess while delay
+/// stays flat. Fixed and delay-only control must fail here, as they did for real.
+#[test]
+fn mobile_relay_that_drops_the_excess() {
+    let net = steady(8_000.0, 0.0, 70);
+    let fixed = run(&net, &video(), &mut Fixed(15_000.0), 60);
+    let delay = run(&net, &video(), &mut DelayOnly(15_000.0, 0), 60);
+    let ours = run(&net, &video(), &mut hesper(20_000), 60);
+    show("drop: fixed 15M", &fixed);
+    show("drop: delay only", &delay);
+    show("drop: hesper", &ours);
+    assert!(
+        fixed.lost(5, 60) > 0.40,
+        "the simulation should be as bad as the real test"
+    );
+    assert!(delay.lost(5, 60) > 0.40);
+    assert!(ours.lost(10, 60) < 0.01, "lost {}", ours.lost(10, 60));
+    assert!(
+        ours.kbps(10, 60) > 8_000.0 * 0.55,
+        "used {}",
+        ours.kbps(10, 60)
+    );
+}
+
+#[test]
+fn router_that_queues() {
+    let net = steady(8_000.0, 300.0, 40);
+    let fixed = run(&net, &video(), &mut Fixed(15_000.0), 60);
+    let ours = run(&net, &video(), &mut hesper(20_000), 60);
+    show("queue: fixed 15M", &fixed);
+    show("queue: hesper", &ours);
+    assert!(ours.lost(10, 60) < 0.01, "lost {}", ours.lost(10, 60));
+    assert!(
+        ours.worst_rtt(10, 60) < 160,
+        "rtt {}",
+        ours.worst_rtt(10, 60)
+    );
+    assert!(
+        ours.kbps(10, 60) > 8_000.0 * 0.55,
+        "used {}",
+        ours.kbps(10, 60)
+    );
+}
+
+#[test]
+fn bandwidth_halves_then_returns() {
+    for (name, queue) in [("halving, drops", 0.0), ("halving, queues", 200.0)] {
+        let r = run(&halving(queue), &video(), &mut hesper(20_000), 80);
+        show(name, &r);
+        // 10 Mbps on the wire leaves about 8.3 for the picture after repair data.
+        let t = r.time_under(20_000, 8_300.0);
+        assert!(t <= 1_000, "{name}: took {t} ms");
+        assert!(r.lost(23, 40) < 0.01, "{name}: lost {}", r.lost(23, 40));
+        let before = r.kbps(15, 20);
+        assert!(
+            r.kbps(57, 62) > before * 0.8,
+            "{name}: {} then {}",
+            before,
+            r.kbps(57, 62)
+        );
+    }
+}
+
+#[test]
+fn still_page_then_video() {
+    let motion: Motion = Box::new(|ms| if ms < 20_000 { 0.05 } else { 1.0 });
+    let r = run(&steady(8_000.0, 0.0, 70), &motion, &mut hesper(20_000), 50);
+    show("still then video", &r);
+    assert!(r.lost(0, 20) < 0.001);
+    assert!(r.lost(22, 50) < 0.01, "lost {}", r.lost(22, 50));
+}
+
+#[test]
+fn good_connection_reaches_full_quality() {
+    let r = run(
+        &steady(200_000.0, 50.0, 7),
+        &video(),
+        &mut hesper(20_000),
+        40,
+    );
+    show("home wi-fi", &r);
+    assert!(r.kbps(20, 40) > 19_000.0, "used {}", r.kbps(20, 40));
+    assert!(r.lost(0, 40) < 0.001);
+}
+
+/// A weak radio link loses packets whatever we send. The picture must not be
+/// pushed down to the minimum for nothing.
+#[test]
+fn weak_radio_link_is_not_congestion() {
+    let mut net = steady(100_000.0, 50.0, 20);
+    net.random_loss = 0.04;
+    let r = run(&net, &video(), &mut hesper(20_000), 90);
+    show("4% random loss", &r);
+    assert!(r.kbps(30, 90) > 5_000.0, "used {}", r.kbps(30, 90));
+}
+
+#[test]
+fn very_poor_connection_stays_usable() {
+    let r = run(
+        &steady(2_500.0, 100.0, 120),
+        &video(),
+        &mut hesper(20_000),
+        60,
+    );
+    show("2.5 Mbps", &r);
+    assert!(r.lost(15, 60) < 0.02, "lost {}", r.lost(15, 60));
+}
