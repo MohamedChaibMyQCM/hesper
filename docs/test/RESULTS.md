@@ -381,3 +381,36 @@ The RTX and Intel encoders were not used here.
 | Some shortcuts led to a picture, not a program | They are not offered |
 
 After the changes: 160 Rust tests pass. The Windows engine passes 1055 tests, and the same 3 as before fail, because they need an active screen. The pairing and apps test passes. A real stream from our engine on the Linux test PC still starts and adapts. **Not tried:** the installer as administrator, the driver with its new settings folder, and the race in the engine itself.
+
+## Controllers, a wrong delay and Arabic apps, 26 December 2026, 14:00
+
+**Controllers.** No real controller was used. Our test program pressed the buttons as an app does.
+
+| Test | Result |
+| --- | --- |
+| Real stream to the Linux test PC, 4 runs, with a weak period | All 11 buttons, the arrows, both sticks and both triggers arrived right, 30 rounds, none lost, even while about 70% of the frames were missing. Rumble came back |
+| The Windows engine's own code with the real ViGEmBus driver, no stream | Windows' game interface saw every button, stick and trigger of an Xbox controller, its rumble, and that it was unplugged. A PlayStation 4 controller was recognised, with the right buttons |
+
+**A wrong delay.** One of these runs fell from 15 to 0.5 Mbps on a good connection. There were two faults, and both are fixed:
+
+- The engine almost never measured the delay again during a stream, so the Host took one old, high number for new evidence, again and again. It now measures ten times a second, and the Host wants a second look before it reacts.
+- The network library sometimes counts a late second answer to a much older question. A trace showed delays of 1,857 and 1,936 ms, 100 ms after normal ones. Now no answer can count as older than its question. Before this, 4 of 5 traced runs had such a number. In 7 runs after it there was none, and the bitrate never fell while the connection was good.
+
+The tests also got a router that keeps data waiting instead of dropping it, as many home routers do. The connection falls to 5 Mbps and returns. "Before" is one run, "after" is 2 or 3 runs with the final version:
+
+| | Before, 400 ms waiting | After, 400 ms | After, 150 ms | After, dropped at once |
+| --- | --- | --- | --- | --- |
+| Lowest bitrate chosen | 0.5 Mbps | 1.7 to 1.9 Mbps | 2.4 to 2.7 Mbps | 1.8 to 2.4 Mbps |
+| Pictures a second while slow | 20.5 | 27.6 to 28.8 | 27.5 to 28.3 | 26.9 |
+| Missing frames while slow, after the first 3 s | 3.7% | 0% | 0 to 1.8% | 4.5 to 5.5% |
+| Pictures a second in the 30 s after | 17.8 | 39.4 to 43.5 | 45.1 to 49.9 | 33.5 to 45.9 |
+
+**Still weak:** in the first 3 seconds after a sudden drop, 46 to 67% of the frames are missing.
+
+**The first stream from the Windows engine.** The laptop's screen was on, so this PC streamed its own screen to itself: 1080p at 60 pictures a second, encoded by the Intel chip in HEVC, with a moving picture in one corner. While the connection was good, 60.0 pictures a second arrived and none was missing. In the first 3 seconds after the drop to 5 Mbps 44% were missing, then 8%. The picture went to 720 and 540 lines and back to 1080 without a restart. The PC was in use during the second half and its screen was mostly still, so the numbers after that say little. A full-screen run on an unused PC is still to do.
+
+**Arabic apps.** Both apps were run in Arabic and looked at: start page, settings, adding a PC, and on the phone also the help and a stream. Found and fixed: Windows settings on the wrong side and half empty, texts touching the edge of their boxes, a back arrow pointing the wrong way, and one help text starting on the wrong side. An Arabic keyboard types Arabic digits, which the apps refused in an address; they now accept them, tried on the phone only. The tray menu has a test, but was not looked at, because this Windows is in English. No native reader has checked the Arabic.
+
+**The Arabic phone app also streamed** from the Linux test PC, through 1.5 Mbps: the notice was in Arabic, the picture was not mirrored, it shrank to 640 x 360, and was full again about 25 seconds after the connection returned.
+
+After the changes: 164 Rust tests pass. With the screen on, the Windows engine passes all 1063 tests, also the 3 that failed until now. The pairing and apps test passes, and all patches rebuild the same source. **Not tried:** a real controller, a controller through a stream to Windows, a PlayStation 5 controller, and a real phone.

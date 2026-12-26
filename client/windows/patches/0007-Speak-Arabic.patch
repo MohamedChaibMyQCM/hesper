@@ -1,0 +1,1290 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EOSIA Hesper <hesper@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 12:46:47 +0100
+Subject: [PATCH] Speak Arabic
+
+Every text, with the pages mirrored. An address can be typed with Arabic
+digits. Also two missing French texts and Hesper's name in the commands.
+---
+ app/app.pro                           |    3 +-
+ app/backend/computermanager.cpp       |   10 +
+ app/cli/listapps.cpp                  |    2 +-
+ app/cli/quitstream.cpp                |    2 +-
+ app/cli/startstream.cpp               |    2 +-
+ app/gui/AutoResizingComboBox.qml      |   10 +
+ app/gui/SettingsView.qml              |    5 +
+ app/gui/main.qml                      |   11 +
+ app/languages/qml_ar.ts               | 1044 +++++++++++++++++++++++++
+ app/languages/qml_fr.ts               |    8 +
+ app/resources.qrc                     |    2 +
+ app/settings/streamingpreferences.cpp |    2 +
+ app/settings/streamingpreferences.h   |    1 +
+ 13 files changed, 1098 insertions(+), 4 deletions(-)
+ create mode 100644 app/languages/qml_ar.ts
+
+diff --git a/app/app.pro b/app/app.pro
+index e2b52a1..1b73dc1 100644
+--- a/app/app.pro
++++ b/app/app.pro
+@@ -483,7 +483,8 @@ TRANSLATIONS += \
+     languages/qml_et.ts \
+     languages/qml_bg.ts \
+     languages/qml_eo.ts \
+-    languages/qml_ta.ts
++    languages/qml_ta.ts \
++    languages/qml_ar.ts
+ 
+ # Additional import path used to resolve QML modules in Qt Creator's code model
+ QML_IMPORT_PATH =
+diff --git a/app/backend/computermanager.cpp b/app/backend/computermanager.cpp
+index a8ac09c..8431838 100644
+--- a/app/backend/computermanager.cpp
++++ b/app/backend/computermanager.cpp
+@@ -725,6 +725,16 @@ void ComputerManager::stopPollingAsync()
+ 
+ void ComputerManager::addNewHostManually(QString address)
+ {
++    // An Arabic keyboard can type other digits and another point than an address needs
++    for (QChar& c : address) {
++        if (c.isDigit()) {
++            c = QChar('0' + c.digitValue());
++        }
++        else if (c.unicode() == 0x066B) {
++            c = QChar('.');
++        }
++    }
++
+     QUrl url = QUrl::fromUserInput("moonlight://" + address);
+     if (url.isValid() && !url.host().isEmpty() && url.scheme() == "moonlight") {
+         // If there wasn't a port specified, use the default
+diff --git a/app/cli/listapps.cpp b/app/cli/listapps.cpp
+index c2d2bd1..b6833b9 100644
+--- a/app/cli/listapps.cpp
++++ b/app/cli/listapps.cpp
+@@ -106,7 +106,7 @@ public:
+                 } else {
+                     m_State = StateFailure;
+                     fprintf(stderr, "%s\n", qPrintable(QObject::tr("Computer %1 has not been paired. "
+-                                            "Please open Moonlight to pair before retrieving games list.")
++                                            "Please open Hesper to pair before retrieving games list.")
+                                             .arg(event.computer->name)));
+ 
+                     QCoreApplication::exit(-1);
+diff --git a/app/cli/quitstream.cpp b/app/cli/quitstream.cpp
+index 0083865..cc9d08c 100644
+--- a/app/cli/quitstream.cpp
++++ b/app/cli/quitstream.cpp
+@@ -86,7 +86,7 @@ public:
+                 } else {
+                     m_State = StateFailure;
+                     QString msg = QObject::tr("Computer %1 has not been paired. "
+-                                              "Please open Moonlight to pair before streaming.")
++                                              "Please open Hesper to pair before streaming.")
+                             .arg(event.computer->name);
+                     emit q->failed(msg);
+                 }
+diff --git a/app/cli/startstream.cpp b/app/cli/startstream.cpp
+index 5f79b55..1a48cb3 100644
+--- a/app/cli/startstream.cpp
++++ b/app/cli/startstream.cpp
+@@ -87,7 +87,7 @@ public:
+                 } else {
+                     m_State = StateFailure;
+                     QString msg = QObject::tr("Computer %1 has not been paired. "
+-                                              "Please open Moonlight to pair before streaming.")
++                                              "Please open Hesper to pair before streaming.")
+                             .arg(event.computer->name);
+                     emit q->failed(msg);
+                 }
+diff --git a/app/gui/AutoResizingComboBox.qml b/app/gui/AutoResizingComboBox.qml
+index 1e39cc5..02b977b 100644
+--- a/app/gui/AutoResizingComboBox.qml
++++ b/app/gui/AutoResizingComboBox.qml
+@@ -6,10 +6,20 @@ import SystemProperties 1.0
+ 
+ // https://stackoverflow.com/questions/45029968/how-do-i-set-the-combobox-width-to-fit-the-largest-item
+ ComboBox {
++    id: comboBox
+     property int textWidth
+     property int desiredWidth : leftPadding + textWidth + indicator.width + rightPadding
+     property int maximumWidth : parent.width
+ 
++    // A Column doesn't move its items when the page is mirrored, but anchors do
++    anchors.left: parent instanceof Column ? parent.left : undefined
++
++    // The Material style only keeps the text away from the left edge
++    Binding on rightPadding {
++        when: comboBox.mirrored
++        value: 16
++    }
++
+     implicitWidth: desiredWidth < maximumWidth ? desiredWidth : maximumWidth
+ 
+     TextMetrics {
+diff --git a/app/gui/SettingsView.qml b/app/gui/SettingsView.qml
+index 82da66e..a491fa4 100644
+--- a/app/gui/SettingsView.qml
++++ b/app/gui/SettingsView.qml
+@@ -96,6 +96,7 @@ Flickable {
+     Column {
+         padding: 10
+         id: settingsColumn1
++        x: LayoutMirroring.enabled ? settingsColumn2.width : 0
+         width: settingsPage.width / 2
+         spacing: 15
+ 
+@@ -1191,6 +1192,10 @@ Flickable {
+                             text: "தமிழ்" // Tamil
+                             val: StreamingPreferences.LANG_TA
+                         }
++                        ListElement {
++                            text: "العربية" // Arabic
++                            val: StreamingPreferences.LANG_AR
++                        }
+                     }
+                     // ::onActivated must be used, as it only listens for when the index is changed by a human
+                     onActivated : {
+diff --git a/app/gui/main.qml b/app/gui/main.qml
+index 498dfcf..98858ed 100644
+--- a/app/gui/main.qml
++++ b/app/gui/main.qml
+@@ -21,6 +21,10 @@ ApplicationWindow {
+     width: 1280
+     height: 600
+ 
++    // Asked again after a change of language, like every other text
++    LayoutMirroring.enabled: qsTr("LTR", "Not shown. Translate as RTL if the language is written from right to left") === "RTL"
++    LayoutMirroring.childrenInherit: true
++
+     // This function runs prior to creation of the initial StackView item
+     function doEarlyInit() {
+         // Override the background color to Material 2 colors for Qt 6.5+
+@@ -256,11 +260,18 @@ ApplicationWindow {
+             anchors.fill: parent
+ 
+             NavigableToolButton {
++                id: backButton
+                 // Only make the button visible if the user has navigated somewhere.
+                 visible: stackView.depth > 1
+ 
+                 iconSource: "qrc:/res/arrow_left.svg"
+ 
++                // Back points the other way when the page is mirrored
++                transform: Scale {
++                    origin.x: backButton.width / 2
++                    xScale: backButton.mirrored ? -1 : 1
++                }
++
+                 onClicked: goBack()
+ 
+                 Keys.onDownPressed: {
+diff --git a/app/languages/qml_ar.ts b/app/languages/qml_ar.ts
+new file mode 100644
+index 0000000..393837f
+--- /dev/null
++++ b/app/languages/qml_ar.ts
+@@ -0,0 +1,1044 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!DOCTYPE TS>
++<TS version="2.1" language="ar">
++<context>
++    <name>AppView</name>
++    <message>
++        <source>Resume Game</source>
++        <translation>متابعة اللعبة</translation>
++    </message>
++    <message>
++        <source>Quit Game</source>
++        <translation>إنهاء اللعبة</translation>
++    </message>
++    <message>
++        <source>Launch Game</source>
++        <translation>بدء اللعبة</translation>
++    </message>
++    <message>
++        <source>Direct Launch</source>
++        <translation>بدء مباشر</translation>
++    </message>
++    <message>
++        <source>Launch this app immediately when the host is selected, bypassing the app selection grid.</source>
++        <translation>يبدأ هذا التطبيق فور اختيار الحاسوب، دون المرور بقائمة التطبيقات.</translation>
++    </message>
++    <message>
++        <source>Hide Game</source>
++        <translation>إخفاء اللعبة</translation>
++    </message>
++    <message>
++        <source>Hide this game from the app grid. To access hidden games, right-click on the host and choose %1.</source>
++        <translation>إخفاء هذه اللعبة من القائمة. لرؤية الألعاب المخفية، انقر بالزر الأيمن على الحاسوب واختر %1.</translation>
++    </message>
++    <message>
++        <source>View All Apps</source>
++        <translation>عرض كل التطبيقات</translation>
++    </message>
++    <message>
++        <source>This computer doesn&apos;t seem to have any applications or some applications are hidden</source>
++        <translation>لا توجد تطبيقات على هذا الحاسوب، أو أن بعضها مخفي</translation>
++    </message>
++    <message>
++        <source>Are you sure you want to quit %1? Any unsaved progress will be lost.</source>
++        <translation>هل تريد إنهاء %1؟ سيضيع كل ما لم يُحفظ.</translation>
++    </message>
++</context>
++<context>
++    <name>CliPair</name>
++    <message>
++        <source>Establishing connection to PC...</source>
++        <translation>يجري الاتصال بالحاسوب…</translation>
++    </message>
++    <message>
++        <source>Pairing... Please enter &apos;%1&apos; on %2.</source>
++        <translation>يجري الاقتران… اكتب &apos;%1&apos; على %2.</translation>
++    </message>
++    <message>
++        <source>Pairing completed successfully</source>
++        <translation>تم الاقتران</translation>
++    </message>
++</context>
++<context>
++    <name>CliQuitStreamSegue</name>
++    <message>
++        <source>Establishing connection to PC...</source>
++        <translation>يجري الاتصال بالحاسوب…</translation>
++    </message>
++    <message>
++        <source>Quitting app...</source>
++        <translation>يجري إنهاء التطبيق…</translation>
++    </message>
++</context>
++<context>
++    <name>CliStartStreamSegue</name>
++    <message>
++        <source>Establishing connection to PC...</source>
++        <translation>يجري الاتصال بالحاسوب…</translation>
++    </message>
++    <message>
++        <source>Loading app list...</source>
++        <translation>يجري تحميل قائمة التطبيقات…</translation>
++    </message>
++    <message>
++        <source>Are you sure you want to quit %1? Any unsaved progress will be lost.</source>
++        <translation>هل تريد إنهاء %1؟ سيضيع كل ما لم يُحفظ.</translation>
++    </message>
++</context>
++<context>
++    <name>ComputerModel</name>
++    <message>
++        <source>Online</source>
++        <translation>متصل</translation>
++    </message>
++    <message>
++        <source>Offline</source>
++        <translation>غير متصل</translation>
++    </message>
++    <message>
++        <source>Unknown</source>
++        <translation>غير معروف</translation>
++    </message>
++    <message>
++        <source>Paired</source>
++        <translation>مقترن</translation>
++    </message>
++    <message>
++        <source>Unpaired</source>
++        <translation>غير مقترن</translation>
++    </message>
++    <message>
++        <source>Name: %1</source>
++        <translation>الاسم: %1</translation>
++    </message>
++    <message>
++        <source>Status: %1</source>
++        <translation>الحالة: %1</translation>
++    </message>
++    <message>
++        <source>Active Address: %1</source>
++        <translation>العنوان المستخدم: %1</translation>
++    </message>
++    <message>
++        <source>UUID: %1</source>
++        <translation>UUID: %1</translation>
++    </message>
++    <message>
++        <source>Local Address: %1</source>
++        <translation>العنوان المحلي: %1</translation>
++    </message>
++    <message>
++        <source>Remote Address: %1</source>
++        <translation>العنوان البعيد: %1</translation>
++    </message>
++    <message>
++        <source>IPv6 Address: %1</source>
++        <translation>عنوان IPv6: %1</translation>
++    </message>
++    <message>
++        <source>Manual Address: %1</source>
++        <translation>العنوان المكتوب يدويًا: %1</translation>
++    </message>
++    <message>
++        <source>MAC Address: %1</source>
++        <translation>عنوان MAC: %1</translation>
++    </message>
++    <message>
++        <source>Pair State: %1</source>
++        <translation>الاقتران: %1</translation>
++    </message>
++    <message>
++        <source>Running Game ID: %1</source>
++        <translation>معرّف اللعبة المفتوحة: %1</translation>
++    </message>
++    <message>
++        <source>HTTPS Port: %1</source>
++        <translation>منفذ HTTPS: %1</translation>
++    </message>
++</context>
++<context>
++    <name>GamepadMapper</name>
++    <message>
++        <source>Gamepad Mapping</source>
++        <translation>تعيين أزرار يد التحكم</translation>
++    </message>
++</context>
++<context>
++    <name>NvHTTP</name>
++    <message>
++        <source>Missing audio capture device. Reinstalling GeForce Experience should resolve this error.</source>
++        <translation>جهاز التقاط الصوت غير موجود. إعادة تثبيت GeForce Experience تحل هذه المشكلة عادةً.</translation>
++    </message>
++</context>
++<context>
++    <name>PcView</name>
++    <message>
++        <source>Computers</source>
++        <translation>الحواسيب</translation>
++    </message>
++    <message>
++        <source>Unable to connect to the specified PC.</source>
++        <translation>تعذّر الاتصال بهذا الحاسوب.</translation>
++    </message>
++    <message>
++        <source>This PC&apos;s Internet connection is blocking Hesper. Streaming over the Internet may not work while connected to this network.</source>
++        <translation>اتصال هذا الحاسوب بالإنترنت يمنع Hesper. قد لا يعمل البث عبر الإنترنت على هذه الشبكة.</translation>
++    </message>
++    <message>
++        <source>Click the Help button for possible solutions.</source>
++        <translation>انقر على زر المساعدة لرؤية الحلول الممكنة.</translation>
++    </message>
++    <message>
++        <source>Searching for compatible hosts on your local network...</source>
++        <translation>يجري البحث عن حاسوبك على هذه الشبكة…</translation>
++    </message>
++    <message>
++        <source>Automatic PC discovery is disabled. Add your PC manually.</source>
++        <translation>البحث التلقائي عن الحواسيب متوقف. أضف حاسوبك يدويًا.</translation>
++    </message>
++    <message>
++        <source>PC Status: %1</source>
++        <translation>حالة الحاسوب: %1</translation>
++    </message>
++    <message>
++        <source>Online</source>
++        <translation>متصل</translation>
++    </message>
++    <message>
++        <source>Offline</source>
++        <translation>غير متصل</translation>
++    </message>
++    <message>
++        <source>View All Apps</source>
++        <translation>عرض كل التطبيقات</translation>
++    </message>
++    <message>
++        <source>Wake PC</source>
++        <translation>إيقاظ الحاسوب</translation>
++    </message>
++    <message>
++        <source>Rename PC</source>
++        <translation>إعادة تسمية الحاسوب</translation>
++    </message>
++    <message>
++        <source>Delete PC</source>
++        <translation>حذف الحاسوب</translation>
++    </message>
++    <message>
++        <source>View Details</source>
++        <translation>عرض التفاصيل</translation>
++    </message>
++    <message>
++        <source>The version of GeForce Experience on %1 is not supported by this build of Hesper. You must update Hesper to stream from %1.</source>
++        <translation>لا تدعم هذه النسخة من Hesper إصدار GeForce Experience الموجود على %1. حدّث Hesper للبث من %1.</translation>
++    </message>
++    <message>
++        <source>On your PC, open Hesper from the icon next to the clock, then type %1 there. This window closes by itself.</source>
++        <translation>على حاسوبك، افتح Hesper من الأيقونة بجانب الساعة، ثم اكتب %1 هناك. تُغلق هذه النافذة وحدها.</translation>
++    </message>
++    <message>
++        <source>If that PC has plain Sunshine, use the PIN page of Sunshine.</source>
++        <translation>إن كان على ذلك الحاسوب Sunshine العادي، فاستخدم صفحة PIN في Sunshine.</translation>
++    </message>
++    <message>
++        <source>Are you sure you want to remove &apos;%1&apos;?</source>
++        <translation>هل تريد إزالة &apos;%1&apos;؟</translation>
++    </message>
++    <message>
++        <source>Enter the new name for this PC:</source>
++        <translation>اكتب الاسم الجديد لهذا الحاسوب:</translation>
++    </message>
++</context>
++<context>
++    <name>PendingPairingTask</name>
++    <message>
++        <source>The PIN from the PC didn&apos;t match. Please try again.</source>
++        <translation>الرقم غير مطابق. حاول مرة أخرى.</translation>
++    </message>
++    <message>
++        <source>You cannot pair while a previous session is still running on the host PC. Quit any running games or reboot the host PC, then try pairing again.</source>
++        <translation>لا يمكن الاقتران وهناك جلسة سابقة مفتوحة على الحاسوب. أغلق الألعاب المفتوحة أو أعد تشغيل الحاسوب، ثم حاول مرة أخرى.</translation>
++    </message>
++    <message>
++        <source>Pairing failed. Please try again.</source>
++        <translation>تعذّر الاقتران. حاول مرة أخرى.</translation>
++    </message>
++    <message>
++        <source>Another pairing attempt is already in progress.</source>
++        <translation>توجد محاولة اقتران أخرى جارية.</translation>
++    </message>
++    <message>
++        <source>GeForce Experience returned error: %1</source>
++        <translation>أعاد GeForce Experience الخطأ: %1</translation>
++    </message>
++</context>
++<context>
++    <name>PendingQuitTask</name>
++    <message>
++        <source>The running game wasn&apos;t started by this PC. You must quit the game on the host PC manually or use the device that originally started the game.</source>
++        <translation>لم تبدأ اللعبة المفتوحة من هذا الجهاز. أغلقها على الحاسوب نفسه، أو من الجهاز الذي بدأها.</translation>
++    </message>
++</context>
++<context>
++    <name>QObject</name>
++    <message>
++        <source>Computer %1 has not been paired. Please open Hesper to pair before retrieving games list.</source>
++        <translation>الحاسوب %1 غير مقترن. افتح Hesper للاقتران قبل جلب قائمة الألعاب.</translation>
++    </message>
++    <message>
++        <source>%1 is already paired</source>
++        <translation>%1 مقترن بالفعل</translation>
++    </message>
++    <message>
++        <source>Failed to connect to %1</source>
++        <translation>تعذّر الاتصال بـ %1</translation>
++    </message>
++    <message>
++        <source>Computer %1 has not been paired. Please open Hesper to pair before streaming.</source>
++        <translation>الحاسوب %1 غير مقترن. افتح Hesper للاقتران قبل البث.</translation>
++    </message>
++    <message>
++        <source>Quitting app failed, reason: %1</source>
++        <translation>تعذّر إنهاء التطبيق، السبب: %1</translation>
++    </message>
++    <message>
++        <source>Failed to find application %1</source>
++        <translation>لم يُعثر على التطبيق %1</translation>
++    </message>
++</context>
++<context>
++    <name>QPlatformTheme</name>
++    <message>
++        <source>&amp;Yes</source>
++        <translation>&amp;نعم</translation>
++    </message>
++    <message>
++        <source>&amp;No</source>
++        <translation>&amp;لا</translation>
++    </message>
++    <message>
++        <source>OK</source>
++        <translation>موافق</translation>
++    </message>
++    <message>
++        <source>Help</source>
++        <translation>المساعدة</translation>
++    </message>
++    <message>
++        <source>Cancel</source>
++        <translation>إلغاء</translation>
++    </message>
++</context>
++<context>
++    <name>QuitSegue</name>
++    <message>
++        <source>Quitting %1...</source>
++        <translation>يجري إنهاء %1…</translation>
++    </message>
++</context>
++<context>
++    <name>Session</name>
++    <message>
++        <source>No video received from host.</source>
++        <translation>لم يصل أي فيديو من الحاسوب.</translation>
++    </message>
++    <message>
++        <source>Check your firewall and port forwarding rules for port(s): %1</source>
++        <translation>تحقق من جدار الحماية وإعادة توجيه المنافذ: %1</translation>
++    </message>
++    <message>
++        <source>Your network connection isn&apos;t performing well. Reduce your video bitrate setting or try a faster connection.</source>
++        <translation>اتصالك ضعيف. اخفض معدل بت الفيديو في الإعدادات أو جرّب اتصالًا أسرع.</translation>
++    </message>
++    <message>
++        <source>Something went wrong on your host PC when starting the stream.</source>
++        <translation>حدث خطأ على حاسوبك عند بدء البث.</translation>
++    </message>
++    <message>
++        <source>Make sure you don&apos;t have any DRM-protected content open on your host PC. You can also try restarting your host PC.</source>
++        <translation>تأكد من عدم وجود محتوى محمي بحقوق رقمية (DRM) مفتوح على الحاسوب. يمكنك أيضًا إعادة تشغيل الحاسوب.</translation>
++    </message>
++    <message>
++        <source>The host PC reported a fatal video encoding error.</source>
++        <translation>أبلغ الحاسوب عن خطأ في ترميز الفيديو.</translation>
++    </message>
++    <message>
++        <source>Try disabling HDR mode, changing the streaming resolution, or changing your host PC&apos;s display resolution.</source>
++        <translation>جرّب إيقاف HDR، أو تغيير دقة البث، أو تغيير دقة شاشة الحاسوب.</translation>
++    </message>
++    <message>
++        <source>Connection terminated</source>
++        <translation>انقطع الاتصال</translation>
++    </message>
++    <message>
++        <source>Error code: %1</source>
++        <translation>رمز الخطأ: %1</translation>
++    </message>
++    <message>
++        <source>The version of GeForce Experience on %1 is not supported by this build of Hesper. You must update Hesper to stream from %1.</source>
++        <translation>لا تدعم هذه النسخة من Hesper إصدار GeForce Experience الموجود على %1. حدّث Hesper للبث من %1.</translation>
++    </message>
++    <message>
++        <source>Your selection to enable remote desktop mouse mode may cause problems in games.</source>
++        <translation>قد يسبب وضع الفأرة لسطح المكتب البعيد مشكلات في الألعاب.</translation>
++    </message>
++    <message>
++        <source>Your settings selection to force software decoding may cause poor streaming performance.</source>
++        <translation>قد يُضعف فك الترميز بالبرنامج، الذي اخترته في الإعدادات، أداء البث.</translation>
++    </message>
++    <message>
++        <source>Your host software or GPU doesn&apos;t support encoding AV1.</source>
++        <translation>لا يدعم برنامج الحاسوب أو بطاقته الرسومية ترميز AV1.</translation>
++    </message>
++    <message>
++        <source>Using software decoding due to your selection to force AV1 without GPU support. This may cause poor streaming performance.</source>
++        <translation>يُستخدم فك الترميز بالبرنامج لأنك فرضت AV1 دون دعم البطاقة الرسومية. قد يُضعف ذلك أداء البث.</translation>
++    </message>
++    <message>
++        <source>Your host PC doesn&apos;t support encoding HEVC.</source>
++        <translation>لا يدعم الحاسوب ترميز HEVC.</translation>
++    </message>
++    <message>
++        <source>Using software decoding due to your selection to force HEVC without GPU support. This may cause poor streaming performance.</source>
++        <translation>يُستخدم فك الترميز بالبرنامج لأنك فرضت HEVC دون دعم البطاقة الرسومية. قد يُضعف ذلك أداء البث.</translation>
++    </message>
++    <message>
++        <source>Using software decoding due to your selection to force H.264 without GPU support. This may cause poor streaming performance.</source>
++        <translation>يُستخدم فك الترميز بالبرنامج لأنك فرضت H.264 دون دعم البطاقة الرسومية. قد يُضعف ذلك أداء البث.</translation>
++    </message>
++    <message>
++        <source>Your host PC and client PC don&apos;t support the same video codecs. This may cause poor streaming performance.</source>
++        <translation>لا يدعم الحاسوب وهذا الجهاز ترميزًا مشتركًا. قد يُضعف ذلك أداء البث.</translation>
++    </message>
++    <message>
++        <source>Your client GPU doesn&apos;t support H.264 decoding. This may cause poor streaming performance.</source>
++        <translation>لا تدعم بطاقة هذا الجهاز الرسومية فك ترميز H.264. قد يُضعف ذلك أداء البث.</translation>
++    </message>
++    <message>
++        <source>HDR is not supported using the H.264 codec.</source>
++        <translation>لا يدعم ترميز H.264 تقنية HDR.</translation>
++    </message>
++    <message>
++        <source>This PC&apos;s GPU doesn&apos;t support 10-bit HEVC or AV1 decoding for HDR streaming.</source>
++        <translation>لا تدعم بطاقة هذا الجهاز الرسومية فك ترميز HEVC أو AV1 بعمق 10 بت لبث HDR.</translation>
++    </message>
++    <message>
++        <source>Your host PC doesn&apos;t support HDR streaming.</source>
++        <translation>لا يدعم الحاسوب بث HDR.</translation>
++    </message>
++    <message>
++        <source>This PC&apos;s GPU doesn&apos;t support AV1 Main10 decoding for HDR streaming.</source>
++        <translation>لا تدعم بطاقة هذا الجهاز الرسومية فك ترميز AV1 Main10 لبث HDR.</translation>
++    </message>
++    <message>
++        <source>Using software decoding due to your selection to force HDR without GPU support. This may cause poor streaming performance.</source>
++        <translation>يُستخدم فك الترميز بالبرنامج لأنك فرضت HDR دون دعم البطاقة الرسومية. قد يُضعف ذلك أداء البث.</translation>
++    </message>
++    <message>
++        <source>This PC&apos;s GPU doesn&apos;t support HEVC Main10 decoding for HDR streaming.</source>
++        <translation>لا تدعم بطاقة هذا الجهاز الرسومية فك ترميز HEVC Main10 لبث HDR.</translation>
++    </message>
++    <message>
++        <source>Your host PC and client PC don&apos;t support the same HDR video codecs.</source>
++        <translation>لا يدعم الحاسوب وهذا الجهاز ترميز HDR مشتركًا.</translation>
++    </message>
++    <message>
++        <source>Your host PC doesn&apos;t support YUV 4:4:4 streaming.</source>
++        <translation>لا يدعم الحاسوب بث YUV 4:4:4.</translation>
++    </message>
++    <message>
++        <source>Your host PC doesn&apos;t support YUV 4:4:4 streaming for selected video codec.</source>
++        <translation>لا يدعم الحاسوب بث YUV 4:4:4 مع الترميز المختار.</translation>
++    </message>
++    <message>
++        <source>Using software decoding due to your selection to force YUV 4:4:4 without GPU support. This may cause poor streaming performance.</source>
++        <translation>يُستخدم فك الترميز بالبرنامج لأنك فرضت YUV 4:4:4 دون دعم البطاقة الرسومية. قد يُضعف ذلك أداء البث.</translation>
++    </message>
++    <message>
++        <source>This PC&apos;s GPU doesn&apos;t support YUV 4:4:4 decoding for selected video codec.</source>
++        <translation>لا تدعم بطاقة هذا الجهاز الرسومية فك ترميز YUV 4:4:4 مع الترميز المختار.</translation>
++    </message>
++    <message>
++        <source>GeForce Experience 3.0 or higher is required for 4K streaming.</source>
++        <translation>يتطلب بث 4K الإصدار 3.0 من GeForce Experience أو أحدث.</translation>
++    </message>
++    <message>
++        <source>Your selected surround sound setting is not supported by the current audio device.</source>
++        <translation>لا يدعم جهاز الصوت الحالي الصوت المحيطي الذي اخترته.</translation>
++    </message>
++    <message>
++        <source>Failed to open audio device. Audio will be unavailable during this session.</source>
++        <translation>تعذّر فتح جهاز الصوت. لن يتوفر الصوت في هذه الجلسة.</translation>
++    </message>
++    <message>
++        <source>An attached gamepad has no mapping and won&apos;t be usable. Visit the Hesper help to resolve this.</source>
++        <translation>توجد يد تحكم موصولة دون تعيين لأزرارها، ولن تعمل. راجع مساعدة Hesper لحل ذلك.</translation>
++    </message>
++    <message>
++        <source>Your host PC&apos;s GPU doesn&apos;t support streaming video resolutions over 4K.</source>
++        <translation>لا تدعم بطاقة الحاسوب الرسومية بث دقة أعلى من 4K.</translation>
++    </message>
++    <message>
++        <source>Video resolutions over 4K are not supported by the H.264 codec.</source>
++        <translation>لا يدعم ترميز H.264 دقة أعلى من 4K.</translation>
++    </message>
++    <message>
++        <source>Your selection to force hardware decoding cannot be satisfied due to missing hardware decoding support on this PC&apos;s GPU.</source>
++        <translation>لا يمكن فرض فك الترميز بالعتاد لأن بطاقة هذا الجهاز الرسومية لا تدعمه.</translation>
++    </message>
++    <message>
++        <source>Your codec selection and force hardware decoding setting are not compatible. This PC&apos;s GPU lacks support for decoding your chosen codec.</source>
++        <translation>لا يتوافق الترميز المختار مع فرض فك الترميز بالعتاد. بطاقة هذا الجهاز الرسومية لا تدعم فك هذا الترميز.</translation>
++    </message>
++    <message>
++        <source>Host returned error: %1</source>
++        <translation>أعاد الحاسوب الخطأ: %1</translation>
++    </message>
++    <message>
++        <source>Unable to initialize video decoder. Please check your streaming settings and try again.</source>
++        <translation>تعذّر تشغيل مفكك ترميز الفيديو. تحقق من إعدادات البث وحاول مرة أخرى.</translation>
++    </message>
++</context>
++<context>
++    <name>SettingsView</name>
++    <message>
++        <source>Settings</source>
++        <translation>الإعدادات</translation>
++    </message>
++    <message>
++        <source>Basic Settings</source>
++        <translation>الإعدادات الأساسية</translation>
++    </message>
++    <message>
++        <source>Resolution and FPS</source>
++        <translation>الدقة ومعدل الإطارات</translation>
++    </message>
++    <message>
++        <source>Setting values too high for your PC or network connection may cause lag, stuttering, or errors.</source>
++        <translation>القيم الأعلى مما يتحمله جهازك أو شبكتك قد تسبب تأخرًا أو تقطّعًا أو أخطاء.</translation>
++    </message>
++    <message>
++        <source>Native</source>
++        <translation>الأصلية</translation>
++    </message>
++    <message>
++        <source>Native (Excluding Notch)</source>
++        <translation>الأصلية (دون النتوء)</translation>
++    </message>
++    <message>
++        <source>Custom</source>
++        <translation>مخصص</translation>
++    </message>
++    <message>
++        <source>720p</source>
++        <translation>720p</translation>
++    </message>
++    <message>
++        <source>1080p</source>
++        <translation>1080p</translation>
++    </message>
++    <message>
++        <source>1440p</source>
++        <translation>1440p</translation>
++    </message>
++    <message>
++        <source>4K</source>
++        <translation>4K</translation>
++    </message>
++    <message>
++        <source>Custom resolutions are not officially supported by GeForce Experience, so it will not set your host display resolution. You will need to set it manually while in game.</source>
++        <translation>لا يدعم GeForce Experience الدقة المخصصة رسميًا، لذلك لن يغيّر دقة شاشة الحاسوب. ستحتاج إلى ضبطها بنفسك داخل اللعبة.</translation>
++    </message>
++    <message>
++        <source>Resolutions that are not supported by your client or host PC may cause streaming errors.</source>
++        <translation>قد تسبب الدقة التي لا يدعمها جهازك أو الحاسوب أخطاء في البث.</translation>
++    </message>
++    <message>
++        <source>Enter a custom resolution:</source>
++        <translation>اكتب دقة مخصصة:</translation>
++    </message>
++    <message>
++        <source>Custom (%1 FPS)</source>
++        <translation>مخصص (%1 إطار/ث)</translation>
++    </message>
++    <message>
++        <source>Enter a custom frame rate:</source>
++        <translation>اكتب معدل إطارات مخصصًا:</translation>
++    </message>
++    <message>
++        <source>%1 FPS</source>
++        <translation>%1 إطار/ث</translation>
++    </message>
++    <message>
++        <source>30 FPS</source>
++        <translation>30 إطار/ث</translation>
++    </message>
++    <message>
++        <source>60 FPS</source>
++        <translation>60 إطار/ث</translation>
++    </message>
++    <message>
++        <source>Video bitrate:</source>
++        <translation>معدل بت الفيديو:</translation>
++    </message>
++    <message>
++        <source>Lower the bitrate on slower connections. Raise the bitrate to increase image quality.</source>
++        <translation>اخفض المعدل مع الاتصال البطيء. ارفعه لتحسين جودة الصورة.</translation>
++    </message>
++    <message>
++        <source>Video bitrate: %1 Mbps</source>
++        <translation>معدل بت الفيديو: ‎%1 Mbps‎</translation>
++    </message>
++    <message>
++        <source>Use Default (%1 Mbps)</source>
++        <translation>القيمة الأصلية (‎%1 Mbps‎)</translation>
++    </message>
++    <message>
++        <source>Display mode</source>
++        <translation>وضع العرض</translation>
++    </message>
++    <message>
++        <source>Fullscreen</source>
++        <translation>ملء الشاشة</translation>
++    </message>
++    <message>
++        <source>Borderless windowed</source>
++        <translation>نافذة بلا إطار</translation>
++    </message>
++    <message>
++        <source>Windowed</source>
++        <translation>نافذة</translation>
++    </message>
++    <message>
++        <source>(Recommended)</source>
++        <translation>(موصى به)</translation>
++    </message>
++    <message>
++        <source>Fullscreen generally provides the best performance, but borderless windowed may work better with features like macOS Spaces, Alt+Tab, screenshot tools, on-screen overlays, etc.</source>
++        <translation>يعطي ملء الشاشة أفضل أداء عادةً، لكن النافذة بلا إطار قد تعمل أفضل مع Alt+Tab وأدوات تصوير الشاشة والنوافذ العائمة وغيرها.</translation>
++    </message>
++    <message>
++        <source>V-Sync</source>
++        <translation>المزامنة العمودية (V-Sync)</translation>
++    </message>
++    <message>
++        <source>Disabling V-Sync allows sub-frame rendering latency, but it can display visible tearing</source>
++        <translation>يقلّل إيقاف V-Sync التأخر، لكنه قد يُظهر تمزقًا في الصورة</translation>
++    </message>
++    <message>
++        <source>Frame pacing</source>
++        <translation>توقيت الإطارات</translation>
++    </message>
++    <message>
++        <source>Frame pacing reduces micro-stutter by delaying frames that come in too early</source>
++        <translation>يقلّل التقطّع الخفيف بتأخير الإطارات التي تصل قبل وقتها</translation>
++    </message>
++    <message>
++        <source>Enable HDR</source>
++        <translation>تشغيل HDR</translation>
++    </message>
++    <message>
++        <source>The stream will be HDR-capable, but some games may require an HDR monitor on your host PC to enable HDR mode.</source>
++        <translation>سيدعم البث HDR، لكن بعض الألعاب تتطلب شاشة HDR على الحاسوب لتشغيله.</translation>
++    </message>
++    <message>
++        <source>HDR streaming is not supported on this PC.</source>
++        <translation>لا يدعم هذا الجهاز بث HDR.</translation>
++    </message>
++    <message>
++        <source>Audio Settings</source>
++        <translation>إعدادات الصوت</translation>
++    </message>
++    <message>
++        <source>Audio configuration</source>
++        <translation>إعداد الصوت</translation>
++    </message>
++    <message>
++        <source>Stereo</source>
++        <translation>ستيريو</translation>
++    </message>
++    <message>
++        <source>5.1 surround sound</source>
++        <translation>صوت محيطي 5.1</translation>
++    </message>
++    <message>
++        <source>7.1 surround sound</source>
++        <translation>صوت محيطي 7.1</translation>
++    </message>
++    <message>
++        <source>Mute host PC speakers while streaming</source>
++        <translation>كتم مكبرات صوت الحاسوب أثناء البث</translation>
++    </message>
++    <message>
++        <source>You must restart any game currently in progress for this setting to take effect</source>
++        <translation>أعد تشغيل اللعبة المفتوحة ليعمل هذا الإعداد</translation>
++    </message>
++    <message>
++        <source>Mute audio stream when Hesper is not the active window</source>
++        <translation>كتم الصوت عندما لا تكون نافذة Hesper في المقدمة</translation>
++    </message>
++    <message>
++        <source>Mutes Hesper&apos;s audio when you Alt+Tab out of the stream or click on a different window.</source>
++        <translation>يكتم صوت Hesper عندما تنتقل إلى نافذة أخرى.</translation>
++    </message>
++    <message>
++        <source>Host Settings</source>
++        <translation>إعدادات الحاسوب</translation>
++    </message>
++    <message>
++        <source>Optimize game settings for streaming</source>
++        <translation>ضبط إعدادات الألعاب للبث</translation>
++    </message>
++    <message>
++        <source>Share copied text with the PC while streaming</source>
++        <translation>مشاركة النص المنسوخ مع الحاسوب أثناء البث</translation>
++    </message>
++    <message>
++        <source>Copy on one computer and paste on the other. Works when the PC runs the Hesper Host.</source>
++        <translation>انسخ على جهاز والصق على الآخر. يعمل عندما يكون Hesper مثبتًا على الحاسوب.</translation>
++    </message>
++    <message>
++        <source>Quit app on host PC after ending stream</source>
++        <translation>إنهاء التطبيق على الحاسوب بعد انتهاء البث</translation>
++    </message>
++    <message>
++        <source>This will close the app or game you are streaming when you end your stream. You will lose any unsaved progress!</source>
++        <translation>يُغلق التطبيق أو اللعبة عندما تُنهي البث. سيضيع كل ما لم يُحفظ!</translation>
++    </message>
++    <message>
++        <source>UI Settings</source>
++        <translation>إعدادات الواجهة</translation>
++    </message>
++    <message>
++        <source>Language</source>
++        <translation>اللغة</translation>
++    </message>
++    <message>
++        <source>Automatic</source>
++        <translation>تلقائي</translation>
++    </message>
++    <message>
++        <source>You must restart Hesper for this change to take effect</source>
++        <translation>أعد تشغيل Hesper ليعمل هذا التغيير</translation>
++    </message>
++    <message>
++        <source>GUI display mode</source>
++        <translation>وضع عرض الواجهة</translation>
++    </message>
++    <message>
++        <source>Maximized</source>
++        <translation>نافذة مكبّرة</translation>
++    </message>
++    <message>
++        <source>Show connection quality warnings</source>
++        <translation>إظهار تنبيهات جودة الاتصال</translation>
++    </message>
++    <message>
++        <source>Show configuration warnings</source>
++        <translation>إظهار تنبيهات الإعدادات</translation>
++    </message>
++    <message>
++        <source>Discord Rich Presence integration</source>
++        <translation>الظهور في Discord</translation>
++    </message>
++    <message>
++        <source>Updates your Discord status to display the name of the game you&apos;re streaming.</source>
++        <translation>يعرض في حالتك على Discord اسم اللعبة التي تبثها.</translation>
++    </message>
++    <message>
++        <source>Keep the display awake while streaming</source>
++        <translation>إبقاء الشاشة مضاءة أثناء البث</translation>
++    </message>
++    <message>
++        <source>Prevents the screensaver from starting or the display from going to sleep while streaming.</source>
++        <translation>يمنع شاشة التوقف وانطفاء الشاشة أثناء البث.</translation>
++    </message>
++    <message>
++        <source>Input Settings</source>
++        <translation>إعدادات الإدخال</translation>
++    </message>
++    <message>
++        <source>Optimize mouse for remote desktop instead of games</source>
++        <translation>تهيئة الفأرة لسطح المكتب البعيد بدل الألعاب</translation>
++    </message>
++    <message>
++        <source>This enables seamless mouse control without capturing the client&apos;s mouse cursor. It is ideal for remote desktop usage but will not work in most games.</source>
++        <translation>يتحكم في الفأرة بسلاسة دون حجز مؤشر جهازك. مثالي لسطح المكتب البعيد، لكنه لا يعمل في معظم الألعاب.</translation>
++    </message>
++    <message>
++        <source>You can toggle this while streaming using Ctrl+Alt+Shift+M.</source>
++        <translation>يمكنك تغيير ذلك أثناء البث بالاختصار Ctrl+Alt+Shift+M.</translation>
++    </message>
++    <message>
++        <source>NOTE: Due to a bug in GeForce Experience, this option may not work properly if your host PC has multiple monitors.</source>
++        <translation>ملاحظة: بسبب خلل في GeForce Experience، قد لا يعمل هذا الخيار جيدًا إن كانت للحاسوب عدة شاشات.</translation>
++    </message>
++    <message>
++        <source>Capture system keyboard shortcuts</source>
++        <translation>التقاط اختصارات النظام</translation>
++    </message>
++    <message>
++        <source>This enables the capture of system-wide keyboard shortcuts like Alt+Tab that would normally be handled by the client OS while streaming.</source>
++        <translation>يرسل اختصارات النظام مثل Alt+Tab إلى الحاسوب أثناء البث بدل أن ينفذها هذا الجهاز.</translation>
++    </message>
++    <message>
++        <source>NOTE: Certain keyboard shortcuts like Ctrl+Alt+Del on Windows cannot be intercepted by any application, including Hesper.</source>
++        <translation>ملاحظة: لا يستطيع أي تطبيق، ومنها Hesper، التقاط بعض الاختصارات مثل Ctrl+Alt+Del في Windows.</translation>
++    </message>
++    <message>
++        <source>in fullscreen</source>
++        <translation>عند ملء الشاشة</translation>
++    </message>
++    <message>
++        <source>always</source>
++        <translation>دائمًا</translation>
++    </message>
++    <message>
++        <source>Use touchscreen as a virtual trackpad</source>
++        <translation>استخدام شاشة اللمس كلوحة لمس</translation>
++    </message>
++    <message>
++        <source>When checked, the touchscreen acts like a trackpad. When unchecked, the touchscreen will directly control the mouse pointer.</source>
++        <translation>عند التشغيل، تعمل شاشة اللمس كلوحة لمس. وعند الإيقاف، تتحكم مباشرة في مؤشر الفأرة.</translation>
++    </message>
++    <message>
++        <source>Swap left and right mouse buttons</source>
++        <translation>تبديل زرّي الفأرة الأيمن والأيسر</translation>
++    </message>
++    <message>
++        <source>Reverse mouse scrolling direction</source>
++        <translation>عكس اتجاه التمرير بالفأرة</translation>
++    </message>
++    <message>
++        <source>Gamepad Settings</source>
++        <translation>إعدادات يد التحكم</translation>
++    </message>
++    <message>
++        <source>Swap A/B and X/Y gamepad buttons</source>
++        <translation>تبديل الأزرار A/B وX/Y</translation>
++    </message>
++    <message>
++        <source>This switches gamepads into a Nintendo-style button layout</source>
++        <translation>يجعل ترتيب الأزرار كما في أيدي تحكم Nintendo</translation>
++    </message>
++    <message>
++        <source>Force gamepad #1 always connected</source>
++        <translation>إبقاء يد التحكم الأولى متصلة دائمًا</translation>
++    </message>
++    <message>
++        <source>Forces a single gamepad to always stay connected to the host, even if no gamepads are actually connected to this PC.</source>
++        <translation>يُبقي يد تحكم واحدة متصلة بالحاسوب، حتى إن لم تكن أي يد موصولة بهذا الجهاز.</translation>
++    </message>
++    <message>
++        <source>Only enable this option when streaming a game that doesn&apos;t support gamepads being connected after startup.</source>
++        <translation>شغّل هذا الخيار فقط مع لعبة لا تتعرف على يد تحكم وُصلت بعد بدئها.</translation>
++    </message>
++    <message>
++        <source>Enable mouse control with gamepads by holding the &apos;Start&apos; button</source>
++        <translation>التحكم في الفأرة بيد التحكم عند الضغط المطوّل على زر Start</translation>
++    </message>
++    <message>
++        <source>Process gamepad input when Hesper is in the background</source>
++        <translation>استخدام يد التحكم حتى عندما يكون Hesper في الخلفية</translation>
++    </message>
++    <message>
++        <source>Allows Hesper to capture gamepad inputs even if it&apos;s not the current window in focus</source>
++        <translation>يتيح لـ Hesper قراءة يد التحكم حتى إن لم تكن نافذته في المقدمة</translation>
++    </message>
++    <message>
++        <source>Advanced Settings</source>
++        <translation>إعدادات متقدمة</translation>
++    </message>
++    <message>
++        <source>Video decoder</source>
++        <translation>مفكك ترميز الفيديو</translation>
++    </message>
++    <message>
++        <source>Automatic (Recommended)</source>
++        <translation>تلقائي (موصى به)</translation>
++    </message>
++    <message>
++        <source>Force software decoding</source>
++        <translation>فرض فك الترميز بالبرنامج</translation>
++    </message>
++    <message>
++        <source>Force hardware decoding</source>
++        <translation>فرض فك الترميز بالعتاد</translation>
++    </message>
++    <message>
++        <source>Video codec</source>
++        <translation>ترميز الفيديو</translation>
++    </message>
++    <message>
++        <source>H.264</source>
++        <translation>H.264</translation>
++    </message>
++    <message>
++        <source>HEVC (H.265)</source>
++        <translation>HEVC (H.265)</translation>
++    </message>
++    <message>
++        <source>AV1</source>
++        <translation>AV1</translation>
++    </message>
++    <message>
++        <source>Renderer</source>
++        <translation>محرك العرض</translation>
++    </message>
++    <message>
++        <source>Enable YUV 4:4:4</source>
++        <translation>تشغيل YUV 4:4:4</translation>
++    </message>
++    <message>
++        <source>Good for streaming desktop and text-heavy games, but not recommended for fast-paced games.</source>
++        <translation>جيد لسطح المكتب والألعاب الكثيرة النصوص، ولا يُنصح به للألعاب السريعة.</translation>
++    </message>
++    <message>
++        <source>YUV 4:4:4 is not supported on this PC.</source>
++        <translation>لا يدعم هذا الجهاز YUV 4:4:4.</translation>
++    </message>
++    <message>
++        <source>Unlock bitrate limit (Experimental)</source>
++        <translation>رفع حد معدل البت (تجريبي)</translation>
++    </message>
++    <message>
++        <source>This unlocks extremely high video bitrates for use with Sunshine hosts. It should only be used when streaming over an Ethernet LAN connection.</source>
++        <translation>يتيح معدلات بت عالية جدًا مع Sunshine. استخدمه فقط عند البث عبر شبكة محلية سلكية.</translation>
++    </message>
++    <message>
++        <source>Automatically find PCs on the local network (Recommended)</source>
++        <translation>البحث التلقائي عن الحواسيب على الشبكة المحلية (موصى به)</translation>
++    </message>
++    <message>
++        <source>Show performance stats while streaming</source>
++        <translation>إظهار أرقام الأداء أثناء البث</translation>
++    </message>
++    <message>
++        <source>Display real-time stream performance information while streaming.</source>
++        <translation>عرض معلومات أداء البث لحظة بلحظة.</translation>
++    </message>
++    <message>
++        <source>You can toggle it at any time while streaming using Ctrl+Alt+Shift+S or Select+L1+R1+X.</source>
++        <translation>يمكنك إظهارها أو إخفاؤها أثناء البث بالاختصار Ctrl+Alt+Shift+S أو Select+L1+R1+X.</translation>
++    </message>
++    <message>
++        <source>The performance overlay is not supported on Steam Link or Raspberry Pi.</source>
++        <translation>لا تعمل أرقام الأداء على Steam Link أو Raspberry Pi.</translation>
++    </message>
++</context>
++<context>
++    <name>StreamSegue</name>
++    <message>
++        <source>Resuming %1...</source>
++        <translation>تجري متابعة %1…</translation>
++    </message>
++    <message>
++        <source>Starting %1...</source>
++        <translation>يجري بدء %1…</translation>
++    </message>
++    <message>
++        <source>Connection lost. Looking for your PC…</source>
++        <translation>انقطع الاتصال. يجري البحث عن حاسوبك…</translation>
++    </message>
++    <message>
++        <source>Press Esc to stop</source>
++        <translation>اضغط Esc للتوقف</translation>
++    </message>
++    <message>
++        <source>Your PC did not answer for two minutes. Your apps are still open there, unless it was turned off.</source>
++        <translation>لم يُجب حاسوبك منذ دقيقتين. لا تزال تطبيقاتك مفتوحة عليه، إلا إذا أُطفئ.</translation>
++    </message>
++    <message>
++        <source>Starting %1 failed: Error %2</source>
++        <translation>تعذّر بدء %1: الخطأ %2</translation>
++    </message>
++    <message>
++        <source>Check your firewall and port forwarding rules for port(s): %1</source>
++        <translation>تحقق من جدار الحماية وإعادة توجيه المنافذ: %1</translation>
++    </message>
++    <message>
++        <source>This PC&apos;s Internet connection is blocking Hesper. Streaming over the Internet may not work while connected to this network.</source>
++        <translation>اتصال هذا الحاسوب بالإنترنت يمنع Hesper. قد لا يعمل البث عبر الإنترنت على هذه الشبكة.</translation>
++    </message>
++    <message>
++        <source>Tip:</source>
++        <translation>نصيحة:</translation>
++    </message>
++    <message>
++        <source>Press %1 to disconnect your session</source>
++        <translation>اضغط %1 لإنهاء الاتصال</translation>
++    </message>
++    <message>
++        <source>Start+Select+L1+R1</source>
++        <translation>Start+Select+L1+R1</translation>
++    </message>
++    <message>
++        <source>Ctrl+Alt+Shift+Q</source>
++        <translation>Ctrl+Alt+Shift+Q</translation>
++    </message>
++</context>
++<context>
++    <name>main</name>
++    <message>
++        <source>LTR</source>
++        <comment>Not shown. Translate as RTL if the language is written from right to left</comment>
++        <translation>RTL</translation>
++    </message>
++    <message>
++        <source>Version %1</source>
++        <translation>الإصدار %1</translation>
++    </message>
++    <message>
++        <source>Based on Moonlight. Free software, GPL version 3.</source>
++        <translation>مبني على Moonlight. برنامج حر، GPL الإصدار 3.</translation>
++    </message>
++    <message>
++        <source>Add PC manually</source>
++        <translation>إضافة حاسوب يدويًا</translation>
++    </message>
++    <message>
++        <source>Gamepad Mapper</source>
++        <translation>تعيين يد التحكم</translation>
++    </message>
++    <message>
++        <source>Settings</source>
++        <translation>الإعدادات</translation>
++    </message>
++    <message>
++        <source>No functioning hardware accelerated video decoder was detected by Hesper. Your streaming performance may be severely degraded in this configuration.</source>
++        <translation>لم يجد Hesper مفكك ترميز يعمل بالعتاد. قد يضعف أداء البث كثيرًا.</translation>
++    </message>
++    <message>
++        <source>Click the Help button for more information on solving this problem.</source>
++        <translation>انقر على زر المساعدة لمعرفة طريقة حل هذه المشكلة.</translation>
++    </message>
++    <message>
++        <source>Hardware acceleration doesn&apos;t work on XWayland. Continuing on XWayland may result in poor streaming performance. Try running with QT_QPA_PLATFORM=wayland or switch to X11.</source>
++        <translation>لا يعمل تسريع العتاد على XWayland، وقد يضعف أداء البث. جرّب التشغيل مع QT_QPA_PLATFORM=wayland أو انتقل إلى X11.</translation>
++    </message>
++    <message>
++        <source>Click the Help button for more information.</source>
++        <translation>انقر على زر المساعدة لمعرفة المزيد.</translation>
++    </message>
++    <message>
++        <source>This version of Hesper isn&apos;t optimized for your PC. Please download the &apos;%1&apos; version of Hesper for the best streaming performance.</source>
++        <translation>هذه النسخة من Hesper ليست الأنسب لجهازك. نزّل نسخة &apos;%1&apos; للحصول على أفضل أداء.</translation>
++    </message>
++    <message>
++        <source>Hesper detected gamepads without a mapping:</source>
++        <translation>وجد Hesper أيدي تحكم دون تعيين لأزرارها:</translation>
++    </message>
++    <message>
++        <source>Click the Help button for information on how to map your gamepads.</source>
++        <translation>انقر على زر المساعدة لمعرفة طريقة تعيين أزرار يد التحكم.</translation>
++    </message>
++    <message>
++        <source>Are you sure you want to quit?</source>
++        <translation>هل تريد الخروج؟</translation>
++    </message>
++    <message>
++        <source>Enter the IP address of your host PC:</source>
++        <translation>اكتب عنوان حاسوبك:</translation>
++    </message>
++</context>
++</TS>
+diff --git a/app/languages/qml_fr.ts b/app/languages/qml_fr.ts
+index 98a9aec..ffd95e1 100644
+--- a/app/languages/qml_fr.ts
++++ b/app/languages/qml_fr.ts
+@@ -1200,6 +1200,14 @@
+         <source>Automatically detect blocked connections (Recommended)</source>
+         <translation>Détecter automatiquement les connexions bloquées (recommandé)</translation>
+     </message>
++    <message>
++        <source>Share copied text with the PC while streaming</source>
++        <translation>Partager le texte copié avec le PC pendant le streaming</translation>
++    </message>
++    <message>
++        <source>Copy on one computer and paste on the other. Works when the PC runs the Hesper Host.</source>
++        <translation>Copiez sur un ordinateur et collez sur l’autre. Fonctionne quand Hesper est installé sur le PC.</translation>
++    </message>
+ </context>
+ <context>
+     <name>StreamSegue</name>
+diff --git a/app/resources.qrc b/app/resources.qrc
+index 04b71ed..170f86c 100644
+--- a/app/resources.qrc
++++ b/app/resources.qrc
+@@ -76,6 +76,8 @@
+         <file>languages/qml_eo.qm</file>
+         <file>languages/qml_ta.ts</file>
+         <file>languages/qml_ta.qm</file>
++        <file>languages/qml_ar.ts</file>
++        <file>languages/qml_ar.qm</file>
+         <file>languages/qml_pt_BR.qm</file>
+         <file>languages/qml_pt_BR.ts</file>
+     </qresource>
+diff --git a/app/settings/streamingpreferences.cpp b/app/settings/streamingpreferences.cpp
+index 4565f3b..cfc5428 100644
+--- a/app/settings/streamingpreferences.cpp
++++ b/app/settings/streamingpreferences.cpp
+@@ -315,6 +315,8 @@ QString StreamingPreferences::getSuffixFromLanguage(StreamingPreferences::Langua
+         return "eo";
+     case LANG_TA:
+         return "ta";
++    case LANG_AR:
++        return "ar";
+     case LANG_AUTO:
+     default:
+         return QLocale::system().name();
+diff --git a/app/settings/streamingpreferences.h b/app/settings/streamingpreferences.h
+index 20e903e..0d79442 100644
+--- a/app/settings/streamingpreferences.h
++++ b/app/settings/streamingpreferences.h
+@@ -108,6 +108,7 @@ public:
+         LANG_BG,
+         LANG_EO,
+         LANG_TA,
++        LANG_AR,
+     };
+     Q_ENUM(Language);
+ 
+-- 
+2.56.1.windows.2
+

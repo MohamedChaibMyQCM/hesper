@@ -1,0 +1,128 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hesper build <build@localhost>
+Date: Sat, 26 Dec 2026 12:46:46 +0100
+Subject: [PATCH 11/12] Hesper link: measure the delay ten times a second
+
+ENet only pings when nothing arrived for 500 ms, and a Client sends every
+100 ms, so the delay was almost never measured again and an old value was
+reported as a new one. Ping while nothing else asks for an answer, and
+undo ENet's slow average, so the Host sees each measurement.
+---
+ src/hesper_link.h               | 30 ++++++++++++++++++++++++++++++
+ src/stream.cpp                  | 14 +++++++++++++-
+ tests/unit/test_hesper_link.cpp | 19 +++++++++++++++++++
+ 3 files changed, 62 insertions(+), 1 deletion(-)
+
+diff --git a/src/hesper_link.h b/src/hesper_link.h
+index 3208979..abac7a7 100644
+--- a/src/hesper_link.h
++++ b/src/hesper_link.h
+@@ -9,6 +9,7 @@
+ #pragma once
+ 
+ // standard includes
++#include <algorithm>
+ #include <atomic>
+ #include <chrono>
+ #include <cstdint>
+@@ -78,6 +79,35 @@ namespace hesper {
+    */
+   bool apply_screen_command(const std::string_view &line);
+ 
++  /**
++   * @brief Get the last measurement back out of ENet's round-trip time.
++   *
++   * ENet moves its average by an eighth of the difference, which hides a
++   * filling queue for about a second. That is too late for a live picture.
++   *
++   * @param before Average before the last measurement, 0 when there was none.
++   * @param after Average now.
++   * @param asked Milliseconds since the oldest question that was still open.
++   * @return The measurement in milliseconds, within 4.
++   */
++  constexpr std::uint32_t latest_rtt(std::uint32_t before, std::uint32_t after, std::uint32_t asked) {
++    if (before == 0 || before == after) {
++      return after;
++    }
++    if (after > before) {
++      // ENet also counts a late second answer to a much older question. No
++      // answer can have taken longer than the time since we asked.
++      return std::min(before + (after - before) * 8 - 4, std::max(asked, 1U));
++    }
++    const auto fall = (before - after) * 8 - 4;
++    if (fall < before) {
++      return before - fall;
++    }
++    // One step can't fall further than to 0. The first real measurement can,
++    // because it replaces ENet's guess instead of moving it.
++    return fall < before + 8 ? 1 : after;
++  }
++
+   /**
+    * @brief Counters and requests shared by the stream threads and the link thread.
+    */
+diff --git a/src/stream.cpp b/src/stream.cpp
+index f17401b..211b2e1 100644
+--- a/src/stream.cpp
++++ b/src/stream.cpp
+@@ -572,6 +572,8 @@ namespace stream {
+       std::string expected_peer_address;  ///< Expected address for legacy clients without `ML_FF_SESSION_ID_V1`.
+ 
+       net::peer_t peer;  ///< Connected ENet peer for the control channel.
++      std::chrono::steady_clock::time_point measured;  ///< When Hesper last asked for the round-trip time.
++      std::uint32_t average_rtt;  ///< ENet's average when Hesper last looked.
+       std::uint32_t seq;  ///< Sequence number for the next encrypted control message.
+ 
+       platf::feedback_queue_t feedback_queue;  ///< Queue of controller feedback awaiting control-channel delivery.
+@@ -1465,7 +1467,17 @@ namespace stream {
+           if (!session->control.peer) {
+             has_session_awaiting_peer = true;
+           } else {
+-            session->link->rtt_ms = session->control.peer->roundTripTime;
++            const auto now = std::chrono::steady_clock::now();
++            const auto asked = std::chrono::duration_cast<std::chrono::milliseconds>(now - session->control.measured).count();
++            if (const auto average = session->control.peer->roundTripTime; average != session->control.average_rtt) {
++              session->link->rtt_ms = hesper::latest_rtt(session->control.average_rtt, average, std::min<std::int64_t>(asked, 60000));
++              session->control.average_rtt = average;
++            }
++            // ENet asks only after half a second of silence, and a client is never silent that long.
++            if (asked >= 100 && enet_list_empty(&session->control.peer->sentReliableCommands)) {
++              session->control.measured = now;
++              enet_peer_ping(session->control.peer);
++            }
+ 
+             auto &feedback_queue = session->control.feedback_queue;
+             while (feedback_queue->peek()) {
+diff --git a/tests/unit/test_hesper_link.cpp b/tests/unit/test_hesper_link.cpp
+index 63e3be1..a0ac932 100644
+--- a/tests/unit/test_hesper_link.cpp
++++ b/tests/unit/test_hesper_link.cpp
+@@ -41,6 +41,25 @@ TEST(HesperLinkTest, CountsOnlyFramesThatCouldNotBeRebuilt) {
+   EXPECT_EQ(link.frames_lost, 1u);
+ }
+ 
++TEST(HesperLinkTest, FindsEachMeasurementBehindTheAverage) {
++  // The same steps as in enet_protocol_handle_acknowledge.
++  std::uint32_t average = 60;
++  for (const std::uint32_t real : {60U, 61U, 180U, 420U, 430U, 62U, 60U, 2000U, 60U, 1U}) {
++    const auto before = average;
++    average = real >= average ? average + (real - average + 7) / 8 : average - (average - real + 7) / 8;
++    EXPECT_NEAR(hesper::latest_rtt(before, average, 3000), real, 4) << "real " << real;
++  }
++  EXPECT_EQ(hesper::latest_rtt(500, 60, 60), 60);  // ENet's guess, then the first answer.
++  EXPECT_EQ(hesper::latest_rtt(0, 60, 60), 60);
++}
++
++TEST(HesperLinkTest, NoAnswerIsOlderThanItsQuestion) {
++  // Seen on a good connection: 60 ms, then "1857" ms only 100 ms later.
++  EXPECT_EQ(hesper::latest_rtt(60, 285, 70), 70);
++  EXPECT_NEAR(hesper::latest_rtt(60, 105, 420), 420, 4);  // A real jam is still seen in full.
++  EXPECT_EQ(hesper::latest_rtt(1, 200, 0), 1);
++}
++
+ TEST(HesperLinkTest, CountsAFrameOnceWhenReportedTwice) {
+   hesper::session_link_t link;
+   link.note_fec_status(fec_report(50, 10, 1, 0));
+-- 
+2.56.1.windows.2
+

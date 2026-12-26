@@ -11,6 +11,8 @@ const FEC: f64 = 0.20; // Sunshine's default share of repair packets
 struct Net {
     kbps: Box<dyn Fn(u64) -> f64>,
     base_rtt: u32,
+    /// Delay added at some moments, by the route or by one late reply.
+    extra_rtt: fn(u64) -> i32,
     /// Queue before packets are dropped, in ms. Small = drops at once.
     queue_ms: f64,
     random_loss: f64,
@@ -108,6 +110,9 @@ fn run(net: &Net, motion: &Motion, policy: &mut dyn Policy, secs: u64) -> Run {
     // Loss reports reach the Host one round trip later.
     let mut reports: std::collections::VecDeque<(u64, u32)> = Default::default();
     let (mut sent, mut bytes) = (0u32, 0u64);
+    // The engine asks for the delay again 100 ms after it asked before, once it
+    // has the answer. Until then it repeats the last one.
+    let (mut asked, mut answer, mut known) = (0u64, None, 0u32);
     let (mut s_sent, mut s_lost, mut s_bytes, mut s_rtt) = (0u32, 0u32, 0u64, 0u32);
 
     for ms in 0..secs * 1000 {
@@ -142,15 +147,23 @@ fn run(net: &Net, motion: &Motion, policy: &mut dyn Policy, secs: u64) -> Run {
         if ms % 100 == 99 {
             // The queue always holds part of the current frame; ignore that.
             let queue = (backlog / rate.max(1.0) - 12.0).max(0.0);
-            let rtt = net.base_rtt + queue as u32;
+            let rtt = (net.base_rtt + queue as u32).saturating_add_signed((net.extra_rtt)(ms));
             s_rtt = s_rtt.max(rtt);
+            if let Some((_, rtt)) = answer.filter(|(at, _)| *at <= ms) {
+                known = rtt;
+                answer = None;
+            }
+            if answer.is_none() && ms >= asked + 100 {
+                asked = ms;
+                answer = Some((ms + u64::from(rtt), rtt));
+            }
             let mut lost = 0;
             while reports.front().is_some_and(|(t, _)| *t <= ms) {
                 lost += reports.pop_front().unwrap().1;
             }
             policy.sample(Sample {
                 at_ms: ms + 1,
-                rtt_ms: rtt,
+                rtt_ms: known,
                 frames_sent: sent,
                 frames_lost: lost,
                 bytes_sent: bytes,
@@ -180,6 +193,7 @@ fn steady(kbps: f64, queue_ms: f64, rtt: u32) -> Net {
     Net {
         kbps: Box::new(move |_| kbps),
         base_rtt: rtt,
+        extra_rtt: |_| 0,
         queue_ms,
         random_loss: 0.0,
     }
@@ -195,6 +209,7 @@ fn halving(queue_ms: f64) -> Net {
             }
         }),
         base_rtt: 70,
+        extra_rtt: |_| 0,
         queue_ms,
         random_loss: 0.0,
     }
@@ -294,4 +309,40 @@ fn very_poor_connection_stays_usable() {
     let r = run(&steady(2_500.0, 100.0, 120), &video(), &mut hesper(20_000), 60);
     show("2.5 Mbps", &r);
     assert!(r.lost(15, 60) < 0.02, "lost {}", r.lost(15, 60));
+}
+
+/// Seen in a real stream: one reply came very late, and that number
+/// was used again and again. The connection itself had plenty of room.
+#[test]
+fn one_very_late_reply_is_not_a_weak_connection() {
+    let mut net = steady(40_000.0, 50.0, 60);
+    net.extra_rtt = |ms| if ms / 100 == 300 { 2_000 } else { 0 };
+    let r = run(&net, &video(), &mut hesper(15_000), 50);
+    show("one late reply", &r);
+    assert!(r.kbps(30, 34) > 5_000.0, "used {}", r.kbps(30, 34));
+    assert!(r.kbps(40, 50) > 12_000.0, "used {}", r.kbps(40, 50));
+}
+
+/// Two answers that arrive together can look like one that was very fast.
+#[test]
+fn one_wrong_low_delay_changes_nothing() {
+    let mut net = steady(40_000.0, 50.0, 60);
+    net.extra_rtt = |ms| match ms / 100 {
+        300 | 301 => -31,
+        n => [4, 3, 4, 3, -3][n as usize % 5],
+    };
+    let r = run(&net, &video(), &mut hesper(15_000), 60);
+    show("one wrong low delay", &r);
+    assert!(r.kbps(30, 60) > 14_000.0, "used {}", r.kbps(30, 60));
+}
+
+/// A phone that changes masts gets a longer route for good.
+#[test]
+fn a_longer_route_is_not_a_weak_connection() {
+    let mut net = steady(40_000.0, 50.0, 50);
+    net.extra_rtt = |ms| if ms > 30_000 { 90 } else { 0 };
+    let r = run(&net, &video(), &mut hesper(15_000), 60);
+    show("longer route", &r);
+    assert!(r.kbps(30, 40) > 4_000.0, "used {}", r.kbps(30, 40));
+    assert!(r.kbps(45, 60) > 12_000.0, "used {}", r.kbps(45, 60));
 }

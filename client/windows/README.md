@@ -10,6 +10,7 @@ The app is [Moonlight for PC](https://github.com/moonlight-stream/moonlight-qt) 
 | 0004 | Reopens a broken stream by itself |
 | 0005 | Follows a change of picture size while streaming |
 | 0006 | Shares copied text with the PC while streaming. A switch in the settings turns it off |
+| 0007 | Speaks Arabic, with the pages mirrored. Accepts an address typed with Arabic digits |
 
 `prepare.sh` also applies `client/common/clipboard.patch` to Moonlight's shared library.
 
@@ -35,6 +36,6 @@ The app is then in `build\pc\out\app`. `client\windows\package.ps1 -App build\pc
 
 ## Limits
 
-- English and French are complete. Other languages show English for the sentences we changed. There is no Arabic yet.
+- English, French and Arabic are complete. Other languages show English for the sentences we changed. An AI wrote the Arabic; a native reader should check it.
 - There is no installer and no signature. Windows warns when you open an unsigned app from the internet.
 - The "Help" button in error messages opens Moonlight's help page in your browser.

@@ -1,0 +1,174 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hesper build <build@localhost>
+Date: Sat, 26 Dec 2026 12:46:46 +0100
+Subject: [PATCH 12/12] Test controllers through the real Windows driver
+
+---
+ .../platform/windows/test_real_controller.cpp | 155 ++++++++++++++++++
+ 1 file changed, 155 insertions(+)
+ create mode 100644 tests/unit/platform/windows/test_real_controller.cpp
+
+diff --git a/tests/unit/platform/windows/test_real_controller.cpp b/tests/unit/platform/windows/test_real_controller.cpp
+new file mode 100644
+index 0000000..6b860ec
+--- /dev/null
++++ b/tests/unit/platform/windows/test_real_controller.cpp
+@@ -0,0 +1,155 @@
++/**
++ * @file tests/unit/platform/windows/test_real_controller.cpp
++ * @brief Controllers as games see them: through ViGEmBus and Windows' own interfaces.
++ */
++#include "../../../tests_common.h"
++
++#ifdef _WIN32
++// clang-format off
++  #include <windows.h>
++  #include <mmsystem.h>
++  #include <xinput.h>
++// clang-format on
++extern "C" {
++  #include <moonlight-common-c/src/Input.h>
++  #include <moonlight-common-c/src/Limelight.h>
++}
++  #include <src/globals.h>
++  #include <src/platform/common.h>
++
++using namespace std::literals;
++
++namespace {
++  /// Try for up to three seconds, because Windows needs a moment for a new device.
++  template<class F>
++  bool soon(F &&f) {
++    for (int i = 0; i < 60; ++i) {
++      if (f()) {
++        return true;
++      }
++      std::this_thread::sleep_for(50ms);
++    }
++    return false;
++  }
++
++  template<class F>
++  F *from(const char *library, const char *name) {
++    const auto module = LoadLibraryExA(library, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
++    return module ? reinterpret_cast<F *>(reinterpret_cast<void *>(GetProcAddress(module, name))) : nullptr;
++  }
++
++  struct RealController: testing::Test {
++    platf::input_t input = platf::input();
++    std::shared_ptr<safe::mail_raw_t> mail = std::make_shared<safe::mail_raw_t>();
++    platf::feedback_queue_t feedback = mail->queue<platf::gamepad_feedback_msg_t>("real-controller");
++
++    /// The engine passes rumble on through its background worker.
++    void SetUp() override {
++      ASSERT_FALSE(task_pool.running());
++      // Other tests leave work here for inputs that no longer exist
++      while (task_pool.pop()) {
++      }
++      task_pool.start(1);
++    }
++
++    void TearDown() override {
++      input.reset();
++      task_pool.stop();
++      task_pool.join();
++    }
++
++    bool add(int number, std::uint8_t type) {
++      return platf::alloc_gamepad(input, {number, static_cast<std::uint8_t>(number)}, {type, LI_CCAP_ANALOG_TRIGGERS | LI_CCAP_RUMBLE, 0xFFFF}, feedback) == 0;
++    }
++  };
++}  // namespace
++
++TEST_F(RealController, AGameSeesEveryButtonAndCanRumble) {
++  const auto get = from<DWORD WINAPI(DWORD, XINPUT_STATE *)>("xinput1_4.dll", "XInputGetState");
++  const auto set = from<DWORD WINAPI(DWORD, XINPUT_VIBRATION *)>("xinput1_4.dll", "XInputSetState");
++  ASSERT_TRUE(get && set);
++  XINPUT_STATE state {};
++  std::array<bool, 4> before {};
++  for (DWORD i = 0; i < before.size(); ++i) {
++    before[i] = get(i, &state) == ERROR_SUCCESS;
++  }
++  if (!add(0, LI_CTYPE_XBOX)) {
++    GTEST_SKIP() << "ViGEmBus is not installed";
++  }
++  DWORD pad = 0;
++  ASSERT_TRUE(soon([&] {
++    for (pad = 0; pad < before.size(); ++pad) {
++      if (!before[pad] && get(pad, &state) == ERROR_SUCCESS) {
++        return true;
++      }
++    }
++    return false;
++  }));
++
++  const auto shows = [&](const platf::gamepad_state_t &sent, WORD buttons) {
++    platf::gamepad_update(input, 0, sent);
++    return soon([&] {
++      const auto &p = state.Gamepad;
++      return get(pad, &state) == ERROR_SUCCESS && p.wButtons == buttons && p.bLeftTrigger == sent.lt && p.bRightTrigger == sent.rt &&
++             p.sThumbLX == sent.lsX && p.sThumbLY == sent.lsY && p.sThumbRX == sent.rsX && p.sThumbRY == sent.rsY;
++    });
++  };
++  // The network and XInput use the same numbers for these.
++  for (const WORD button : {A_FLAG, B_FLAG, X_FLAG, Y_FLAG, UP_FLAG, DOWN_FLAG, LEFT_FLAG, RIGHT_FLAG, LB_FLAG, RB_FLAG, PLAY_FLAG, BACK_FLAG, LS_CLK_FLAG, RS_CLK_FLAG}) {
++    EXPECT_TRUE(shows({button, 0, 0, 0, 0, 0, 0}, button)) << "button " << button;
++  }
++  EXPECT_TRUE(shows({0, 255, 1, 32767, -32768, -12345, 1}, 0));
++  EXPECT_TRUE(shows({0, 0, 0, 0, 0, 0, 0}, 0));
++
++  // Windows may first tell the new device that it is still.
++  while (feedback->peek()) {
++    feedback->pop();
++  }
++  XINPUT_VIBRATION strong {0xFFFF, 0x8000};
++  ASSERT_EQ(set(pad, &strong), ERROR_SUCCESS);
++  EXPECT_TRUE(soon([&] {
++    while (feedback->peek()) {
++      const auto message = feedback->pop();
++      if (message && message->type == platf::gamepad_feedback_e::rumble && message->data.rumble.lowfreq > 0xF000 && message->data.rumble.highfreq > 0x7000) {
++        return true;
++      }
++    }
++    return false;
++  }));
++  platf::free_gamepad(input, 0);
++  EXPECT_TRUE(soon([&] {
++    return get(pad, &state) != ERROR_SUCCESS;
++  }));
++}
++
++TEST_F(RealController, APlayStationControllerStaysOne) {
++  const auto count = from<UINT WINAPI()>("winmm.dll", "joyGetNumDevs");
++  const auto about = from<MMRESULT WINAPI(UINT_PTR, JOYCAPSW *, UINT)>("winmm.dll", "joyGetDevCapsW");
++  const auto get = from<MMRESULT WINAPI(UINT, JOYINFOEX *)>("winmm.dll", "joyGetPosEx");
++  ASSERT_TRUE(count && about && get);
++  if (!add(1, LI_CTYPE_PS)) {
++    GTEST_SKIP() << "ViGEmBus is not installed";
++  }
++  std::this_thread::sleep_for(1s);
++  const auto pressed = [&](DWORD buttons) {
++    return soon([&] {
++      for (UINT i = 0; i < count(); ++i) {
++        JOYCAPSW caps {};
++        JOYINFOEX info {};
++        info.dwSize = sizeof(info);
++        info.dwFlags = JOY_RETURNBUTTONS;
++        if (about(i, &caps, sizeof(caps)) == JOYERR_NOERROR && caps.wMid == 0x054C && get(i, &info) == JOYERR_NOERROR && info.dwButtons == buttons) {
++          return true;
++        }
++      }
++      return false;
++    });
++  };
++  // Square, cross, circle and triangle are the first four buttons, in this order.
++  for (const auto &[flag, button] : {std::pair {X_FLAG, 1}, {A_FLAG, 2}, {B_FLAG, 4}, {Y_FLAG, 8}, {0, 0}}) {
++    platf::gamepad_update(input, 1, {static_cast<std::uint32_t>(flag), 0, 0, 0, 0, 0, 0});
++    EXPECT_TRUE(pressed(button)) << "button " << button;
++  }
++  platf::free_gamepad(input, 1);
++}
++#endif
+-- 
+2.56.1.windows.2
+

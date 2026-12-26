@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{ERROR_SUCCESS, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Globalization::GetUserDefaultUILanguage;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::UI::Shell::{
@@ -14,8 +15,8 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
     DispatchMessageW, GetCursorPos, GetMessageW, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetTimer,
-    TrackPopupMenu, HICON, LR_DEFAULTCOLOR, MF_STRING, MSG, TPM_NONOTIFY, TPM_RETURNCMD, WINDOW_EX_STYLE, WM_APP,
-    WM_CONTEXTMENU, WM_ENDSESSION, WM_TIMER, WNDCLASSW, WS_OVERLAPPED,
+    TrackPopupMenu, HICON, LR_DEFAULTCOLOR, MF_STRING, MSG, TPM_LAYOUTRTL, TPM_NONOTIFY, TPM_RETURNCMD,
+    WINDOW_EX_STYLE, WM_APP, WM_CONTEXTMENU, WM_ENDSESSION, WM_TIMER, WNDCLASSW, WS_OVERLAPPED,
 };
 
 const FROM_ICON: u32 = WM_APP + 1;
@@ -87,7 +88,7 @@ pub fn run(shared: Arc<Shared>, open: impl Fn() + 'static) -> windows::core::Res
 impl Tray {
     /// Also tries again if the taskbar was not ready, as when signing in.
     fn refresh(&mut self, window: HWND) {
-        let now = (words(&self.shared), taskbar_is_light());
+        let now = (words(&self.shared, in_arabic()), taskbar_is_light());
         if self.shown.as_ref() == Some(&now) {
             return;
         }
@@ -129,16 +130,30 @@ fn about(window: HWND) -> NOTIFYICONDATAW {
     }
 }
 
-fn words(shared: &Shared) -> String {
+/// The icon can't know what language the page shows, so it follows Windows.
+fn in_arabic() -> bool {
+    const ARABIC: u16 = 0x01;
+    // SAFETY: only reads a setting. The low 10 bits are the language.
+    unsafe { GetUserDefaultUILanguage() & 0x3FF == ARABIC }
+}
+
+fn words(shared: &Shared, arabic: bool) -> String {
     let brain = shared.brain();
-    if brain.devices().is_waiting() {
-        return "Hesper: a device wants to connect".into();
-    }
-    match brain.streams().last() {
-        Some(s) => format!("Hesper: streaming, {:.1} Mbps", f64::from(s.live.target_kbps) / 1000.0),
-        None if brain.engine().is_some() => "Hesper: ready".into(),
-        None => "Hesper: the engine is not connected".into(),
-    }
+    let (english, in_arabic) = if brain.devices().is_waiting() {
+        ("a device wants to connect", "يريد جهاز الاتصال")
+    } else if let Some(s) = brain.streams().last() {
+        let mbps = f64::from(s.live.target_kbps) / 1000.0;
+        return if arabic {
+            format!("Hesper: بث جارٍ، {mbps:.1} ميغابت/ث")
+        } else {
+            format!("Hesper: streaming, {mbps:.1} Mbps")
+        };
+    } else if brain.engine().is_some() {
+        ("ready", "جاهز")
+    } else {
+        ("the engine is not connected", "المحرك غير متصل")
+    };
+    format!("Hesper: {}", if arabic { in_arabic } else { english })
 }
 
 fn taskbar_is_light() -> bool {
@@ -176,14 +191,28 @@ fn menu(window: HWND) {
     // SAFETY: the menu is made, used and destroyed here.
     let chosen = unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
-        for (id, text) in [(OPEN, "Open Hesper"), (QUIT, "Quit Hesper")] {
+        let arabic = in_arabic();
+        let (open, leave, side) = if arabic {
+            ("فتح Hesper", "إنهاء Hesper", TPM_LAYOUTRTL)
+        } else {
+            ("Open Hesper", "Quit Hesper", Default::default())
+        };
+        for (id, text) in [(OPEN, open), (QUIT, leave)] {
             let _ = AppendMenuW(menu, MF_STRING, id as usize, PCWSTR(HSTRING::from(text).as_ptr()));
         }
         let mut at = POINT::default();
         let _ = GetCursorPos(&mut at);
         // Without this the menu stays open when you click elsewhere.
         let _ = SetForegroundWindow(window);
-        let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, at.x, at.y, None, window, None);
+        let chosen = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_NONOTIFY | side,
+            at.x,
+            at.y,
+            None,
+            window,
+            None,
+        );
         let _ = DestroyMenu(menu);
         chosen.0 as u32
     };
@@ -230,4 +259,16 @@ fn is_new_taskbar(message: u32) -> bool {
         t.try_borrow()
             .is_ok_and(|t| t.as_ref().is_some_and(|t| t.taskbar_is_new == message))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn says_the_same_in_both_languages() {
+        let shared = Shared::new(hesper_config::Store::in_memory().unwrap());
+        assert_eq!(words(&shared, false), "Hesper: the engine is not connected");
+        assert_eq!(words(&shared, true), "Hesper: المحرك غير متصل");
+    }
 }

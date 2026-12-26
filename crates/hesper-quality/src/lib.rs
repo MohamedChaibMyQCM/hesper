@@ -68,6 +68,12 @@ const RAISE_EVERY_MS: u64 = 500;
 const CEILING_MEMORY_MS: u64 = 20_000;
 /// Cuts in a row that did not help: the loss is not caused by our bitrate.
 const USELESS_CUTS: u32 = 3;
+/// A cut needs time to empty the queue, so it is judged by whether the delay
+/// falls. This long without falling means that it did not help.
+const STILL_HIGH_MS: u64 = 1_000;
+/// The engine repeats the last delay until it has measured again. The same
+/// number only counts as news after this time.
+const SAME_RTT_MS: u64 = 400;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
@@ -95,6 +101,12 @@ pub struct Controller {
     /// Lowest recent delay: one minimum per 10 seconds, for one minute.
     rtt_floor: VecDeque<(u64, u32)>,
     high_rtt_samples: u32,
+    /// The last delay that was measured, and when.
+    last_rtt: (u32, u64),
+    /// The last delay that was not high, and when.
+    normal_rtt: Option<(u32, u64)>,
+    /// The delay we wait to see fall, since when, and cuts that did not help.
+    waiting: Option<(u32, u64, u32)>,
     settle_until: u64,
     last_trouble: u64,
     last_raise: u64,
@@ -121,6 +133,9 @@ impl Controller {
             window: VecDeque::new(),
             rtt_floor: VecDeque::new(),
             high_rtt_samples: 0,
+            last_rtt: (0, 0),
+            normal_rtt: None,
+            waiting: None,
             settle_until: 0,
             last_trouble: 0,
             last_raise: 0,
@@ -146,6 +161,8 @@ impl Controller {
         self.window.clear();
         self.rtt_floor.clear();
         self.high_rtt_samples = 0;
+        self.waiting = None;
+        self.normal_rtt = None;
         self.ceiling = None;
         self.useless_cuts = 0;
         self.ignore_loss_until = 0;
@@ -179,8 +196,16 @@ impl Controller {
         }
 
         let losing = loss > LOSS_LIMIT && s.at_ms >= self.ignore_loss_until;
-        if losing || rtt_high {
-            return self.cut(s, loss, sent_kbps, losing);
+        if losing {
+            return self.cut(s, loss, sent_kbps, true);
+        }
+        if rtt_high {
+            if self.should_cut_for_delay(s) {
+                return self.cut(s, loss, sent_kbps, false);
+            }
+            // Still too high to ask for more.
+            self.last_trouble = self.last_trouble.max(s.at_ms.saturating_sub(CALM_MS - RAISE_EVERY_MS));
+            return None;
         }
         if loss <= LOSS_LIMIT {
             self.useless_cuts = 0;
@@ -216,9 +241,15 @@ impl Controller {
         if s.rtt_ms == 0 {
             return false;
         }
-        match self.rtt_floor.back_mut() {
-            Some((t, low)) if s.at_ms < *t + 10_000 => *low = (*low).min(s.rtt_ms),
-            _ => self.rtt_floor.push_back((s.at_ms, s.rtt_ms)),
+        let news = s.rtt_ms != self.last_rtt.0 || s.at_ms >= self.last_rtt.1 + SAME_RTT_MS;
+        if news {
+            // Two measurements must agree on a new low. One can be wrong, and
+            // everything after it would look slow.
+            let sure = s.rtt_ms.max(self.last_rtt.0);
+            match self.rtt_floor.back_mut() {
+                Some((t, low)) if s.at_ms < *t + 10_000 => *low = (*low).min(sure),
+                _ => self.rtt_floor.push_back((s.at_ms, sure)),
+            }
         }
         while self.rtt_floor.len() > 6 {
             self.rtt_floor.pop_front();
@@ -226,22 +257,56 @@ impl Controller {
         let floor = self.rtt_floor.iter().map(|(_, r)| *r).min().unwrap_or(0);
         // At least 30 ms of queue, or half as much again on a slow route.
         let limit = floor.saturating_add((floor / 2).max(30));
-        self.high_rtt_samples = if s.rtt_ms > limit { self.high_rtt_samples + 1 } else { 0 };
+        if s.rtt_ms <= limit {
+            self.high_rtt_samples = 0;
+            self.waiting = None;
+            self.normal_rtt = Some((s.rtt_ms, s.at_ms));
+        } else if news {
+            self.high_rtt_samples += 1;
+        }
+        if news {
+            self.last_rtt = (s.rtt_ms, s.at_ms);
+        }
         // Two in a row: a single late reply is normal on Wi-Fi.
-        self.high_rtt_samples >= 2
+        // After a cut, every high delay is part of the same trouble.
+        self.high_rtt_samples >= 2 || self.waiting.is_some()
     }
 
-    /// How fast delay grew over the window: ms of new queue per ms.
-    fn rtt_growth(&self) -> f64 {
-        let low = self
-            .window
-            .iter()
-            .filter(|s| s.rtt_ms > 0)
-            .min_by_key(|s| (s.rtt_ms, std::cmp::Reverse(s.at_ms)));
-        match (low, self.window.back()) {
-            (Some(a), Some(b)) if b.at_ms > a.at_ms && b.rtt_ms > a.rtt_ms => {
-                f64::from(b.rtt_ms - a.rtt_ms) / (b.at_ms - a.at_ms) as f64
-            }
+    /// Whether a high delay is new trouble, or only what is left of the old.
+    fn should_cut_for_delay(&mut self, s: Sample) -> bool {
+        let Some((seen, since, useless)) = self.waiting else {
+            self.waiting = Some((s.rtt_ms, s.at_ms, 0));
+            return true;
+        };
+        if s.rtt_ms + (seen / 16).max(5) < seen {
+            // Falling: the queue drains, or one late reply fades away.
+            self.waiting = Some((s.rtt_ms, s.at_ms, 0));
+            return false;
+        }
+        if s.rtt_ms > seen + (seen / 4).max(20) {
+            self.waiting = Some((s.rtt_ms, s.at_ms, useless));
+            return true;
+        }
+        if s.at_ms < since + STILL_HIGH_MS {
+            return false;
+        }
+        if useless + 1 >= USELESS_CUTS {
+            // The delay does not care what we send: the route got longer.
+            self.rtt_floor.clear();
+            self.rtt_floor.push_back((s.at_ms, s.rtt_ms));
+            self.high_rtt_samples = 0;
+            self.waiting = None;
+            self.ceiling = None;
+            return false;
+        }
+        self.waiting = Some((s.rtt_ms, s.at_ms, useless + 1));
+        true
+    }
+
+    /// How fast delay grew since it was last normal: ms of new queue per ms.
+    fn rtt_growth(&self, s: Sample) -> f64 {
+        match self.normal_rtt {
+            Some((low, at)) if s.at_ms > at && s.rtt_ms > low => f64::from(s.rtt_ms - low) / (s.at_ms - at) as f64,
             _ => 0.0,
         }
     }
@@ -275,15 +340,13 @@ impl Controller {
         } else {
             self.target
         };
-        let next = if losing && loss > HEAVY_LOSS {
-            // Frames break from a few lost packets, so frame loss overstates
-            // packet loss. Never cut to less than 40% in one step.
-            (real * (1.0 - loss)).max(real * 0.4).min(real * CUT)
-        } else {
-            // A queue that grows by 40 ms every 100 ms means that 40% of what
-            // we send does not fit.
-            (real * (1.0 - self.rtt_growth())).clamp(real * 0.4, real * CUT)
-        };
+        // Frames break from a few lost packets, so frame loss overstates packet
+        // loss. Light loss says little about how much too much we send.
+        let lost = if losing && loss > HEAVY_LOSS { loss } else { 0.0 };
+        // A queue that grows by 40 ms every 100 ms means that 40% of what we
+        // send does not fit. Never cut to less than 40% in one step.
+        let keep = 1.0 - lost.max(self.rtt_growth(s));
+        let next = real * keep.clamp(0.4, CUT);
         self.ceiling = Some((real, s.at_ms));
         self.high_rtt_samples = 0;
         // Wait until the effect of this cut can be seen.

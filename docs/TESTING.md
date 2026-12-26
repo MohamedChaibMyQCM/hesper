@@ -22,6 +22,7 @@ cargo test --workspace
 | Messages, including broken ones | `crates/hesper-engine/src/lib.rs` |
 | Real encoders changing bitrate | Intel: `engine/tests/`. NVIDIA: `test_hesper_nvenc.cpp` in patch 0003. [Results](test/ENCODERS.md) |
 | The engine patch | `tests/unit/test_hesper_link.cpp` in the patch, run by the engine build |
+| Controllers in Windows, as a game sees them | `test_real_controller.cpp` in patch 0012. Needs ViGEmBus |
 
 ## Try the Host without a stream
 
@@ -58,7 +59,7 @@ With `--serve` it only keeps the engine and the page running, so you can pair a 
 
 ## Stream this PC to itself
 
-This uses the real engine, encoder, Moonlight protocol and Host, through a connection that drops from 40 to 5 Mbps and returns. The engine runs from a temporary folder on its own ports, so an installed Sunshine is not touched. The screen must be on, and a moving picture covers it for 90 seconds. It needs Python, `ffplay` and `openssl`.
+This uses the real engine, encoder, Moonlight protocol and Host, through a connection that drops from 40 to 5 Mbps and returns. The engine runs from a temporary folder on its own ports, so an installed Sunshine is not touched. The screen must be on, and a moving picture covers it for 90 seconds. With `--window` it stays in one corner, and you can go on working, but a still screen makes the numbers say less. It needs Python, `ffplay` and `openssl`.
 
 ```sh
 bash tests/stream/build.sh <moonlight-common-c folder> client.exe    # MSYS2 UCRT64 shell
@@ -80,11 +81,13 @@ cargo build --release && cargo build --release --examples
 python tests/stream/run.py <path of build/sunshine in Ubuntu> client.exe target/release/hesper-host.exe --wsl <distribution>
 ```
 
+Add `--pad` to play a controller during the stream, also through the weak period: every button, stick and trigger, and rumble on the way back. A script in that Ubuntu reads it as a game would; it needs `python3-evdev`. Add `--queue 400` for a router that keeps up to 400 ms of data waiting instead of dropping it.
+
 Add `--two-screens` to switch to a second screen and back. The test then reads the received video to see that the picture changed. It needs `xserver-xorg-video-dummy` and `x11-xserver-utils` in that Ubuntu.
 
 In Git Bash, first run `export MSYS_NO_PATHCONV=1`, or it changes the Ubuntu path.
 
-**Status, 26 December 2026:** passed with the Linux engine ([results](test/RESULTS.md#real-video-through-a-weak-connection-26-december-2026-0830)). Not yet with the Windows engine: Windows refuses to capture the screen while no screen is on.
+**Status, 26 December 2026:** passed with the Linux engine ([results](test/RESULTS.md#real-video-through-a-weak-connection-26-december-2026-0830)). The Windows engine streamed with `--window` ([results](test/RESULTS.md#controllers-a-wrong-delay-and-arabic-apps-26-december-2026-1400)); a full-screen run is still to do. Windows refuses to capture while no screen is on.
 
 ## Real tests
 

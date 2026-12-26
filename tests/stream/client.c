@@ -2,6 +2,7 @@
 // picture away, and prints what arrived each second. Started by run.py.
 // Usage: client address rtsp-url app-version codec-support key-hex key-id kbps seconds [file for the video]
 // HESPER_FPS in the environment asks for another frame rate than 60.
+// HESPER_PAD plays with a controller, and names the file for what happened.
 #include <Limelight.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -28,6 +29,37 @@ static void on_end(int code) {
 }
 static void on_failed(int stage, int code) {
   fprintf(stderr, "%s failed: %d\n", LiGetStageName(stage), code);
+}
+
+static FILE *pad_file;
+static void on_rumble(unsigned short number, unsigned short low, unsigned short high) {
+  if (pad_file) fprintf(pad_file, "rumble %u %u %u\n", number, low, high), fflush(pad_file);
+}
+
+// Every button for a moment, then both sticks and triggers from end to end.
+static DWORD WINAPI play(void *unused) {
+  (void) unused;
+  static const int buttons[] = {A_FLAG, B_FLAG, X_FLAG, Y_FLAG, LB_FLAG, RB_FLAG, PLAY_FLAG, BACK_FLAG, LS_CLK_FLAG, RS_CLK_FLAG, SPECIAL_FLAG, UP_FLAG, DOWN_FLAG, LEFT_FLAG, RIGHT_FLAG};
+  Sleep(3000);
+  LiSendControllerArrivalEvent(0, 1, LI_CTYPE_XBOX, 0xFFFF, LI_CCAP_ANALOG_TRIGGERS | LI_CCAP_RUMBLE);
+  Sleep(2000);
+  int rounds = 0;
+  for (; rounds < 30 && !ended; rounds++) {
+    for (int i = 0; i < 15; i++) {
+      LiSendMultiControllerEvent(0, 1, buttons[i], 0, 0, 0, 0, 0, 0);
+      Sleep(50);
+      LiSendMultiControllerEvent(0, 1, 0, 0, 0, 0, 0, 0, 0);
+      Sleep(50);
+    }
+    LiSendMultiControllerEvent(0, 1, 0, 255, 0, 32767, -32768, -32768, 32767);
+    Sleep(50);
+    LiSendMultiControllerEvent(0, 1, 0, 0, 255, -32768, 32767, 32767, -32768);
+    Sleep(50);
+    LiSendMultiControllerEvent(0, 1, 0, 0, 0, 0, 0, 0, 0);
+    Sleep(400);
+  }
+  fprintf(pad_file, "rounds %d\n", rounds), fflush(pad_file);
+  return 0;
 }
 
 int main(int argc, char **argv) {
@@ -62,12 +94,14 @@ int main(int argc, char **argv) {
   LiInitializeConnectionCallbacks(&connection);
   connection.connectionTerminated = on_end;
   connection.stageFailed = on_failed;
+  connection.rumble = on_rumble;
   DECODER_RENDERER_CALLBACKS video;
   LiInitializeVideoCallbacks(&video);
   video.submitDecodeUnit = on_frame;
   video.capabilities = CAPABILITY_DIRECT_SUBMIT | CAPABILITY_REFERENCE_FRAME_INVALIDATION_AVC | CAPABILITY_REFERENCE_FRAME_INVALIDATION_HEVC;
 
   if (LiStartConnection(&server, &config, &connection, &video, NULL, NULL, 0, NULL, 0)) return 1;
+  if (getenv("HESPER_PAD") && (pad_file = fopen(getenv("HESPER_PAD"), "w"))) CreateThread(NULL, 0, play, NULL, 0, NULL);
   const int seconds = atoi(argv[8]);
   for (int s = 1; s <= seconds && !ended; s++) {
     Sleep(1000);

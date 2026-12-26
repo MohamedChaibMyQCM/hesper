@@ -32,9 +32,9 @@ The first three have no clock, files or network, so their tests replay minutes o
 
 ## One decision, start to end
 
-1. The engine counts frames sent, frames the Client could not rebuild, and bytes. It reads the delay from the control connection.
+1. The engine counts frames sent, frames the Client could not rebuild, and bytes. It measures the delay on the control connection, ten times a second.
 2. Ten times a second it sends the totals to the Host.
-3. The Host keeps half a second of history and chooses a bitrate. If that is too little for clear frames, it asks for fewer of them, then for a smaller picture.
+3. The Host keeps half a second of history and chooses a bitrate. One high delay is not enough to lower it: the delay must still be high a second later or keep rising. If lowering doesn't help, the longer delay is simply the route, and Hesper accepts it. If that is too little for clear frames, it asks for fewer of them, then for a smaller picture.
 4. If the encoder uses another bitrate, the Host sends the new one. A lost command is simply sent again with the next sample.
 5. The encoder uses it from the next frame. The stream does not restart. For a new picture size, only the encoder starts again.
 
@@ -60,7 +60,7 @@ A laptop with a closed lid has no screen, and Windows then has nothing to captur
 
 ## Languages
 
-Hesper's page and the page for shared files are in English and Arabic. The first time they follow the browser, and a button at the bottom changes it. The Host always speaks English; `apps/host/web/arabic.js` has the Arabic for each sentence, also for the Host's own messages. A sentence without Arabic stays English. The tray menu, the two apps and the installer are in English only (Moonlight's own screens have their own translations).
+Hesper's page and the page for shared files are in English and Arabic. The first time they follow the browser, and a button at the bottom changes it. The Host always speaks English; `apps/host/web/arabic.js` has the Arabic for each sentence, also for the Host's own messages. A sentence without Arabic stays English. The tray menu is in Arabic when Windows is. Both apps have English, French and Arabic, and follow the device or their own setting. The streaming screen is never mirrored. The installer is in English only.
 
 ## Specification parts covered by Sunshine and Moonlight
 

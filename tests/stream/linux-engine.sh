@@ -3,10 +3,11 @@
 # The engine lives on its own private network, so the kernel can slow it down.
 # Usage: linux-engine.sh <engine program> <config file> <socket> <base port> [one|two] [frames per second]
 # "two" adds a second, plain green screen of 1280 x 720 (needs xserver-xorg-video-dummy).
-#        linux-engine.sh room <kbps>
+#        linux-engine.sh room <kbps> [longest queue in ms]
 if [ "$1" = room ]; then
-  # What does not fit is dropped at once, like the mobile relay in our first real test.
-  exec ip netns exec hesper tc qdisc replace dev eth0 root tbf rate "$2kbit" burst 32k latency 8ms
+  # What does not fit is dropped at once, like the mobile relay in our first real test,
+  # or waits first, like in a home router.
+  exec ip netns exec hesper tc qdisc replace dev eth0 root tbf rate "$2kbit" burst 32k latency "${3:-8}ms"
 fi
 set -u
 unset WAYLAND_DISPLAY

@@ -14,6 +14,8 @@ The Hesper engine is [Sunshine](https://github.com/SunshineStream/Sunshine) (GPL
 | 0008 | Removes code that is not open source from the Windows engine, and uses Windows' own mouse, keyboard, touch and pen input. Controllers use ViGEmBus ([why](../docs/LICENCES.md)) |
 | 0009 | Tells the Host which screens can be streamed, and switches to another one during a stream |
 | 0010 | Tells the Host which apps devices may start, and lets an administrator add or remove one |
+| 0011 | Measures the delay ten times a second. Before, it was almost never measured again during a stream. Ignores answers that are older than their question |
+| 0012 | Only a test: plays controllers through the real Windows driver and reads them as a game does. Skipped on a PC without ViGEmBus |
 
 **Encoders that can change bitrate while streaming:** Intel Quick Sync, NVIDIA NVENC and x264. Others keep a fixed bitrate, and the engine says so.
 

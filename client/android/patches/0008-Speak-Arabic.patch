@@ -1,0 +1,374 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EOSIA Hesper <hesper@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 12:46:47 +0100
+Subject: [PATCH] Speak Arabic
+
+Every text, from right to left. The streaming screen keeps its places, as
+it shows the PC's own picture. An address can be typed with Arabic digits.
+---
+ app/src/main/AndroidManifest.xml              |   1 +
+ app/src/main/java/com/limelight/Game.java     |   3 +
+ .../preferences/AddComputerManually.java      |  16 +-
+ app/src/main/res/values-ar/strings.xml        | 257 ++++++++++++++++++
+ app/src/main/res/values/arrays.xml            |   2 +
+ app/src/main/res/xml/locales_config.xml       |   1 +
+ 6 files changed, 279 insertions(+), 1 deletion(-)
+ create mode 100644 app/src/main/res/values-ar/strings.xml
+
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index d916899..b3a9f1b 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -55,6 +55,7 @@
+         android:gwpAsanMode="always"
+         android:localeConfig="@xml/locales_config"
+         android:enableOnBackInvokedCallback="false"
++        android:supportsRtl="true"
+         android:theme="@style/AppTheme">
+ 
+         <provider
+diff --git a/app/src/main/java/com/limelight/Game.java b/app/src/main/java/com/limelight/Game.java
+index 013715f..822b2ec 100644
+--- a/app/src/main/java/com/limelight/Game.java
++++ b/app/src/main/java/com/limelight/Game.java
+@@ -225,6 +225,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+         // Inflate the content
+         setContentView(R.layout.activity_game);
+ 
++        // On-screen buttons are placed from the left, in every language
++        getWindow().getDecorView().setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
++
+         if (savedInstanceState != null && savedInstanceState.containsKey(STATE_BROKE_AT)) {
+             reconnect = new Reconnect(savedInstanceState.getLong(STATE_BROKE_AT), savedInstanceState.getInt(STATE_TRIES));
+         }
+diff --git a/app/src/main/java/com/limelight/preferences/AddComputerManually.java b/app/src/main/java/com/limelight/preferences/AddComputerManually.java
+index 5e3e05b..fdd245f 100644
+--- a/app/src/main/java/com/limelight/preferences/AddComputerManually.java
++++ b/app/src/main/java/com/limelight/preferences/AddComputerManually.java
+@@ -98,6 +98,20 @@ public class AddComputerManually extends Activity {
+         }
+     }
+ 
++    // An Arabic keyboard types ١٠٠٫١ where an address needs 100.1
++    private static String withLatinDigits(String typed) {
++        StringBuilder address = new StringBuilder();
++        for (char c : typed.toCharArray()) {
++            if (c == '\u066B') {
++                address.append('.');
++            }
++            else {
++                address.append(Character.isDigit(c) ? (char) ('0' + Character.digit(c, 10)) : c);
++            }
++        }
++        return address.toString();
++    }
++
+     private URI parseRawUserInputToUri(String rawUserInput) {
+         try {
+             // Try adding a scheme and parsing the remaining input.
+@@ -293,7 +307,7 @@ public class AddComputerManually extends Activity {
+ 
+     // Returns true if the event should be eaten
+     private boolean handleDoneEvent() {
+-        String hostAddress = hostText.getText().toString().trim();
++        String hostAddress = withLatinDigits(hostText.getText().toString().trim());
+ 
+         if (hostAddress.length() == 0) {
+             Toast.makeText(AddComputerManually.this, getResources().getString(R.string.addpc_enter_ip), Toast.LENGTH_LONG).show();
+diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar/strings.xml
+new file mode 100644
+index 0000000..51d786b
+--- /dev/null
++++ b/app/src/main/res/values-ar/strings.xml
+@@ -0,0 +1,257 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="scut_deleted_pc">حُذف الحاسوب</string>
++    <string name="scut_not_paired">الحاسوب غير مقترن</string>
++    <string name="scut_pc_not_found">لم يُعثر على الحاسوب</string>
++    <string name="scut_invalid_uuid">هذا الحاسوب غير صالح</string>
++    <string name="scut_invalid_app_id">هذا التطبيق غير صالح</string>
++    <string name="help_loading_title">عارض المساعدة</string>
++    <string name="help_loading_msg">يجري تحميل صفحة المساعدة…</string>
++    <string name="pcview_menu_header_online">متصل</string>
++    <string name="pcview_menu_header_offline">غير متصل</string>
++    <string name="pcview_menu_header_unknown">يجري التحديث</string>
++    <string name="pcview_menu_app_list">عرض كل التطبيقات</string>
++    <string name="pcview_menu_pair_pc">الاقتران بالحاسوب</string>
++    <string name="pcview_menu_unpair_pc">إلغاء الاقتران</string>
++    <string name="pcview_menu_send_wol">إيقاظ الحاسوب</string>
++    <string name="pcview_menu_delete_pc">حذف الحاسوب</string>
++    <string name="pcview_menu_details">عرض التفاصيل</string>
++    <string name="pairing">يجري الاقتران…</string>
++    <string name="pair_pc_offline">الحاسوب غير متصل</string>
++    <string name="pair_pc_ingame">توجد لعبة مفتوحة على الحاسوب. أغلقها قبل الاقتران.</string>
++    <string name="pair_pairing_title">الاقتران</string>
++    <string name="pair_pairing_msg">اكتب هذا الرقم على الحاسوب:</string>
++    <string name="pair_pairing_help">على حاسوبك، افتح Hesper من الأيقونة بجانب الساعة، ثم اكتب الرقم هناك.</string>
++    <string name="pair_incorrect_pin">الرقم غير صحيح</string>
++    <string name="pair_fail">تعذّر الاقتران</string>
++    <string name="pair_already_in_progress">الاقتران جارٍ بالفعل</string>
++    <string name="wol_pc_online">الحاسوب متصل</string>
++    <string name="wol_no_mac">تعذّر إيقاظ الحاسوب لأن عنوان بطاقة شبكته (MAC) غير معروف</string>
++    <string name="wol_waking_pc">يجري إيقاظ الحاسوب…</string>
++    <string name="wol_waking_msg">قد يستغرق استيقاظ حاسوبك بضع ثوانٍ. إن لم يستيقظ، فتأكد من أن الإيقاظ عبر الشبكة (Wake-On-LAN) مفعّل عليه.</string>
++    <string name="wol_fail">تعذّر إرسال إشارة الإيقاظ</string>
++    <string name="unpairing">يجري إلغاء الاقتران…</string>
++    <string name="unpair_success">أُلغي الاقتران</string>
++    <string name="unpair_fail">تعذّر إلغاء الاقتران</string>
++    <string name="unpair_error">لم يكن الجهاز مقترنًا</string>
++    <string name="error_pc_offline">الحاسوب غير متصل</string>
++    <string name="error_manager_not_running">خدمة البحث عن الحواسيب لا تعمل. انتظر بضع ثوانٍ أو أعد تشغيل التطبيق.</string>
++    <string name="error_unknown_host">تعذّر العثور على هذا العنوان</string>
++    <string name="error_404">أجاب الحاسوب بخطأ HTTP 404. أعد تشغيل Hesper على الحاسوب وحاول مرة أخرى.</string>
++    <string name="title_decoding_error">توقف مفكك ترميز الفيديو</string>
++    <string name="message_decoding_error">توقف Hesper بسبب عدم توافق مع مفكك ترميز الفيديو في هذا الجهاز. إن تكرر ذلك، فجرّب تغيير إعدادات البث.</string>
++    <string name="title_decoding_reset">أُعيدت إعدادات الفيديو</string>
++    <string name="message_decoding_reset">يتوقف مفكك ترميز الفيديو في جهازك باستمرار مع إعدادات البث التي اخترتها. أُعيدت إعدادات البث إلى قيمها الأصلية.</string>
++    <string name="error_usb_prohibited">مسؤول جهازك يمنع استخدام USB. تحقق من إعدادات Knox أو إدارة الجهاز.</string>
++    <string name="unable_to_pin_shortcut">شاشتك الرئيسية الحالية لا تسمح بتثبيت الاختصارات.</string>
++    <string name="video_decoder_init_failed">تعذّر تشغيل مفكك ترميز الفيديو. قد لا يدعم جهازك الدقة أو معدل الإطارات المختار.</string>
++    <string name="no_video_received_error">لم يصل أي فيديو من الحاسوب.</string>
++    <string name="no_frame_received_error">الاتصال أبطأ من أن يعرض صورة. حاول مرة أخرى، أو استخدم اتصالًا أسرع.</string>
++    <string name="early_termination_error">حدث خطأ على حاسوبك عند بدء البث.\n\nتأكد من عدم وجود محتوى محمي بحقوق رقمية (DRM) مفتوح على الحاسوب. يمكنك أيضًا إعادة تشغيل الحاسوب.</string>
++    <string name="frame_conversion_error">أبلغ الحاسوب عن خطأ في ترميز الفيديو.\n\nجرّب إيقاف HDR، أو تغيير دقة البث، أو تغيير دقة شاشة الحاسوب.</string>
++    <string name="check_ports_msg">تحقق من جدار الحماية وإعادة توجيه المنافذ التالية:</string>
++    <string name="conn_establishing_title">يجري الاتصال</string>
++    <string name="conn_establishing_msg">يبدأ الاتصال</string>
++    <string name="conn_metered">تنبيه: اتصالك الحالي محدود البيانات!</string>
++    <string name="conn_client_latency">متوسط زمن فك ترميز الإطار:</string>
++    <string name="conn_client_latency_hw">زمن العتاد:</string>
++    <string name="conn_hardware_latency">متوسط زمن فك الترميز بالعتاد:</string>
++    <string name="conn_starting">بدء:</string>
++    <string name="conn_error_title">خطأ في الاتصال</string>
++    <string name="conn_error_msg">تعذّر بدء:</string>
++    <string name="conn_terminated_title">انتهى الاتصال</string>
++    <string name="conn_terminated_msg">انقطع الاتصال.</string>
++    <string name="error_code_prefix">رمز الخطأ:</string>
++    <string name="ip_hint">عنوان الحاسوب</string>
++    <string name="searching_pc">يجري البحث عن حاسوبك على هذه الشبكة…\n\nيجب أن يكون Hesper يعمل على الحاسوب. خارج المنزل، اضغط + واكتب عنوان الحاسوب في Tailscale.</string>
++    <string name="yes">نعم</string>
++    <string name="no">لا</string>
++    <string name="lost_connection">انقطع الاتصال بالحاسوب</string>
++    <string name="title_details">التفاصيل</string>
++    <string name="help">المساعدة</string>
++    <string name="delete_pc_msg">هل تريد حذف هذا الحاسوب؟</string>
++    <string name="slow_connection_msg">الاتصال بطيء\nيخفّض Hesper الجودة ليواكبه</string>
++    <string name="poor_connection_msg">الاتصال بالحاسوب ضعيف</string>
++    <string name="perf_overlay_streamdetails">بث الفيديو: %1$s بمعدل %2$.2f إطار/ث</string>
++    <string name="perf_overlay_decoder">مفكك الترميز: %1$s</string>
++    <string name="perf_overlay_incomingfps">الإطارات الواصلة من الشبكة: %1$.2f إطار/ث</string>
++    <string name="perf_overlay_renderingfps">الإطارات المعروضة: %1$.2f إطار/ث</string>
++    <string name="perf_overlay_hostprocessinglatency">زمن المعالجة على الحاسوب، الأدنى/الأقصى/المتوسط: %1$.1f/%2$.1f/%3$.1f مللي ثانية</string>
++    <string name="perf_overlay_netdrops">الإطارات الضائعة في الشبكة: %1$.2f%%</string>
++    <string name="perf_overlay_netlatency">متوسط تأخر الشبكة: %1$d مللي ثانية (التفاوت: %2$d)</string>
++    <string name="perf_overlay_dectime">متوسط زمن فك الترميز: %1$.2f مللي ثانية</string>
++    <string name="applist_connect_msg">يجري الاتصال بالحاسوب…</string>
++    <string name="applist_menu_resume">متابعة الجلسة</string>
++    <string name="applist_menu_quit">إنهاء الجلسة</string>
++    <string name="applist_menu_quit_and_start">إنهاء اللعبة الحالية وبدء هذه</string>
++    <string name="applist_menu_cancel">إلغاء</string>
++    <string name="applist_menu_details">عرض التفاصيل</string>
++    <string name="applist_menu_scut">إنشاء اختصار</string>
++    <string name="applist_menu_tv_channel">إضافة إلى القناة</string>
++    <string name="applist_menu_hide_app">إخفاء التطبيق</string>
++    <string name="applist_refresh_title">قائمة التطبيقات</string>
++    <string name="applist_refresh_msg">يجري تحديث التطبيقات…</string>
++    <string name="applist_refresh_error_title">خطأ</string>
++    <string name="applist_refresh_error_msg">تعذّر جلب قائمة التطبيقات</string>
++    <string name="applist_quit_app">يجري إنهاء</string>
++    <string name="applist_quit_success">أُنهي</string>
++    <string name="applist_quit_fail">تعذّر إنهاء</string>
++    <string name="applist_quit_confirmation">هل تريد إنهاء التطبيق المفتوح؟ ستضيع كل البيانات غير المحفوظة.</string>
++    <string name="applist_details_id">معرّف التطبيق:</string>
++    <string name="title_add_pc">إضافة حاسوب يدويًا</string>
++    <string name="msg_add_pc">يجري الاتصال بالحاسوب…</string>
++    <string name="addpc_fail">تعذّر الاتصال بهذا الحاسوب. تأكد من أن جدار الحماية يسمح بالمنافذ المطلوبة.</string>
++    <string name="addpc_success">أُضيف الحاسوب</string>
++    <string name="addpc_unknown_host">تعذّر العثور على عنوان الحاسوب. تأكد من عدم وجود خطأ في كتابته.</string>
++    <string name="addpc_enter_ip">يجب كتابة عنوان</string>
++    <string name="addpc_wrong_sitelocal">هذا عنوان منزلي، وهذا الجهاز ليس على تلك الشبكة. خارج المنزل، استخدم عنوان الحاسوب في Tailscale.</string>
++    <string name="category_basic_settings">الإعدادات الأساسية</string>
++    <string name="title_resolution_list">دقة الفيديو</string>
++    <string name="summary_resolution_list">ارفعها لصورة أوضح. اخفضها لأداء أفضل على الأجهزة الضعيفة والشبكات البطيئة.</string>
++    <string name="title_native_res_dialog">تنبيه حول الدقة الأصلية</string>
++    <string name="text_native_res_dialog">قد لا يدعم الحاسوب الدقة الأصلية أو معدل الإطارات الأصلي لجهازك. ستحتاج غالبًا إلى إعداد وضع عرض مطابق على الحاسوب بنفسك.\n\nإذا أنشأت دقة مخصصة في لوحة تحكم NVIDIA، فاقرأ أولًا تحذير NVIDIA من احتمال تلف الشاشة وعدم استقرار الحاسوب ومشكلات أخرى.\n\nلسنا مسؤولين عن أي مشكلات تنتج عن إنشاء دقة مخصصة على حاسوبك.\n\nقد لا تدعم شاشتك الوضع المطلوب. في هذه الحالة يمكنك تجربة شاشة افتراضية. وإذا كان جهازك أو حاسوبك لا يدعم البث بدقة أو معدل تحديث معيّن، فلا يمكن استخدامه.</string>
++    <string name="title_fps_list">معدل إطارات الفيديو</string>
++    <string name="summary_fps_list">ارفعه لفيديو أكثر سلاسة. اخفضه لأداء أفضل على الأجهزة الضعيفة.</string>
++    <string name="title_seekbar_bitrate">أعلى معدل بت للفيديو</string>
++    <string name="summary_seekbar_bitrate">يتكيّف Hesper مع اتصالك تلقائيًا ولا يتجاوز هذا الحد أبدًا.</string>
++    <string name="suffix_seekbar_bitrate_mbps">Mbps</string>
++    <string name="title_checkbox_stretch_video">تمديد الفيديو ليملأ الشاشة</string>
++    <string name="resolution_prefix_native">الأصلية</string>
++    <string name="resolution_prefix_native_fullscreen">الأصلية بملء الشاشة</string>
++    <string name="resolution_prefix_native_landscape">(أفقي)</string>
++    <string name="resolution_prefix_native_portrait">(عمودي)</string>
++    <string name="fps_suffix_fps">إطار/ث</string>
++    <string name="title_native_fps_dialog">تنبيه حول معدل الإطارات الأصلي</string>
++    <string name="category_audio_settings">إعدادات الصوت</string>
++    <string name="title_audio_config_list">الصوت المحيطي</string>
++    <string name="summary_audio_config_list">تشغيل الصوت المحيطي 5.1 أو 7.1 لأنظمة المسرح المنزلي</string>
++    <string name="title_checkbox_enable_audiofx">دعم معادل الصوت في النظام</string>
++    <string name="summary_checkbox_enable_audiofx">يتيح عمل المؤثرات الصوتية أثناء البث، لكنه قد يزيد تأخر الصوت</string>
++    <string name="category_gamepad_settings">إعدادات يد التحكم</string>
++    <string name="title_checkbox_multi_controller">اكتشاف يد التحكم تلقائيًا</string>
++    <string name="summary_checkbox_multi_controller">إلغاء هذا الخيار يجعل يد تحكم واحدة موجودة دائمًا</string>
++    <string name="title_checkbox_vibrate_fallback">محاكاة الاهتزاز بهزّاز الجهاز</string>
++    <string name="summary_checkbox_vibrate_fallback">يهتز جهازك بدل يد التحكم إذا كانت لا تدعم الاهتزاز</string>
++    <string name="title_seekbar_vibrate_fallback_strength">شدة الاهتزاز</string>
++    <string name="summary_seekbar_vibrate_fallback_strength">زيادة شدة اهتزاز جهازك أو تخفيفها</string>
++    <string name="suffix_seekbar_vibrate_fallback_strength">%</string>
++    <string name="title_seekbar_deadzone">المنطقة الميتة لعصا التحكم</string>
++    <string name="summary_seekbar_deadzone">ملاحظة: قد تفرض بعض الألعاب منطقة ميتة أكبر من التي تحددها في Hesper.</string>
++    <string name="suffix_seekbar_deadzone">%</string>
++    <string name="title_checkbox_xb1_driver">برنامج تشغيل USB ليد تحكم Xbox 360/One</string>
++    <string name="summary_checkbox_xb1_driver">يشغّل برنامج تشغيل مدمجًا للأجهزة التي لا تدعم يد تحكم Xbox</string>
++    <string name="title_checkbox_usb_bind_all">تجاوز دعم النظام ليد تحكم Xbox</string>
++    <string name="summary_checkbox_usb_bind_all">استخدام برنامج تشغيل Hesper لكل أيدي التحكم المدعومة عبر USB، حتى إن كان النظام يدعمها</string>
++    <string name="title_checkbox_mouse_emulation">محاكاة الفأرة بيد التحكم</string>
++    <string name="summary_checkbox_mouse_emulation">الضغط المطوّل على زر Start يحوّل يد التحكم إلى فأرة</string>
++    <string name="title_checkbox_flip_face_buttons">تبديل الأزرار الأمامية</string>
++    <string name="summary_checkbox_flip_face_buttons">يبدّل بين A/B وبين X/Y في يد التحكم وفي الأزرار الظاهرة على الشاشة</string>
++    <string name="title_checkbox_gamepad_touchpad_as_mouse">التحكم في الفأرة دائمًا بلوحة اللمس</string>
++    <string name="summary_checkbox_gamepad_touchpad_as_mouse">تتحكم لوحة لمس يد التحكم في فأرة الحاسوب، حتى عند محاكاة يد تحكم لها لوحة لمس.</string>
++    <string name="title_checkbox_gamepad_motion_sensors">السماح باستخدام مستشعرات الحركة في يد التحكم</string>
++    <string name="summary_checkbox_gamepad_motion_sensors">يتيح للحاسوب طلب بيانات الحركة عند محاكاة يد تحكم لها مستشعرات حركة. قد يقلّل إيقافه استهلاك الطاقة والشبكة قليلًا إن لم تكن اللعبة تستخدمها.</string>
++    <string name="title_checkbox_gamepad_motion_fallback">محاكاة مستشعرات الحركة</string>
++    <string name="summary_checkbox_gamepad_motion_fallback">يستخدم مستشعرات الحركة في جهازك إن لم تكن يد التحكم أو نسخة Android تدعمها.\nملاحظة: قد يجعل هذا الخيار يد التحكم تظهر على الحاسوب كيد تحكم PlayStation.</string>
++    <string name="category_input_settings">إعدادات الإدخال</string>
++    <string name="title_checkbox_touchscreen_trackpad">استخدام شاشة اللمس كلوحة لمس</string>
++    <string name="summary_checkbox_touchscreen_trackpad">عند التشغيل، تعمل الشاشة كلوحة لمس. وعند الإيقاف، تتحكم مباشرة في مؤشر الفأرة.</string>
++    <string name="title_checkbox_absolute_mouse_mode">وضع الفأرة لسطح المكتب البعيد</string>
++    <string name="summary_checkbox_absolute_mouse_mode">يجعل حركة الفأرة طبيعية أكثر عند استخدام سطح المكتب، لكنه لا يتوافق مع ألعاب كثيرة.</string>
++    <string name="title_checkbox_mouse_nav_buttons">تشغيل زرّي الرجوع والتقدم في الفأرة</string>
++    <string name="summary_checkbox_mouse_nav_buttons">قد يعطّل هذا الخيار النقر الأيمن على بعض الأجهزة</string>
++    <string name="category_on_screen_controls_settings">إعدادات الأزرار الظاهرة على الشاشة</string>
++    <string name="title_checkbox_show_onscreen_controls">إظهار الأزرار على الشاشة</string>
++    <string name="summary_checkbox_show_onscreen_controls">إظهار يد تحكم افتراضية فوق شاشة اللمس</string>
++    <string name="title_checkbox_vibrate_osc">تشغيل الاهتزاز</string>
++    <string name="summary_checkbox_vibrate_osc">يهتز جهازك عند استخدام الأزرار الظاهرة على الشاشة</string>
++    <string name="title_only_l3r3">إظهار L3 وR3 فقط</string>
++    <string name="summary_only_l3r3">إخفاء كل الأزرار الافتراضية ما عدا L3 وR3</string>
++    <string name="title_show_guide_button">إظهار زر Guide</string>
++    <string name="summary_show_guide_button">إظهار زر Guide على الشاشة</string>
++    <string name="title_reset_osc">مسح ترتيب الأزرار المحفوظ</string>
++    <string name="summary_reset_osc">يعيد كل الأزرار الظاهرة على الشاشة إلى حجمها ومكانها الأصليين</string>
++    <string name="dialog_title_reset_osc">إعادة الترتيب</string>
++    <string name="dialog_text_reset_osc">هل تريد حذف ترتيب الأزرار المحفوظ؟</string>
++    <string name="toast_reset_osc_success">أُعيدت الأزرار إلى وضعها الأصلي</string>
++    <string name="title_osc_opacity">شفافية الأزرار الظاهرة على الشاشة</string>
++    <string name="summary_osc_opacity">زيادة شفافية الأزرار أو تقليلها</string>
++    <string name="dialog_title_osc_opacity">تغيير الشفافية</string>
++    <string name="suffix_osc_opacity">%</string>
++    <string name="category_ui_settings">إعدادات الواجهة</string>
++    <string name="title_checkbox_enable_pip">المشاهدة في نافذة صغيرة</string>
++    <string name="summary_checkbox_enable_pip">يتيح مشاهدة البث، دون التحكم فيه، أثناء استخدام تطبيقات أخرى</string>
++    <string name="title_language_list">اللغة</string>
++    <string name="summary_language_list">لغة Hesper</string>
++    <string name="title_checkbox_small_icon_mode">صور تطبيقات صغيرة</string>
++    <string name="summary_checkbox_small_icon_mode">الصور الأصغر تُظهر تطبيقات أكثر على الشاشة</string>
++    <string name="category_host_settings">إعدادات الحاسوب</string>
++    <string name="title_checkbox_enable_sops">ضبط إعدادات الألعاب</string>
++    <string name="summary_checkbox_enable_sops">السماح لبرنامج GFE بتغيير إعدادات الألعاب لبث أفضل</string>
++    <string name="title_checkbox_host_audio">تشغيل الصوت على الحاسوب</string>
++    <string name="summary_checkbox_host_audio">تشغيل الصوت على الحاسوب وعلى هذا الجهاز معًا</string>
++    <string name="category_advanced_settings">إعدادات متقدمة</string>
++    <string name="title_unlock_fps">إتاحة كل معدلات الإطارات</string>
++    <string name="summary_unlock_fps">قد يقلّل البث بمعدل 90 أو 120 إطارًا التأخر على الأجهزة القوية، لكنه قد يسبب بطئًا أو عدم استقرار على الأجهزة التي لا تدعمه</string>
++    <string name="title_checkbox_reduce_refresh_rate">السماح بخفض معدل التحديث</string>
++    <string name="summary_checkbox_reduce_refresh_rate">يوفّر خفض معدل تحديث الشاشة الطاقة مقابل زيادة بسيطة في تأخر الفيديو</string>
++    <string name="title_checkbox_share_clipboard">مشاركة النص المنسوخ مع الحاسوب</string>
++    <string name="summary_checkbox_share_clipboard">انسخ على جهاز والصق على الآخر أثناء البث</string>
++    <string name="title_checkbox_disable_warnings">إيقاف رسائل التنبيه</string>
++    <string name="summary_checkbox_disable_warnings">عدم إظهار تنبيهات الاتصال على الشاشة أثناء البث</string>
++    <string name="title_disable_frame_drop">عدم إسقاط أي إطار</string>
++    <string name="summary_disable_frame_drop">قد يقلّل التقطّع الخفيف على بعض الأجهزة، لكنه قد يزيد التأخر</string>
++    <string name="title_video_format">إعدادات الترميز</string>
++    <string name="summary_video_format">تحتاج أنواع الترميز الأحدث إلى بيانات أقل إن كان جهازك يدعمها. وقد يُتجاهل اختيارك إن لم يدعمه برنامج الحاسوب أو بطاقته الرسومية.</string>
++    <string name="title_enable_hdr">تشغيل HDR (تجريبي)</string>
++    <string name="summary_enable_hdr">بث HDR عندما تدعمه اللعبة وبطاقة الحاسوب الرسومية. يتطلب HDR بطاقة تدعم ترميز HEVC Main 10.</string>
++    <string name="title_full_range">فرض النطاق الكامل للفيديو (تجريبي)</string>
++    <string name="summary_full_range">يُفقد التفاصيل في المناطق الفاتحة والداكنة إن لم يكن جهازك يعرض النطاق الكامل بشكل صحيح.</string>
++    <string name="title_enable_perf_overlay">إظهار أرقام الأداء أثناء البث</string>
++    <string name="summary_enable_perf_overlay">عرض معلومات أداء البث لحظة بلحظة</string>
++    <string name="title_enable_post_stream_toast">إظهار رسالة التأخر بعد البث</string>
++    <string name="summary_enable_post_stream_toast">عرض رسالة عن زمن التأخر بعد انتهاء البث</string>
++    <string name="category_help">المساعدة</string>
++    <string name="title_setup_guide">دليل الإعداد</string>
++    <string name="summary_setup_guide">طريقة إعداد حاسوبك للبث</string>
++    <string name="title_troubleshooting">حل المشكلات</string>
++    <string name="summary_troubleshooting">نصائح لمعرفة مشكلات البث الشائعة وحلها</string>
++    <string name="title_privacy_policy">سياسة الخصوصية</string>
++    <string name="summary_privacy_policy">عرض سياسة خصوصية Hesper</string>
++    <string name="toast_controller_type_changed">قد يتغيّر نوع يد التحكم بسبب محاكاة مستشعرات الحركة</string>
++    <string name="local_network_rationale">يحتاج Hesper إلى إذن الشبكة المحلية للتواصل مع الحواسيب القريبة</string>
++    <string name="resolution_360p">360p</string>
++    <string name="resolution_480p">480p</string>
++    <string name="resolution_720p">720p</string>
++    <string name="resolution_1080p">1080p</string>
++    <string name="resolution_1440p">1440p</string>
++    <string name="resolution_4k">4K</string>
++    <string name="fps_30">30 إطار/ث</string>
++    <string name="fps_60">60 إطار/ث</string>
++    <string name="fps_90">90 إطار/ث</string>
++    <string name="fps_120">120 إطار/ث</string>
++    <string name="audioconf_stereo">ستيريو</string>
++    <string name="audioconf_51surround">صوت محيطي 5.1</string>
++    <string name="audioconf_71surround">صوت محيطي 7.1</string>
++    <string name="videoformat_auto">تلقائي (موصى به)</string>
++    <string name="videoformat_av1always">تفضيل AV1 (تجريبي)</string>
++    <string name="videoformat_hevcalways">تفضيل HEVC</string>
++    <string name="videoformat_h264always">تفضيل H.264</string>
++    <string name="title_frame_pacing">توقيت إطارات الفيديو</string>
++    <string name="summary_frame_pacing">اختر التوازن بين سرعة الاستجابة وسلاسة الفيديو</string>
++    <string name="pacing_latency">تفضيل أقل تأخر</string>
++    <string name="pacing_balanced">متوازن</string>
++    <string name="pacing_balanced_alt">متوازن مع حد لمعدل الإطارات</string>
++    <string name="pacing_smoothness">تفضيل الفيديو الأكثر سلاسة (قد يزيد التأخر كثيرًا)</string>
++    <string name="title_analog_scrolling">التمرير بعصا التحكم</string>
++    <string name="summary_analog_scrolling">اختر العصا التي تمرّر الصفحة عند محاكاة الفأرة</string>
++    <string name="analogscroll_none">لا شيء (تحرّك العصوان الفأرة)</string>
++    <string name="analogscroll_right">العصا اليمنى</string>
++    <string name="analogscroll_left">العصا اليسرى</string>
++    <string name="hesper_settings">الإعدادات</string>
++    <string name="hesper_reconnecting_title">انقطع الاتصال</string>
++    <string name="hesper_reconnecting_msg">يجري البحث عن حاسوبك من جديد…</string>
++    <string name="hesper_reconnect_failed">لم يُجب حاسوبك منذ دقيقتين. لا تزال تطبيقاتك مفتوحة عليه، إلا إذا أُطفئ.</string>
++    <string name="hesper_help_title">طريقة الاتصال</string>
++    <string name="hesper_help_body">1. شغّل Hesper على حاسوبك.\n\n2. في المنزل، يظهر حاسوبك هنا وحده. وخارج المنزل، وصّل الجهازين بشبكة Tailscale، ثم اضغط + واكتب عنوان الحاسوب في Tailscale.\n\n3. اضغط على الحاسوب. في المرة الأولى، اكتب على الحاسوب الرقم الظاهر هنا.\n\nأثناء البث، اضغط بإصبع واحد للنقر، وبإصبعين للنقر الأيمن، وبثلاثة أصابع لفتح لوحة المفاتيح.</string>
++    <string name="hesper_credits">‏EOSIA Hesper %1$s. مبني على Moonlight for Android %2$s من مشروع Moonlight Game Streaming. برنامج حر برخصة GNU GPL الإصدار 3، دون أي ضمان. ومن حقك الحصول على شفرته المصدرية.</string>
++</resources>
+diff --git a/app/src/main/res/values/arrays.xml b/app/src/main/res/values/arrays.xml
+index 00a68f4..5ad5272 100644
+--- a/app/src/main/res/values/arrays.xml
++++ b/app/src/main/res/values/arrays.xml
+@@ -71,6 +71,7 @@
+         <item>Esperanto</item>
+         <item>Latviešu valoda</item>
+         <item>தமிழ்</item>
++        <item>العربية</item>
+     </string-array>
+     <string-array name="language_values" translatable="false">
+         <item>default</item>
+@@ -99,6 +100,7 @@
+         <item>eo</item>
+         <item>lv</item>
+         <item>ta</item>
++        <item>ar</item>
+     </string-array>
+ 
+     <string-array name="video_format_names">
+diff --git a/app/src/main/res/xml/locales_config.xml b/app/src/main/res/xml/locales_config.xml
+index 63e1416..fbac353 100644
+--- a/app/src/main/res/xml/locales_config.xml
++++ b/app/src/main/res/xml/locales_config.xml
+@@ -26,4 +26,5 @@
+     <locale android:name="eo"/>
+     <locale android:name="lv"/>
+     <locale android:name="ta"/>
++    <locale android:name="ar"/>
+ </locale-config>
+\ No newline at end of file
+-- 
+2.56.1.windows.2
+
