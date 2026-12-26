@@ -682,6 +682,8 @@ One design for the Android app, the Windows app, Hesper's page and the installer
 | Connection panel in the stream | Shows delay, data, pictures and losses as measured by the phone |
 | Widget | Named the right PC and the time. One tap opened its desktop |
 | A pretend Xbox Series controller through a real stream | Every button with Share and the Xbox button, arrows, half-pulled triggers and both sticks arrived in Linux. Unplugged and plugged in again during the stream: works. View + Menu + LB + RB leaves |
+| `tests/stream/run.py --pad`, the test client with a connection cut from 40 to 5 Mbps, one run | 30 rounds: no wrong button, no wrong axis, and the rumble reached the client |
+| Link cut for 13 seconds during a stream | "Connection lost" appears. The picture was back within 9 seconds of the link returning |
 | Buttons drawn on the screen | A stick and the arrows arrived in Linux |
 | Tests | All 40 pass, 11 of them new. The release version builds and starts |
 | All 12 patches on a clean copy | Give exactly the tested source |

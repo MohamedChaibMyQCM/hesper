@@ -40,7 +40,7 @@ In both: two fingers scroll, or right-click with a tap; pinch to zoom, and two f
 
 **Connection** in the control bar shows the network delay, the data used now, pictures per second and what got lost, all measured by the phone itself.
 
-**The widget** says whether the PC answered, and when. One tap opens the desktop. Android lets it look by itself only every 30 minutes, so it also looks when Hesper closes and when its arrow is tapped.
+**The widget** is placed from a PC's menu with "Put it on the home screen", or from the phone's own widget list. It says whether the PC answered, and when. One tap opens the desktop. Android lets it look by itself only every 30 minutes, so it also looks when Hesper closes and when its arrow is tapped.
 
 ## Controllers
 
