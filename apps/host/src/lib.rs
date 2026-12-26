@@ -29,7 +29,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, UNIX_EPOCH};
 
-const PORT: u16 = 47_800;
+const PORT: u16 = if hesper_engine::TEST_PLACE { 47_810 } else { 47_800 };
 
 const HELP: &str = "Hesper Host
 

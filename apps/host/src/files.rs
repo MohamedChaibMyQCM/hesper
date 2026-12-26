@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-pub const PORT: u16 = 47_801;
+pub const PORT: u16 = if hesper_engine::TEST_PLACE { 47_811 } else { 47_801 };
 /// A device that says nothing for this long has lost its connection.
 const SILENCE: Duration = Duration::from_secs(30);
 const CONNECTIONS: usize = 64;

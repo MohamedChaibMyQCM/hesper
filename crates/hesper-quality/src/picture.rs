@@ -10,6 +10,11 @@ const LOWEST_FPS: u32 = 30;
 /// The very last step. Every frame costs a few whole packets, however small it
 /// is, so on the worst connections only fewer frames save anything.
 const LAST_FPS: u32 = 15;
+/// While everything is stuck in a queue, only enough to see that it lives.
+const JAMMED_FPS: u32 = 5;
+/// Sending this much more than asked means that the frames themselves, with
+/// their padding and repair data, are what costs.
+const TOO_MANY_FRAMES: f64 = 1.5;
 /// Never make the picture smaller than this.
 const LOWEST_HEIGHT: u32 = 360;
 /// Parts of the full width and height. 1080p becomes 720p, then 540p.
@@ -111,6 +116,16 @@ impl PictureControl {
         self.steps[self.now]
     }
 
+    /// The picture for a connection where everything waits in a long queue. The
+    /// size stays, because a change needs a large fresh picture.
+    pub fn jammed(&self) -> Picture {
+        let now = self.picture();
+        Picture {
+            fps: now.fps.min(JAMMED_FPS),
+            ..now
+        }
+    }
+
     /// Say what may be given up. Starts again from the full picture when that
     /// changed.
     pub fn allow(&mut self, allowed: Allowed) {
@@ -169,7 +184,9 @@ impl PictureControl {
         let up = self.steps[..self.now].iter().position(fits).or(self.now.checked_sub(1));
         let better = up.map(|i| self.steps[i]);
 
-        let short = worse.is_some() && !climbing && !light && has < self.bits * now.pixels_per_second();
+        let frames_cost = used > TOO_MANY_FRAMES && worse.is_some_and(|p| p.same_size(now));
+        let few_bits = has < self.bits * now.pixels_per_second();
+        let short = worse.is_some() && !climbing && !light && (few_bits || frames_cost);
         let room = better.is_some_and(|p| {
             // More of the same costs at most as much per pixel, so it still fits.
             let grown = used * p.pixels_per_second() / now.pixels_per_second();

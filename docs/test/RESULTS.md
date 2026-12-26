@@ -618,4 +618,25 @@ The Hesper app on the S23 was paired at home. On mobile data it did not connect.
 | Someone who is not paired asks | Does not get it |
 | Home route cut, only the second address left | The app connected and streamed |
 
-The last row used an address set by hand, because the emulated phone cannot reach a Tailscale address of the test PC. All 1,073 engine tests pass on Windows. **Not tried yet:** the real phone on mobile data. A phone must open Hesper once at home after the update to learn the address.
+The last row used an address set by hand, because the emulated phone cannot reach a Tailscale address of the test PC. All 1,073 engine tests pass on Windows. **The real phone then connected** over mobile data, see below. A phone must open Hesper once at home after the update to learn the address.
+
+## Our app on real mobile data, 26 December 2026, 19:42
+
+The Hesper app on the S23, Wi-Fi off, through a Tailscale relay. It connected, so patch 0016 works on the real phone. The user called the stream bad. Hesper's figures show two faults of ours.
+
+| Seen | Cause | Now |
+| --- | --- | --- |
+| At second 13, on a nearly still page, the target fell from 8.8 to 0.7 Mbps with nothing lost. The picture went to 720p, then 540p, for about 40 seconds | A late reply was taken as proof that the connection carries only what we happened to send. A replay with the real code gives 0.69 Mbps | A late reply on a still page only makes Hesper careful, never below 3 Mbps. If it stays late, it cuts as before |
+| From 19:45:03 the connection got very weak, and the delay grew to almost 10 seconds | The lowest bitrate of 0.5 Mbps really sent 1.1 Mbps, because each picture costs whole packets. The step to 15 pictures a second never came with HEVC | At one second of delay: 5 pictures a second and 100 kbps until the queue is empty. The 15 step now also comes when the pictures themselves cost too much |
+
+About 48 MB were sent in about 3 minutes. The phone was not filmed, and why the last short stream ended is not known.
+
+**The second fault made again**, engine and Host against our test client, 0.8 Mbps with up to 10 seconds of queue, one run each:
+
+| | Before | Now |
+| --- | --- | --- |
+| Delay while weak | 2.6 to 4.2 seconds, to the end | Back under 0.2 seconds after 13 seconds, then 0.06 to 0.5 |
+
+Pictures lost in the first queue stay lost: about a third while weak, before almost half. The usual test at 5 Mbps is practically unchanged: 4.1, 4.1 and 4.2% missing before, 4.5, 4.8 and 6.6% now.
+
+A Host built with `HESPER_TEST_PLACE=1` has its own ports and pipe, so this test runs next to an installed Hesper. **Not tried yet:** both fixes on the real phone.

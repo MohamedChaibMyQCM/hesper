@@ -8,7 +8,7 @@ use crate::devices::{self, Desk, Wish};
 use hesper_config::{Event, Kind, Settings, Store};
 use hesper_engine::{codec_name, Command, Message, Sample};
 use hesper_network::{Network, Path, Status};
-use hesper_quality::{Allowed, Controller, Limits, Picture, PictureControl};
+use hesper_quality::{Allowed, Controller, Limits, Picture, PictureControl, JAMMED_KBPS};
 use hesper_session::{Session, State};
 use hesper_telemetry::{advise, Advice, Live, Meter, Totals};
 use serde::Serialize;
@@ -399,7 +399,9 @@ impl Brain {
         if !stream.last.adjustable {
             return None;
         }
-        let wanted = if self.settings.adaptive {
+        let wanted = if self.settings.adaptive && stream.controller.is_jammed() {
+            JAMMED_KBPS
+        } else if self.settings.adaptive {
             stream.controller.target_kbps()
         } else {
             cap
@@ -410,9 +412,15 @@ impl Brain {
                 fewer_frames: self.settings.adapt_frames && stream.last.now_fps.is_some(),
                 smaller: stream.last.now_width.is_some(),
             });
-            stream
+            let picture = stream
                 .picture
-                .follow(stream.last.at_ms, wanted, stream.meter.live().sent_kbps)
+                .follow(stream.last.at_ms, wanted, stream.meter.live().sent_kbps);
+            // Seconds late is useless for everything, so this ignores the settings.
+            if stream.controller.is_jammed() {
+                stream.picture.jammed()
+            } else {
+                picture
+            }
         } else {
             full
         };

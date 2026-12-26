@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EOSIA Hesper <hesper@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 20:01:55 +0100
+Subject: [PATCH] Hesper link: send almost nothing while everything waits in a
+ queue
+
+On a very weak connection the lowest bitrate was still too much, and the
+picture fell ten seconds behind.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/hesper_link.cpp             | 12 +++++++-----
+ tests/unit/test_hesper_link.cpp | 16 +++++++++++++---
+ 2 files changed, 20 insertions(+), 8 deletions(-)
+
+diff --git a/src/hesper_link.cpp b/src/hesper_link.cpp
+index 82dadb3..a8c13d1 100644
+--- a/src/hesper_link.cpp
++++ b/src/hesper_link.cpp
+@@ -57,8 +57,9 @@ namespace hesper {
+     constexpr std::int64_t MAX_LOST_PER_REPORT = 600;  ///< Never trust a longer gap from the network.
+     /// Reports and requests about one frame arrive within about 100 ms of each other.
+     constexpr std::uint64_t MAX_UNMATCHED = 4;
+-    constexpr std::uint32_t MIN_KBPS = 500;  ///< Lowest bitrate the engine accepts.
+-    constexpr int MIN_FPS = 10;  ///< Lowest frame rate the engine accepts.
++    constexpr std::uint32_t MIN_KBPS = 500;  ///< Lowest bitrate for a connection that still works.
++    constexpr std::uint32_t JAMMED_KBPS = 100;  ///< Lowest bitrate the engine accepts, while everything waits in a queue.
++    constexpr int MIN_FPS = 5;  ///< Lowest frame rate the engine accepts.
+     constexpr std::uint32_t ALONE_KBPS = 6000;  ///< First bitrate when there never was a Host.
+     constexpr std::uint32_t ALONE_LOSS_KBPS = 2000;  ///< A little loss alone never cuts below this.
+     constexpr std::size_t MAX_LINE = 4096;  ///< Longest command in bytes.
+@@ -305,7 +306,7 @@ namespace hesper {
+   }
+ 
+   frame_pacer_t::clock::duration frame_pacer_t::wait(clock::time_point now) const {
+-    return std::clamp<clock::duration>(due - now, 0ms, 100ms);
++    return std::clamp<clock::duration>(due - now, 0ms, 200ms);
+   }
+ 
+   void frame_pacer_t::taken(clock::time_point now, int frames, int full) {
+@@ -315,7 +316,8 @@ namespace hesper {
+     }
+     const auto step = std::chrono::duration_cast<clock::duration>(1s) / frames;
+     // Keep the beat after a small delay, without a burst after a long one.
+-    due = std::max(due + step, now + step / 2);
++    // Never plan further ahead, or a slower rate would live on after it ended.
++    due = std::clamp(due + step, now + step / 2, now + step);
+   }
+ 
+   alone_t::alone_t(clock::time_point now, std::uint32_t kbps, std::uint32_t most, const seen_t &seen):
+@@ -504,7 +506,7 @@ namespace hesper {
+           session->wanted_size = pack_size(width->get<int>(), height->get<int>());
+         }
+         const auto highest = std::max(session->max_kbps, MIN_KBPS);
+-        session->wanted_kbps = static_cast<std::uint32_t>(std::clamp<std::uint64_t>(wanted, MIN_KBPS, highest));
++        session->wanted_kbps = static_cast<std::uint32_t>(std::clamp<std::uint64_t>(wanted, JAMMED_KBPS, highest));
+         if (frames != message.end()) {
+           const auto full = static_cast<std::uint64_t>(std::max(session->fps, MIN_FPS));
+           session->wanted_fps = static_cast<int>(std::clamp<std::uint64_t>(frames->get<std::uint64_t>(), MIN_FPS, full));
+diff --git a/tests/unit/test_hesper_link.cpp b/tests/unit/test_hesper_link.cpp
+index 0fb7749..a3513e2 100644
+--- a/tests/unit/test_hesper_link.cpp
++++ b/tests/unit/test_hesper_link.cpp
+@@ -89,11 +89,11 @@ TEST(HesperLinkTest, AcceptsOnlySafeBitrates) {
+   EXPECT_TRUE(command("999999999"));
+   EXPECT_EQ(link->wanted_kbps, 15000u);  // Never above what the Client allows.
+   EXPECT_TRUE(command("1"));
+-  EXPECT_EQ(link->wanted_kbps, 500u);
++  EXPECT_EQ(link->wanted_kbps, 100u);
+   EXPECT_FALSE(command("-3"));
+   EXPECT_FALSE(command("\"8000\""));
+   EXPECT_FALSE(command("8000.5"));
+-  EXPECT_EQ(link->wanted_kbps, 500u);
++  EXPECT_EQ(link->wanted_kbps, 100u);
+ }
+ 
+ TEST(HesperLinkTest, TakesAFrameRateWithTheBitrate) {
+@@ -105,7 +105,7 @@ TEST(HesperLinkTest, TakesAFrameRateWithTheBitrate) {
+   EXPECT_TRUE(command("30"));
+   EXPECT_EQ(link->wanted_fps, 30);
+   EXPECT_TRUE(command("0"));
+-  EXPECT_EQ(link->wanted_fps, 10);
++  EXPECT_EQ(link->wanted_fps, 5);
+   EXPECT_TRUE(command("99999999999"));
+   EXPECT_EQ(link->wanted_fps, 60);  // Never above what the Client asked for.
+   EXPECT_FALSE(command("-30"));
+@@ -137,6 +137,16 @@ TEST(HesperLinkTest, SpacesOutFrames) {
+   EXPECT_NEAR(count(60), 60, 1);
+   EXPECT_NEAR(count(30), 30, 1);
+   EXPECT_NEAR(count(20), 20, 1);
++  EXPECT_NEAR(count(15), 15, 1);
++  EXPECT_NEAR(count(5), 5, 0.5);
++
++  // A slow rate leaves nothing behind when it ends.
++  hesper::frame_pacer_t faster;
++  for (int i = 0; i < 50; ++i) {
++    faster.taken(start, 5, 60);
++  }
++  faster.taken(start, 30, 60);
++  EXPECT_LT(faster.wait(start), std::chrono::milliseconds {40});
+ 
+   // No burst after a long pause.
+   hesper::frame_pacer_t pacer;

@@ -229,7 +229,13 @@ pub fn advise(
             "It is still encrypted. Another network, or a cable at home, may allow a direct connection.",
         ));
     }
-    if live.rtt_ms > 120 {
+    if live.rtt_ms >= 1_000 {
+        out.push(Advice::new(
+            Level::Improve,
+            format!("The picture arrives {} seconds late.", (live.rtt_ms + 500) / 1_000),
+            "The connection is stuck. Hesper sends almost nothing until it is free again. Move to a place with a better signal.",
+        ));
+    } else if live.rtt_ms > 120 {
         out.push(Advice::new(
             Level::Note,
             format!("The network adds {} ms of delay.", live.rtt_ms),

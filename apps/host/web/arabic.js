@@ -286,6 +286,8 @@ const ARABIC = {
   "Choose a lower bitrate in Moonlight.": "اختر معدل بت أقل في Moonlight.",
   "You are connected through a relay, which can be slower.": "أنت متصل عبر خادم وسيط، وقد يكون أبطأ.",
   "It is still encrypted. Another network, or a cable at home, may allow a direct connection.": "الاتصال مشفّر مع ذلك. قد تتيح شبكة أخرى، أو كابل في المنزل، اتصالًا مباشرًا.",
+  "The picture arrives {n} seconds late.": "تصل الصورة متأخرة بمقدار {1} ثوانٍ.",
+  "The connection is stuck. Hesper sends almost nothing until it is free again. Move to a place with a better signal.": "الاتصال عالق. لا يرسل Hesper شيئًا تقريبًا حتى يتحرر الاتصال. انتقل إلى مكان إشارته أفضل.",
   "The network adds {n} ms of delay.": "تضيف الشبكة تأخرًا قدره {1} م.ث.",
   "Work and films are fine. Fast games will feel slow.": "هذا مناسب للعمل والأفلام. أما الألعاب السريعة فستبدو بطيئة.",
   "Hesper is sending a smaller picture, {n} x {n}, to keep it moving.": "يرسل Hesper صورة أصغر، \u2066{1} × {2}\u2069، لتبقى متحركة.",

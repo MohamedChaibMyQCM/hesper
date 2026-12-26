@@ -44,8 +44,8 @@ After `pair`, `refuse` or `forget`: `{"type":"answer","id":"...","ok":false,"why
 
 | Message | Meaning |
 | --- | --- |
-| `{"type":"bitrate","id":1,"kbps":8000}` | Use this bitrate. The engine keeps it between 500 and `max_kbps` |
-| `{"type":"bitrate","id":1,"kbps":3000,"fps":30}` | The same, and send at most this many frames a second. The engine keeps it between 10 and the agreed `fps`. Each frame may then be larger, so the connection still carries `kbps` |
+| `{"type":"bitrate","id":1,"kbps":8000}` | Use this bitrate. The engine keeps it between 100 and `max_kbps`. Below 500 is only for a connection where everything waits in a queue |
+| `{"type":"bitrate","id":1,"kbps":3000,"fps":30}` | The same, and send at most this many frames a second. The engine keeps it between 5 and the agreed `fps`. Each frame may then be larger, so the connection still carries `kbps` |
 | `{"type":"bitrate","id":1,"kbps":900,"fps":30,"width":960,"height":540}` | The same, with a smaller picture. The engine accepts even sizes from a quarter of the agreed size up to the agreed size, and ignores others. It starts only the encoder again: the stream, the mouse and touch go on as before |
 | `{"type":"screen","name":"\\\\.\\DISPLAY5"}` | Stream this screen, one from the list. All streams show the same screen |
 | `{"type":"clipboard","id":1,"on":true}` | Share the clipboard with this stream, or stop. Off until the Host says so, and again when the Host leaves |

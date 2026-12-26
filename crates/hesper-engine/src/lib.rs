@@ -4,7 +4,15 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, Write};
 use std::net::IpAddr;
 
-pub const PIPE: &str = r"\\.\pipe\hesper-engine";
+pub const PIPE: &str = if TEST_PLACE {
+    r"\\.\pipe\hesper-test"
+} else {
+    r"\\.\pipe\hesper-engine"
+};
+
+/// Set while building, a Host for tests gets its own pipe and ports. Then it
+/// runs next to an installed Hesper.
+pub const TEST_PLACE: bool = option_env!("HESPER_TEST_PLACE").is_some();
 pub const PROTOCOL: u32 = 1;
 /// Longer lines are refused, so a broken peer can't fill the memory.
 const MAX_LINE: u64 = 16 * 1024;

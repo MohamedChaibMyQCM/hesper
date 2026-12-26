@@ -25,7 +25,9 @@ import subprocess, sys, tempfile, threading, time, uuid
 from pathlib import Path
 
 LINK = "/tmp/hesper-engine.sock"  # Inside WSL.
-ENGINE, PROXY, BASE, HOST_PORT = "127.0.0.1", "127.0.0.2", 40989, 47800
+ENGINE, PROXY, BASE = "127.0.0.1", "127.0.0.2", 40989
+# A Host built with HESPER_TEST_PLACE=1 runs next to an installed Hesper. Needs --wsl.
+HOST_PORT = 47810 if os.environ.get("HESPER_TEST_PLACE") else 47800
 SECONDS, DELAY = 90, 0.030  # 30 ms each way
 SLOW = 5_000
 # What Linux calls the buttons that the client presses, without the four arrows.

@@ -53,6 +53,8 @@ impl Limits {
 /// Small frames travel in padded packets with repair data, so this low target
 /// still sends about 1.2 Mbps at 30 frames a second.
 const MIN_KBPS: u32 = 500;
+/// For a connection where everything waits in a long queue.
+pub const JAMMED_KBPS: u32 = 100;
 const START_KBPS: u32 = 6_000;
 
 /// How far back the controller looks.
@@ -81,6 +83,14 @@ const RAISE_EVERY_MS: u64 = 500;
 /// from before it. Half still fits if the connection really got twice as slow.
 const AFTER_JAM: f64 = 0.5;
 const AFTER_JAM_RAISE: f64 = 1.35;
+/// A late reply while we send far less than allowed is no sign that the target
+/// was too much: we never tried it. Only be careful with the next movement.
+const UNPROVEN: f64 = 0.7;
+const CAREFUL: f64 = 0.5;
+/// So late that everything sent now waits behind old pictures. Then only
+/// sending almost nothing helps.
+const JAMMED_MS: u32 = 1_000;
+const FREE_MS: u32 = 500;
 /// How long a failed level is remembered as the likely limit.
 const CEILING_MEMORY_MS: u64 = 20_000;
 /// Cuts in a row that did not help: the loss is not caused by our bitrate.
@@ -138,6 +148,9 @@ pub struct Controller {
     ignore_loss_until: u64,
     /// The bitrate before a jam that only delayed, and whether we went up again.
     jam: Option<(f64, bool)>,
+    /// Shortest delay of this route, and whether pictures now wait far longer.
+    shortest: u32,
+    jammed: bool,
     started: bool,
 }
 
@@ -168,12 +181,19 @@ impl Controller {
             deep_cuts: 0,
             ignore_loss_until: 0,
             jam: None,
+            shortest: 0,
+            jammed: false,
             started: false,
         }
     }
 
     pub fn target_kbps(&self) -> u32 {
         self.target.round() as u32
+    }
+
+    /// Whether pictures wait so long on the way that new ones only add to it.
+    pub fn is_jammed(&self) -> bool {
+        self.jammed
     }
 
     pub fn limits(&self) -> Limits {
@@ -192,6 +212,8 @@ impl Controller {
         self.useless_cuts = 0;
         self.ignore_loss_until = 0;
         self.jam = None;
+        self.shortest = 0;
+        self.jammed = false;
         self.last_trouble = at_ms;
         self.settle_until = at_ms + WINDOW_MS;
         let careful = self.target.min(f64::from(self.limits.start_kbps));
@@ -236,11 +258,19 @@ impl Controller {
             return self.cut(s, loss, sent_kbps, true);
         }
         if rtt_high {
+            let first = self.waiting.is_none();
             if self.should_cut_for_delay(s) {
+                if first && sent_kbps < self.target * UNPROVEN {
+                    return self.be_careful(s, sent_kbps);
+                }
                 return self.cut(s, loss, sent_kbps, false);
             }
             // Still too high to ask for more.
             self.last_trouble = self.last_trouble.max(s.at_ms.saturating_sub(CALM_MS - RAISE_EVERY_MS));
+            return None;
+        }
+        if self.jammed {
+            self.last_trouble = s.at_ms;
             return None;
         }
         if loss <= LOSS_LIMIT {
@@ -293,6 +323,17 @@ impl Controller {
         }
         let news = s.rtt_ms != self.last_rtt.0 || s.at_ms >= self.last_rtt.1 + SAME_RTT_MS;
         if news {
+            self.shortest = match self.shortest {
+                0 => s.rtt_ms,
+                low => low.min(s.rtt_ms),
+            };
+            // A satellite is always slow; that is not a jam.
+            let longer = self.shortest.saturating_mul(2);
+            self.jammed = if self.jammed {
+                s.rtt_ms > FREE_MS.max(longer)
+            } else {
+                s.rtt_ms >= JAMMED_MS.max(longer.saturating_mul(2))
+            };
             // Two measurements must agree on a new low. One can be wrong, and
             // everything after it would look slow.
             let sure = s.rtt_ms.max(self.last_rtt.0);
@@ -359,6 +400,16 @@ impl Controller {
             Some((low, at)) if s.at_ms > at && s.rtt_ms > low => f64::from(s.rtt_ms - low) / (s.at_ms - at) as f64,
             _ => 0.0,
         }
+    }
+
+    /// A late reply on a nearly still screen. If it stays late, the next look
+    /// cuts for real.
+    fn be_careful(&mut self, s: Sample, sent_kbps: f64) -> Option<Decision> {
+        self.last_trouble = s.at_ms;
+        self.settle_until = s.at_ms + u64::from(s.rtt_ms.clamp(50, 400)) + 200;
+        let start = f64::from(self.limits.start_kbps);
+        let careful = (start * CAREFUL).max(sent_kbps / UNPROVEN);
+        self.set(self.target.min(careful), Reason::Delay)
     }
 
     fn cut(&mut self, s: Sample, loss: f64, sent_kbps: f64, losing: bool) -> Option<Decision> {
@@ -563,6 +614,62 @@ mod tests {
         assert_eq!(c.on_sample(sample(1_100, 40, 1, 6_000)), None);
         assert_eq!(c.on_sample(sample(1_200, 200, 0, 6_000)), None);
         assert_eq!(c.target_kbps(), 6_000);
+    }
+
+    /// Measured on 26 December 2026: 8.8 Mbps became 0.7 on a still page.
+    #[test]
+    fn a_late_reply_on_a_still_page_is_no_slow_connection() {
+        let mut c = Controller::new(Limits::for_session(15_000));
+        let mut at = 0;
+        let mut step = |c: &mut Controller, rtt, kbps| {
+            at += 100;
+            c.on_sample(sample(at, rtt, 0, kbps));
+        };
+        for _ in 0..100 {
+            let now = u64::from(c.target_kbps());
+            step(&mut c, 70, now);
+        }
+        for _ in 0..5 {
+            for i in 0..50 {
+                step(&mut c, if i < 5 { 150 } else { 70 + i % 3 }, 860);
+            }
+            assert!(c.target_kbps() >= 3_000, "{}", c.target_kbps());
+        }
+    }
+
+    #[test]
+    fn a_still_page_on_a_really_slow_connection_is_cut() {
+        let mut c = Controller::new(Limits::for_session(15_000));
+        for i in 1..=100u64 {
+            c.on_sample(sample(i * 100, 70, 0, 860));
+        }
+        for i in 101..=140u64 {
+            c.on_sample(sample(i * 100, 70 + (i as u32 - 100) * 20, 0, 860));
+        }
+        assert!(c.target_kbps() < 800, "{}", c.target_kbps());
+    }
+
+    #[test]
+    fn a_long_queue_is_a_jam_until_it_is_empty() {
+        let mut c = Controller::new(Limits::for_session(15_000));
+        let mut at = 0;
+        let mut hold = |c: &mut Controller, rtt: u32, n: u32| {
+            for i in 0..n {
+                at += 100;
+                c.on_sample(sample(at, rtt + i % 3, 0, 1_100));
+            }
+        };
+        hold(&mut c, 80, 50);
+        assert!(!c.is_jammed());
+        hold(&mut c, 4_000, 200);
+        assert!(c.is_jammed());
+        assert_eq!(c.target_kbps(), MIN_KBPS);
+        hold(&mut c, 90, 5);
+        assert!(!c.is_jammed());
+        // A satellite is always this slow.
+        let mut c = Controller::new(Limits::for_session(15_000));
+        hold(&mut c, 1_100, 100);
+        assert!(!c.is_jammed());
     }
 
     #[test]

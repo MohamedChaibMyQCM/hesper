@@ -24,7 +24,11 @@ fn main() -> std::io::Result<()> {
     // SAFETY: a new pipe handle, owned by the File from here on.
     let mut pipe = unsafe {
         let handle = CreateNamedPipeW(
-            w!(r"\\.\pipe\hesper-engine"),
+            if hesper_engine::TEST_PLACE {
+                w!(r"\\.\pipe\hesper-test")
+            } else {
+                w!(r"\\.\pipe\hesper-engine")
+            },
             PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
             PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS,
             1,
