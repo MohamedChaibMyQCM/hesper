@@ -1,0 +1,2295 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EOSIA Hesper <hesper@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 17:03:10 +0100
+Subject: [PATCH] Control the PC with fingers, zoom and a control bar
+
+Finger distances were counted in pixels, so on a sharp phone screen a tap
+became a movement and scrolling ran away. They are now in dp. Adds quick and
+exact pointer speed, tap and slide to drag, scrolling with momentum, direct
+touch that scrolls and holds, pinch to zoom, and a bar with the keyboard and
+the keys a phone does not have. The picture moves up above the keyboard.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../java/com/eosia/hesper/StreamControls.java | 446 ++++++++++++++++++
+ .../java/com/eosia/hesper/TouchControl.java   | 412 ++++++++++++++++
+ app/src/main/java/com/eosia/hesper/Zoom.java  |  87 ++++
+ app/src/main/java/com/limelight/Game.java     | 173 +------
+ .../input/touch/AbsoluteTouchContext.java     | 249 ----------
+ .../input/touch/RelativeTouchContext.java     | 331 -------------
+ .../binding/input/touch/TouchContext.java     |  11 -
+ app/src/main/res/values-ar/strings.xml        |  16 +-
+ app/src/main/res/values-fr/strings.xml        |  16 +-
+ app/src/main/res/values/strings.xml           |  16 +-
+ app/src/main/res/xml/preferences.xml          |   5 +
+ .../com/eosia/hesper/TouchControlTest.java    | 286 +++++++++++
+ 12 files changed, 1300 insertions(+), 748 deletions(-)
+ create mode 100644 app/src/main/java/com/eosia/hesper/StreamControls.java
+ create mode 100644 app/src/main/java/com/eosia/hesper/TouchControl.java
+ create mode 100644 app/src/main/java/com/eosia/hesper/Zoom.java
+ delete mode 100644 app/src/main/java/com/limelight/binding/input/touch/AbsoluteTouchContext.java
+ delete mode 100644 app/src/main/java/com/limelight/binding/input/touch/RelativeTouchContext.java
+ delete mode 100644 app/src/main/java/com/limelight/binding/input/touch/TouchContext.java
+ create mode 100644 app/src/test/java/com/eosia/hesper/TouchControlTest.java
+
+diff --git a/app/src/main/java/com/eosia/hesper/StreamControls.java b/app/src/main/java/com/eosia/hesper/StreamControls.java
+new file mode 100644
+index 0000000..a0595fa
+--- /dev/null
++++ b/app/src/main/java/com/eosia/hesper/StreamControls.java
+@@ -0,0 +1,446 @@
++// Part of EOSIA Hesper. SPDX-License-Identifier: GPL-3.0-only
++package com.eosia.hesper;
++
++import android.app.Activity;
++import android.content.pm.PackageManager;
++import android.content.res.ColorStateList;
++import android.graphics.Typeface;
++import android.graphics.drawable.GradientDrawable;
++import android.graphics.drawable.RippleDrawable;
++import android.os.Build;
++import android.os.Handler;
++import android.os.Looper;
++import android.preference.PreferenceManager;
++import android.view.Gravity;
++import android.view.HapticFeedbackConstants;
++import android.view.MotionEvent;
++import android.view.View;
++import android.view.WindowInsets;
++import android.widget.FrameLayout;
++import android.widget.HorizontalScrollView;
++import android.widget.LinearLayout;
++import android.widget.TextView;
++
++import com.limelight.R;
++import com.limelight.nvstream.NvConnection;
++import com.limelight.nvstream.input.KeyboardPacket;
++
++import java.util.ArrayList;
++import java.util.List;
++
++/** Fingers, zoom and the control bar while a stream is shown. */
++public class StreamControls implements TouchControl.Out, TouchControl.Clock {
++    public static final String TRACKPAD = "checkbox_touchscreen_trackpad";
++    public static final String BAR = "checkbox_control_bar";
++
++    private static final short KEY = (short) 0x8000;
++    private static final int VK_TAB = 0x09, VK_ESC = 0x1B, VK_LEFT = 0x25, VK_UP = 0x26, VK_RIGHT = 0x27,
++            VK_DOWN = 0x28, VK_DELETE = 0x2E, VK_WIN = 0x5B, VK_SHIFT = 0xA0, VK_CTRL = 0xA2, VK_ALT = 0xA4;
++
++    private final Activity activity;
++    private final NvConnection conn;
++    private final View picture;
++    private final Runnable keyboard;
++    private final boolean absoluteMouse;
++    private final float density;
++    private final Handler handler = new Handler(Looper.getMainLooper());
++    private final Zoom zoom = new Zoom();
++    private final TouchControl touch;
++
++    private final List<Held> held = new ArrayList<>();
++    private LinearLayout panel;
++    private TextView handle, mode, whole, hint;
++    private boolean open, hidden;
++    private int keyboardHeight;
++    private float lastPointY = -1;
++
++    /** A key like Ctrl that stays down until the next key. */
++    private static class Held {
++        TextView button;
++        int vk;
++        byte flag;
++        boolean down;
++    }
++
++    public StreamControls(Activity activity, NvConnection conn, View picture, boolean trackpad,
++                          boolean absoluteMouse, Runnable keyboard) {
++        this.activity = activity;
++        this.conn = conn;
++        this.picture = picture;
++        this.keyboard = keyboard;
++        this.absoluteMouse = absoluteMouse;
++        this.density = activity.getResources().getDisplayMetrics().density;
++        this.touch = new TouchControl(this, this, !trackpad);
++
++        FrameLayout parent = (FrameLayout) picture.getParent();
++        View.OnLayoutChangeListener relayout = (v, l, t, r, b, ol, ot, or, ob) -> layout();
++        parent.addOnLayoutChangeListener(relayout);
++        picture.addOnLayoutChangeListener(relayout);
++
++        boolean touchscreen = activity.getPackageManager().hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN);
++        if (touchscreen && PreferenceManager.getDefaultSharedPreferences(activity).getBoolean(BAR, true)) {
++            addBar(parent);
++        }
++        parent.setOnApplyWindowInsetsListener((v, insets) -> {
++            int height = keyboardHeight(insets);
++            if (height != keyboardHeight) {
++                keyboardHeight = height;
++                layout();
++                if (height > 0 && touch.isDirect() && lastPointY >= 0) {
++                    float at = zoom.y() + lastPointY * zoom.scale();
++                    zoom.show(at, 48 * density);
++                    apply();
++                }
++            }
++            return v.onApplyWindowInsets(insets);
++        });
++    }
++
++    private static int keyboardHeight(WindowInsets insets) {
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
++            return insets.isVisible(WindowInsets.Type.ime()) ? insets.getInsets(WindowInsets.Type.ime()).bottom : 0;
++        }
++        int bottom = insets.getSystemWindowInsetBottom();
++        return bottom > insets.getStableInsetBottom() ? bottom : 0;
++    }
++
++    // Fingers
++
++    /** Every finger event of the stream, in the coordinates of the picture's parent. */
++    public boolean onFingers(MotionEvent event) {
++        long now = event.getEventTime();
++        int count = event.getPointerCount();
++        switch (event.getActionMasked()) {
++            case MotionEvent.ACTION_DOWN:
++            case MotionEvent.ACTION_POINTER_DOWN:
++                float[] x = new float[count], y = new float[count];
++                for (int i = 0; i < count; i++) {
++                    x[i] = event.getX(i) / density;
++                    y[i] = event.getY(i) / density;
++                }
++                touch.down(x, y, now);
++                return true;
++            case MotionEvent.ACTION_MOVE:
++                for (int h = 0; h <= event.getHistorySize(); h++) {
++                    boolean last = h == event.getHistorySize();
++                    float[] mx = new float[count], my = new float[count];
++                    for (int i = 0; i < count; i++) {
++                        mx[i] = (last ? event.getX(i) : event.getHistoricalX(i, h)) / density;
++                        my[i] = (last ? event.getY(i) : event.getHistoricalY(i, h)) / density;
++                    }
++                    touch.move(mx, my, last ? now : event.getHistoricalEventTime(h));
++                }
++                return true;
++            case MotionEvent.ACTION_UP:
++            case MotionEvent.ACTION_POINTER_UP:
++                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
++                        && (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0) {
++                    touch.cancel();
++                }
++                else {
++                    touch.up(count - 1, now);
++                }
++                return true;
++            case MotionEvent.ACTION_CANCEL:
++                touch.cancel();
++                return true;
++            default:
++                return false;
++        }
++    }
++
++    @Override
++    public void move(int dx, int dy) {
++        if (absoluteMouse) {
++            conn.sendMouseMoveAsMousePosition((short) dx, (short) dy, (short) picture.getWidth(), (short) picture.getHeight());
++        }
++        else {
++            conn.sendMouseMove((short) dx, (short) dy);
++        }
++    }
++
++    @Override
++    public void point(float x, float y) {
++        lastPointY = zoom.inPictureY(y * density);
++        conn.sendMousePosition((short) zoom.inPictureX(x * density), (short) lastPointY,
++                (short) picture.getWidth(), (short) picture.getHeight());
++    }
++
++    @Override
++    public void button(int which, boolean down) {
++        if (down) {
++            conn.sendMouseButtonDown((byte) which);
++        }
++        else {
++            conn.sendMouseButtonUp((byte) which);
++            keyDone(); // Ctrl and a click.
++        }
++    }
++
++    @Override
++    public void scroll(int up, int right) {
++        if (up != 0) {
++            conn.sendMouseHighResScroll((short) up);
++        }
++        if (right != 0) {
++            conn.sendMouseHighResHScroll((short) right);
++        }
++    }
++
++    @Override
++    public void zoom(float factor, float x, float y) {
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) { // Older systems can't move a video.
++            zoom.by(factor, x * density, y * density);
++            apply();
++        }
++    }
++
++    @Override
++    public float[] pan(float dx, float dy) {
++        float[] rest = zoom.pan(dx * density, dy * density);
++        apply();
++        rest[0] /= density;
++        rest[1] /= density;
++        return rest;
++    }
++
++    @Override
++    public void keyboard() {
++        keyboard.run();
++    }
++
++    @Override
++    public void buzz() {
++        picture.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
++    }
++
++    @Override
++    public void after(Runnable what, long ms) {
++        handler.postDelayed(what, ms);
++    }
++
++    @Override
++    public void cancel(Runnable what) {
++        handler.removeCallbacks(what);
++    }
++
++    // Zoom
++
++    private void layout() {
++        View parent = (View) picture.getParent();
++        if (picture.getWidth() > 0) {
++            zoom.layout(picture.getWidth(), picture.getHeight(), parent.getWidth(), parent.getHeight() - keyboardHeight);
++            apply();
++        }
++    }
++
++    private void apply() {
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
++            return;
++        }
++        picture.setPivotX(0);
++        picture.setPivotY(0);
++        picture.setScaleX(zoom.scale());
++        picture.setScaleY(zoom.scale());
++        picture.setTranslationX(zoom.x() - picture.getLeft());
++        picture.setTranslationY(zoom.y() - picture.getTop());
++        if (whole != null) {
++            whole.setVisibility(zoom.scale() > 1 ? View.VISIBLE : View.GONE);
++        }
++    }
++
++    // Keys
++
++    /** Ctrl and the like that are on in the bar, for keys typed on any keyboard. */
++    public byte modifiers() {
++        byte flags = 0;
++        for (Held h : held) {
++            if (h.down) {
++                flags |= h.flag;
++            }
++        }
++        return flags;
++    }
++
++    /** A key was typed: let go of Ctrl and the like. */
++    public void keyDone() {
++        for (Held h : held) {
++            if (h.down) {
++                set(h, false);
++            }
++        }
++    }
++
++    private void set(Held h, boolean down) {
++        h.down = down;
++        if (!down) {
++            conn.sendKeyboardInput((short) (KEY | h.vk), KeyboardPacket.KEY_UP, modifiers(), (byte) 0);
++        }
++        else {
++            conn.sendKeyboardInput((short) (KEY | h.vk), KeyboardPacket.KEY_DOWN, modifiers(), (byte) 0);
++        }
++        h.button.setSelected(down);
++        h.button.setBackground(shape(down ? color(R.color.hesper_rose) : 0x22FFFFFF, 12));
++        h.button.setTextColor(color(down ? R.color.hesper_night : R.color.hesper_text));
++    }
++
++    private void type(int vk) {
++        byte flags = modifiers();
++        conn.sendKeyboardInput((short) (KEY | vk), KeyboardPacket.KEY_DOWN, flags, (byte) 0);
++        handler.postDelayed(() -> {
++            conn.sendKeyboardInput((short) (KEY | vk), KeyboardPacket.KEY_UP, flags, (byte) 0);
++            keyDone();
++        }, 40);
++    }
++
++    /** The stream pauses or ends: nothing may stay pressed on the PC. */
++    public void letGo() {
++        touch.cancel();
++        keyDone();
++    }
++
++    // The bar
++
++    private void addBar(FrameLayout parent) {
++        LinearLayout bar = new LinearLayout(activity);
++        bar.setOrientation(LinearLayout.VERTICAL);
++        bar.setGravity(Gravity.CENTER_HORIZONTAL);
++
++        panel = new LinearLayout(activity);
++        panel.setOrientation(LinearLayout.VERTICAL);
++        panel.setBackground(shape(0xF01B1D2E, 16));
++        panel.setPadding(dp(8), dp(8), dp(8), dp(6));
++        panel.setClickable(true); // Touches between the buttons stay here.
++        panel.setVisibility(View.GONE);
++
++        LinearLayout row = new LinearLayout(activity);
++        row.setLayoutDirection(View.LAYOUT_DIRECTION_LTR); // Keys keep their places in Arabic.
++        mode = button(row, "", null, v -> switchMode());
++        button(row, activity.getString(R.string.hesper_bar_keyboard), null, v -> keyboard.run());
++        whole = button(row, activity.getString(R.string.hesper_bar_whole), null, v -> {
++            zoom.reset();
++            apply();
++        });
++        button(row, "Esc", null, v -> type(VK_ESC));
++        button(row, "Tab", null, v -> type(VK_TAB));
++        holdKey(row, "Ctrl", VK_CTRL, KeyboardPacket.MODIFIER_CTRL);
++        holdKey(row, "Alt", VK_ALT, KeyboardPacket.MODIFIER_ALT);
++        holdKey(row, "Shift", VK_SHIFT, KeyboardPacket.MODIFIER_SHIFT);
++        // Windows opens its menu when this key goes up, so it is typed, not held.
++        button(row, "Win", null, v -> type(VK_WIN));
++        button(row, "Del", null, v -> type(VK_DELETE));
++        button(row, "\u2190", R.string.hesper_key_left, v -> type(VK_LEFT));
++        button(row, "\u2191", R.string.hesper_key_up, v -> type(VK_UP));
++        button(row, "\u2193", R.string.hesper_key_down, v -> type(VK_DOWN));
++        button(row, "\u2192", R.string.hesper_key_right, v -> type(VK_RIGHT));
++
++        HorizontalScrollView scroll = new HorizontalScrollView(activity);
++        scroll.setHorizontalScrollBarEnabled(false);
++        scroll.setFocusable(false);
++        scroll.addView(row);
++        panel.addView(scroll);
++
++        hint = new TextView(activity);
++        hint.setTextColor(color(R.color.hesper_soft));
++        hint.setTextSize(13);
++        hint.setPadding(dp(8), dp(6), dp(8), dp(2));
++        panel.addView(hint);
++
++        handle = new TextView(activity);
++        handle.setGravity(Gravity.CENTER);
++        handle.setTextColor(color(R.color.hesper_text));
++        handle.setTextSize(24);
++        handle.setIncludeFontPadding(false);
++        handle.setBackground(shape(0xB01B1D2E, 14));
++        handle.setOnClickListener(v -> show(!open));
++
++        bar.addView(panel, new LinearLayout.LayoutParams(-2, -2));
++        LinearLayout.LayoutParams small = new LinearLayout.LayoutParams(dp(64), dp(32));
++        small.topMargin = dp(4);
++        bar.addView(handle, small);
++
++        FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
++        place.setMargins(dp(24), dp(4), dp(24), 0);
++        parent.addView(bar, place);
++        showMode();
++        show(false);
++        apply();
++    }
++
++    private void show(boolean open) {
++        this.open = open;
++        panel.setVisibility(open ? View.VISIBLE : View.GONE);
++        handle.setText(open ? "\u25B4" : "\u25BE");
++        handle.setAlpha(open ? 1 : 0.75f);
++        handle.setContentDescription(activity.getString(open ? R.string.hesper_bar_close : R.string.hesper_bar_open));
++    }
++
++    private void switchMode() {
++        touch.setDirect(!touch.isDirect());
++        PreferenceManager.getDefaultSharedPreferences(activity).edit().putBoolean(TRACKPAD, !touch.isDirect()).apply();
++        showMode();
++    }
++
++    private void showMode() {
++        mode.setText(touch.isDirect() ? R.string.hesper_bar_direct : R.string.hesper_bar_trackpad);
++        hint.setText(touch.isDirect() ? R.string.hesper_hint_direct : R.string.hesper_hint_trackpad);
++    }
++
++    /** Hides the bar and the zoom in the small floating window. */
++    public void setHidden(boolean hidden) {
++        this.hidden = hidden;
++        if (hidden) {
++            letGo();
++            zoom.reset();
++            apply();
++        }
++        if (handle != null) {
++            ((View) handle.getParent()).setVisibility(this.hidden ? View.GONE : View.VISIBLE);
++        }
++    }
++
++    private void holdKey(LinearLayout row, String text, int vk, byte flag) {
++        Held h = new Held();
++        h.vk = vk;
++        h.flag = flag;
++        h.button = button(row, text, null, v -> set(h, !h.down));
++        held.add(h);
++    }
++
++    private TextView button(LinearLayout row, String text, Integer description, View.OnClickListener click) {
++        TextView b = new TextView(activity);
++        b.setText(text);
++        b.setTextSize(15);
++        b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
++        b.setTextColor(color(R.color.hesper_text));
++        b.setGravity(Gravity.CENTER);
++        b.setSingleLine(true);
++        b.setMinWidth(dp(48));
++        b.setPadding(dp(14), 0, dp(14), 0);
++        b.setBackground(shape(0x22FFFFFF, 12));
++        b.setFocusable(false); // Typed keys must keep going to the PC.
++        b.setOnClickListener(click);
++        if (description != null) {
++            b.setContentDescription(activity.getString(description));
++        }
++        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(-2, dp(48));
++        place.setMargins(dp(3), 0, dp(3), 0);
++        row.addView(b, place);
++        return b;
++    }
++
++    private RippleDrawable shape(int color, int corner) {
++        GradientDrawable d = new GradientDrawable();
++        d.setColor(color);
++        d.setCornerRadius(dp(corner));
++        return new RippleDrawable(ColorStateList.valueOf(0x44FFFFFF), d, null);
++    }
++
++    private int color(int id) {
++        return activity.getResources().getColor(id);
++    }
++
++    private int dp(int v) {
++        return Math.round(v * density);
++    }
++}
+diff --git a/app/src/main/java/com/eosia/hesper/TouchControl.java b/app/src/main/java/com/eosia/hesper/TouchControl.java
+new file mode 100644
+index 0000000..5796d65
+--- /dev/null
++++ b/app/src/main/java/com/eosia/hesper/TouchControl.java
+@@ -0,0 +1,412 @@
++// Part of EOSIA Hesper. SPDX-License-Identifier: GPL-3.0-only
++package com.eosia.hesper;
++
++/**
++ * Turns fingers on the screen into mouse actions. All distances are in dp, so
++ * it feels the same on every screen.
++ *
++ * Both ways: two fingers scroll, pinching zooms, a tap with two fingers is a
++ * right-click and a tap with three opens the keyboard.
++ *
++ * Trackpad: the pointer follows the finger. Tap to click. Tap and slide, or
++ * hold and slide, to drag.
++ *
++ * Direct: a tap clicks right there and a slide scrolls. Hold for a
++ * right-click, hold and slide to drag.
++ */
++public class TouchControl {
++    public static final int LEFT = 1, RIGHT = 3;
++
++    static final float SLOP = 8;
++    static final float PINCH = 24;
++    static final long TAP_MS = 300;
++    static final long AGAIN_MS = 250;
++    static final float AGAIN_DP = 40;
++    static final long HOLD_MS = 400;
++    static final long CLICK_MS = 60;
++    static final long GLIDE_MS = 16;
++    /** Wheel units for each dp. A PC wheel step is 120 units, about 100 pixels. */
++    static final float SCROLL = 3;
++
++    public interface Out {
++        void move(int dx, int dy);
++        /** Puts the pointer at this place on the screen, in dp. */
++        void point(float x, float y);
++        void button(int which, boolean down);
++        void scroll(int up, int right);
++        void zoom(float factor, float x, float y);
++        /** Moves a zoomed picture. Returns what is left at its edge. */
++        float[] pan(float dx, float dy);
++        void keyboard();
++        /** Lets the user feel that holding worked. */
++        void buzz();
++    }
++
++    public interface Clock {
++        void after(Runnable what, long ms);
++        void cancel(Runnable what);
++    }
++
++    private enum Doing { NOTHING, PRESS, MOVE, HELD, DRAG, TWO, SCROLL, ZOOM, THREE, DONE }
++
++    private final Out out;
++    private final Clock clock;
++    private boolean direct;
++
++    private Doing doing = Doing.NOTHING;
++    private float startX, startY, lastX, lastY, startSpan, lastSpan;
++    private long startTime, lastTime;
++    private float leftX, leftY;
++    private boolean slid;
++    private float tapX, tapY;
++    private long tapTime = -AGAIN_MS - 1;
++    private int pressed;
++    private boolean releaseWaits;
++    private float speedX, speedY;
++    private boolean gliding, stopped;
++
++    private final Runnable release = new Runnable() {
++        @Override
++        public void run() {
++            letGo();
++        }
++    };
++    private final Runnable hold = new Runnable() {
++        @Override
++        public void run() {
++            held();
++        }
++    };
++    private final Runnable glide = new Runnable() {
++        @Override
++        public void run() {
++            glideOn();
++        }
++    };
++
++    public TouchControl(Out out, Clock clock, boolean direct) {
++        this.out = out;
++        this.clock = clock;
++        this.direct = direct;
++    }
++
++    public boolean isDirect() {
++        return direct;
++    }
++
++    public void setDirect(boolean direct) {
++        cancel();
++        this.direct = direct;
++    }
++
++    /** A finger came down. The arrays hold every finger that is down now. */
++    public void down(float[] x, float[] y, long now) {
++        clock.cancel(glide);
++        stopped = gliding; // A touch that stops the page is not a click.
++        gliding = false;
++        if (x.length == 1) {
++            one(x[0], y[0], now);
++            return;
++        }
++        if (doing == Doing.DRAG || doing == Doing.HELD || doing == Doing.DONE) {
++            return; // A second finger must not break a drag.
++        }
++        clock.cancel(hold);
++        if (x.length == 2) {
++            doing = Doing.TWO;
++            startTime = now;
++            begin(middle(x), middle(y), now);
++            startSpan = lastSpan = span(x, y);
++        }
++        else if (x.length == 3 && doing == Doing.TWO) {
++            doing = Doing.THREE;
++        }
++        else {
++            doing = Doing.DONE;
++        }
++    }
++
++    private void one(float x, float y, long now) {
++        boolean again = now - tapTime <= AGAIN_MS && far(x - tapX, y - tapY) <= AGAIN_DP;
++        letGo();
++        doing = Doing.PRESS;
++        slid = false;
++        startTime = now;
++        begin(x, y, now);
++        if (again && !direct) {
++            // The second press of a double click, or the start of a drag.
++            press(LEFT);
++            doing = Doing.DRAG;
++        }
++        else {
++            clock.after(hold, HOLD_MS);
++        }
++    }
++
++    private void begin(float x, float y, long now) {
++        startX = lastX = x;
++        startY = lastY = y;
++        lastTime = now;
++        leftX = leftY = speedX = speedY = 0;
++    }
++
++    public void move(float[] x, float[] y, long now) {
++        if (x.length == 1) {
++            moveOne(x[0], y[0], now);
++        }
++        else if (x.length == 2) {
++            moveTwo(middle(x), middle(y), span(x, y), now);
++        }
++    }
++
++    private void moveOne(float x, float y, long now) {
++        if (doing != Doing.PRESS && doing != Doing.MOVE && doing != Doing.HELD
++                && doing != Doing.DRAG && doing != Doing.SCROLL) {
++            return;
++        }
++        if (!slid) {
++            if (far(x - startX, y - startY) <= SLOP) {
++                return;
++            }
++            slid = true;
++            clock.cancel(hold);
++            if (doing == Doing.PRESS) {
++                doing = direct ? Doing.SCROLL : Doing.MOVE;
++                if (direct) {
++                    out.point(startX, startY); // The wheel works where the pointer is.
++                }
++            }
++            else if (doing == Doing.HELD) {
++                press(LEFT);
++                doing = Doing.DRAG;
++            }
++            if (!direct || doing == Doing.SCROLL) {
++                follow(x, y, now);
++                return; // Start from here, so that nothing jumps.
++            }
++        }
++        if (doing == Doing.SCROLL) {
++            scrollTo(x, y, now);
++        }
++        else if (direct) {
++            out.point(x, y);
++            follow(x, y, now);
++        }
++        else {
++            float dx = x - lastX, dy = y - lastY;
++            float gain = gain(far(dx, dy) / Math.max(1, now - lastTime));
++            leftX += dx * gain;
++            leftY += dy * gain;
++            int wholeX = (int) leftX, wholeY = (int) leftY;
++            leftX -= wholeX;
++            leftY -= wholeY;
++            if (wholeX != 0 || wholeY != 0) {
++                out.move(wholeX, wholeY);
++            }
++            follow(x, y, now);
++        }
++    }
++
++    /** Slow fingers are exact, quick ones cross the screen. Speed in dp per ms. */
++    static float gain(float speed) {
++        return Math.max(1.2f, Math.min(4, 1.2f + (speed - 0.15f) * 2.5f));
++    }
++
++    private void moveTwo(float x, float y, float span, long now) {
++        if (doing == Doing.TWO) {
++            float moved = far(x - startX, y - startY);
++            float opened = Math.abs(span - startSpan);
++            if (opened > PINCH && opened > moved) {
++                doing = Doing.ZOOM;
++            }
++            else if (moved > SLOP) {
++                doing = Doing.SCROLL;
++                if (direct) {
++                    out.point(startX, startY);
++                }
++            }
++            else {
++                return;
++            }
++            lastSpan = span;
++            follow(x, y, now);
++            return;
++        }
++        if (doing == Doing.ZOOM) {
++            if (span > 1 && lastSpan > 1) {
++                out.zoom(span / lastSpan, x, y);
++            }
++            out.pan(x - lastX, y - lastY);
++            lastSpan = span;
++            follow(x, y, now);
++        }
++        else if (doing == Doing.SCROLL) {
++            scrollTo(x, y, now);
++        }
++    }
++
++    private void scrollTo(float x, float y, long now) {
++        float dx = x - lastX, dy = y - lastY;
++        float ms = Math.max(1, now - lastTime);
++        speedX = speedX * 0.6f + dx / ms * 0.4f;
++        speedY = speedY * 0.6f + dy / ms * 0.4f;
++        roll(dx, dy);
++        follow(x, y, now);
++    }
++
++    /** Moves a zoomed picture first, and scrolls the page once its edge is reached. */
++    private void roll(float dx, float dy) {
++        float[] rest = out.pan(dx, dy);
++        // Fingers are never quite straight: keep only the main direction.
++        if (Math.abs(rest[0]) < Math.abs(rest[1]) * 1.5f) {
++            rest[0] = 0;
++        }
++        leftX -= rest[0] * SCROLL;
++        leftY += rest[1] * SCROLL;
++        int right = (int) leftX, up = (int) leftY;
++        leftX -= right;
++        leftY -= up;
++        if (right != 0 || up != 0) {
++            out.scroll(up, right);
++        }
++    }
++
++    private void glideOn() {
++        speedX *= 0.94f;
++        speedY *= 0.94f;
++        gliding = far(speedX, speedY) >= 0.05f;
++        if (!gliding) {
++            return;
++        }
++        roll(speedX * GLIDE_MS, speedY * GLIDE_MS);
++        clock.after(glide, GLIDE_MS);
++    }
++
++    /** A finger went up. {@code left} is how many are still down. */
++    public void up(int left, long now) {
++        clock.cancel(hold);
++        boolean quick = now - startTime <= TAP_MS;
++        switch (doing) {
++            case PRESS:
++                if (stopped) {
++                    break;
++                }
++                if (direct && !(startTime - tapTime <= AGAIN_MS && far(startX - tapX, startY - tapY) <= AGAIN_DP)) {
++                    // The second tap of a double click stays exactly on the first.
++                    out.point(startX, startY);
++                }
++                if (quick || direct) {
++                    click(LEFT);
++                    tapped(now);
++                }
++                break;
++            case HELD:
++                out.point(startX, startY);
++                click(RIGHT);
++                break;
++            case DRAG:
++                letGo();
++                if (!slid && quick) {
++                    tapped(now);
++                }
++                break;
++            case TWO:
++                if (quick) {
++                    if (direct) {
++                        out.point(startX, startY);
++                    }
++                    click(RIGHT);
++                }
++                break;
++            case SCROLL:
++                // A finger that rested before it left does not throw the page.
++                if (now - lastTime < 60) {
++                    clock.after(glide, GLIDE_MS);
++                }
++                break;
++            case THREE:
++                if (left > 0) {
++                    return; // Wait for the last finger.
++                }
++                if (quick) {
++                    out.keyboard();
++                }
++                break;
++            default:
++                break;
++        }
++        doing = left > 0 ? Doing.DONE : Doing.NOTHING;
++    }
++
++    private void tapped(long now) {
++        tapTime = now;
++        tapX = startX;
++        tapY = startY;
++    }
++
++    /** Android took the touch away, or the stream ends: leave no button pressed. */
++    public void cancel() {
++        clock.cancel(hold);
++        clock.cancel(glide);
++        gliding = false;
++        letGo();
++        doing = Doing.NOTHING;
++    }
++
++    private void held() {
++        if (doing != Doing.PRESS) {
++            return;
++        }
++        if (direct) {
++            doing = Doing.HELD;
++            out.point(startX, startY);
++        }
++        else {
++            press(LEFT);
++            doing = Doing.DRAG;
++        }
++        out.buzz();
++    }
++
++    private void press(int which) {
++        letGo();
++        pressed = which;
++        out.button(which, true);
++    }
++
++    private void letGo() {
++        if (releaseWaits) {
++            clock.cancel(release);
++            releaseWaits = false;
++        }
++        if (pressed != 0) {
++            out.button(pressed, false);
++            pressed = 0;
++        }
++    }
++
++    /** Some programs only look at the buttons now and then, so hold it a moment. */
++    private void click(int which) {
++        press(which);
++        releaseWaits = true;
++        clock.after(release, CLICK_MS);
++    }
++
++    private void follow(float x, float y, long now) {
++        lastX = x;
++        lastY = y;
++        lastTime = now;
++    }
++
++    private static float far(float x, float y) {
++        return (float) Math.hypot(x, y);
++    }
++
++    private static float middle(float[] v) {
++        return (v[0] + v[1]) / 2;
++    }
++
++    private static float span(float[] x, float[] y) {
++        return far(x[0] - x[1], y[0] - y[1]);
++    }
++}
+diff --git a/app/src/main/java/com/eosia/hesper/Zoom.java b/app/src/main/java/com/eosia/hesper/Zoom.java
+new file mode 100644
+index 0000000..fe49444
+--- /dev/null
++++ b/app/src/main/java/com/eosia/hesper/Zoom.java
+@@ -0,0 +1,87 @@
++// Part of EOSIA Hesper. SPDX-License-Identifier: GPL-3.0-only
++package com.eosia.hesper;
++
++/** Where the picture is on the screen while the user zooms, in screen pixels. */
++public class Zoom {
++    public static final float MOST = 6;
++
++    private float width, height;
++    private float room, roomDown;
++    private float scale = 1, x, y;
++
++    /** The picture's size without zoom, and the part of the screen that is not covered. */
++    public void layout(float width, float height, float room, float roomDown) {
++        this.width = width;
++        this.height = height;
++        this.room = room;
++        this.roomDown = roomDown;
++        fit();
++    }
++
++    public void reset() {
++        scale = 1;
++        x = y = 0;
++        fit();
++    }
++
++    /** Zooms so that the point under the fingers stays there. */
++    public void by(float factor, float atX, float atY) {
++        float next = Math.max(1, Math.min(MOST, scale * factor));
++        if (next < 1.03f) {
++            next = 1;
++        }
++        x = atX - (atX - x) * next / scale;
++        y = atY - (atY - y) * next / scale;
++        scale = next;
++        fit();
++    }
++
++    /** Moves the picture. Returns what is left once an edge is reached: {x, y}. */
++    public float[] pan(float dx, float dy) {
++        float oldX = x, oldY = y;
++        x += dx;
++        y += dy;
++        fit();
++        return new float[] {dx - (x - oldX), dy - (y - oldY)};
++    }
++
++    /** Moves the picture up or down until this point can be seen. */
++    public void show(float atY, float margin) {
++        if (atY > roomDown - margin) {
++            pan(0, roomDown - margin - atY);
++        }
++        else if (atY < margin) {
++            pan(0, margin - atY);
++        }
++    }
++
++    private void fit() {
++        x = fit(x, width * scale, room);
++        y = fit(y, height * scale, roomDown);
++    }
++
++    private static float fit(float at, float size, float room) {
++        return size <= room ? (room - size) / 2 : Math.max(room - size, Math.min(0, at));
++    }
++
++    public float scale() {
++        return scale;
++    }
++
++    public float x() {
++        return x;
++    }
++
++    public float y() {
++        return y;
++    }
++
++    /** A place on the screen as a place in the picture without zoom. */
++    public float inPictureX(float atX) {
++        return Math.max(0, Math.min(width, (atX - x) / scale));
++    }
++
++    public float inPictureY(float atY) {
++        return Math.max(0, Math.min(height, (atY - y) / scale));
++    }
++}
+diff --git a/app/src/main/java/com/limelight/Game.java b/app/src/main/java/com/limelight/Game.java
+index 822b2ec..89db58d 100644
+--- a/app/src/main/java/com/limelight/Game.java
++++ b/app/src/main/java/com/limelight/Game.java
+@@ -1,6 +1,7 @@
+ package com.limelight;
+ 
+ 
++import com.eosia.hesper.StreamControls;
+ import com.eosia.hesper.FindPc;
+ import com.eosia.hesper.Reconnect;
+ import com.eosia.hesper.SharedClipboard;
+@@ -10,11 +11,8 @@ import com.limelight.binding.input.ControllerHandler;
+ import com.limelight.binding.input.KeyboardTranslator;
+ import com.limelight.binding.input.capture.InputCaptureManager;
+ import com.limelight.binding.input.capture.InputCaptureProvider;
+-import com.limelight.binding.input.touch.AbsoluteTouchContext;
+-import com.limelight.binding.input.touch.RelativeTouchContext;
+ import com.limelight.binding.input.driver.UsbDriverService;
+ import com.limelight.binding.input.evdev.EvdevListener;
+-import com.limelight.binding.input.touch.TouchContext;
+ import com.limelight.binding.input.virtual_controller.VirtualController;
+ import com.limelight.binding.video.CrashListener;
+ import com.limelight.binding.video.MediaCodecDecoderRenderer;
+@@ -99,11 +97,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+     private int lastButtonState = 0;
+ 
+     // Only 2 touches are supported
+-    private final TouchContext[] touchContextMap = new TouchContext[2];
+-    private long threeFingerDownTime = 0;
++    private StreamControls streamControls;
+ 
+-    private static final int REFERENCE_HORIZ_RES = 1280;
+-    private static final int REFERENCE_VERT_RES = 720;
+ 
+     private static final int STYLUS_DOWN_DEAD_ZONE_DELAY = 100;
+     private static final int STYLUS_DOWN_DEAD_ZONE_RADIUS = 20;
+@@ -111,7 +106,6 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+     private static final int STYLUS_UP_DEAD_ZONE_DELAY = 150;
+     private static final int STYLUS_UP_DEAD_ZONE_RADIUS = 50;
+ 
+-    private static final int THREE_FINGER_TAP_THRESHOLD = 300;
+ 
+     private ControllerHandler controllerHandler;
+     private KeyboardTranslator keyboardTranslator;
+@@ -522,17 +516,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+         InputManager inputManager = (InputManager) getSystemService(Context.INPUT_SERVICE);
+         inputManager.registerInputDeviceListener(keyboardTranslator, null);
+ 
+-        // Initialize touch contexts
+-        for (int i = 0; i < touchContextMap.length; i++) {
+-            if (!prefConfig.touchscreenTrackpad) {
+-                touchContextMap[i] = new AbsoluteTouchContext(conn, i, streamView);
+-            }
+-            else {
+-                touchContextMap[i] = new RelativeTouchContext(conn, i,
+-                        REFERENCE_HORIZ_RES, REFERENCE_VERT_RES,
+-                        streamView, prefConfig);
+-            }
+-        }
++        streamControls = new StreamControls(this, conn, streamView, prefConfig.touchscreenTrackpad,
++                prefConfig.absoluteMouseMode, this::toggleKeyboard);
+ 
+         if (prefConfig.onscreenController) {
+             // create virtual onscreen controller
+@@ -620,6 +605,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+             if (isInPictureInPictureMode()) {
+                 isHidingOverlays = true;
++                streamControls.setHidden(true);
+ 
+                 if (virtualController != null) {
+                     virtualController.hide();
+@@ -636,6 +622,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+             }
+             else {
+                 isHidingOverlays = false;
++                streamControls.setHidden(false);
+ 
+                 // Restore overlays to previous state when leaving PiP
+ 
+@@ -775,6 +762,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+         // We can't guarantee the state of modifiers keys which may have
+         // lifted while focus was not on us. Clear the modifier state.
+         this.modifierFlags = 0;
++        if (!hasFocus && streamControls != null) {
++            streamControls.letGo();
++        }
+ 
+         // With Android native pointer capture, capture is lost when focus is lost,
+         // so it must be requested again when focus is regained.
+@@ -1423,7 +1413,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+     }
+ 
+     private byte getModifierState() {
+-        return (byte) modifierFlags;
++        return (byte) (modifierFlags | streamControls.modifiers());
+     }
+ 
+     @Override
+@@ -1490,6 +1480,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+                 int unicodeChar = event.getUnicodeChar();
+                 if ((unicodeChar & KeyCharacterMap.COMBINING_ACCENT) == 0 && (unicodeChar & KeyCharacterMap.COMBINING_ACCENT_MASK) != 0) {
+                     conn.sendUtf8Text(""+(char)unicodeChar);
++                    streamControls.keyDone();
+                     return true;
+                 }
+ 
+@@ -1567,6 +1558,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+ 
+             conn.sendKeyboardInput(translated, KeyboardPacket.KEY_UP, getModifierState(event),
+                     keyboardTranslator.hasNormalizedMapping(event.getKeyCode(), event.getDeviceId()) ? 0 : MoonBridge.SS_KBE_FLAG_NON_NORMALIZED);
++            if (!KeyEvent.isModifierKey(event.getKeyCode())) {
++                streamControls.keyDone();
++            }
+         }
+ 
+         return true;
+@@ -1594,16 +1588,6 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+         return true;
+     }
+ 
+-    private TouchContext getTouchContext(int actionIndex)
+-    {
+-        if (actionIndex < touchContextMap.length) {
+-            return touchContextMap[actionIndex];
+-        }
+-        else {
+-            return null;
+-        }
+-    }
+-
+     @Override
+     public void toggleKeyboard() {
+         LimeLog.info("Toggling keyboard overlay");
+@@ -1659,8 +1643,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+         // For the containing background view, we must subtract the origin
+         // of the StreamView to get video-relative coordinates.
+         if (view != streamView) {
+-            normalizedX -= streamView.getX();
+-            normalizedY -= streamView.getY();
++            normalizedX = (normalizedX - streamView.getX()) / streamView.getScaleX();
++            normalizedY = (normalizedY - streamView.getY()) / streamView.getScaleY();
+         }
+ 
+         normalizedX = Math.max(normalizedX, 0.0f);
+@@ -2107,126 +2091,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+                     return true;
+                 }
+ 
+-                // If this is the parent view, we'll offset our coordinates to appear as if they
+-                // are relative to the StreamView like our StreamView touch events are.
+-                float xOffset, yOffset;
+-                if (view != streamView && !prefConfig.touchscreenTrackpad) {
+-                    xOffset = -streamView.getX();
+-                    yOffset = -streamView.getY();
+-                }
+-                else {
+-                    xOffset = 0.f;
+-                    yOffset = 0.f;
+-                }
+-
+-                int actionIndex = event.getActionIndex();
+-
+-                int eventX = (int)(event.getX(actionIndex) + xOffset);
+-                int eventY = (int)(event.getY(actionIndex) + yOffset);
+-
+-                // Special handling for 3 finger gesture
+-                if (event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN &&
+-                        event.getPointerCount() == 3) {
+-                    // Three fingers down
+-                    threeFingerDownTime = event.getEventTime();
+-
+-                    // Cancel the first and second touches to avoid
+-                    // erroneous events
+-                    for (TouchContext aTouchContext : touchContextMap) {
+-                        aTouchContext.cancelTouch();
+-                    }
+-
+-                    return true;
+-                }
+-
+-                // TODO: Re-enable native touch when have a better solution for handling
+-                // cancelled touches from Android gestures and 3 finger taps to activate
+-                // the software keyboard.
+-                /*if (!prefConfig.touchscreenTrackpad && trySendTouchEvent(view, event)) {
+-                    // If this host supports touch events and absolute touch is enabled,
+-                    // send it directly as a touch event.
+-                    return true;
+-                }*/
+-
+-                TouchContext context = getTouchContext(actionIndex);
+-                if (context == null) {
+-                    return false;
+-                }
+-
+-                switch (event.getActionMasked())
+-                {
+-                case MotionEvent.ACTION_POINTER_DOWN:
+-                case MotionEvent.ACTION_DOWN:
+-                    for (TouchContext touchContext : touchContextMap) {
+-                        touchContext.setPointerCount(event.getPointerCount());
+-                    }
+-                    context.touchDownEvent(eventX, eventY, event.getEventTime(), true);
+-                    break;
+-                case MotionEvent.ACTION_POINTER_UP:
+-                case MotionEvent.ACTION_UP:
+-                    if (event.getPointerCount() == 1 &&
+-                            (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || (event.getFlags() & MotionEvent.FLAG_CANCELED) == 0)) {
+-                        // All fingers up
+-                        if (event.getEventTime() - threeFingerDownTime < THREE_FINGER_TAP_THRESHOLD) {
+-                            // This is a 3 finger tap to bring up the keyboard
+-                            toggleKeyboard();
+-                            return true;
+-                        }
+-                    }
+-
+-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0) {
+-                        context.cancelTouch();
+-                    }
+-                    else {
+-                        context.touchUpEvent(eventX, eventY, event.getEventTime());
+-                    }
+-
+-                    for (TouchContext touchContext : touchContextMap) {
+-                        touchContext.setPointerCount(event.getPointerCount() - 1);
+-                    }
+-                    if (actionIndex == 0 && event.getPointerCount() > 1 && !context.isCancelled()) {
+-                        // The original secondary touch now becomes primary
+-                        context.touchDownEvent(
+-                                (int)(event.getX(1) + xOffset),
+-                                (int)(event.getY(1) + yOffset),
+-                                event.getEventTime(), false);
+-                    }
+-                    break;
+-                case MotionEvent.ACTION_MOVE:
+-                    // ACTION_MOVE is special because it always has actionIndex == 0
+-                    // We'll call the move handlers for all indexes manually
+-
+-                    // First process the historical events
+-                    for (int i = 0; i < event.getHistorySize(); i++) {
+-                        for (TouchContext aTouchContextMap : touchContextMap) {
+-                            if (aTouchContextMap.getActionIndex() < event.getPointerCount())
+-                            {
+-                                aTouchContextMap.touchMoveEvent(
+-                                        (int)(event.getHistoricalX(aTouchContextMap.getActionIndex(), i) + xOffset),
+-                                        (int)(event.getHistoricalY(aTouchContextMap.getActionIndex(), i) + yOffset),
+-                                        event.getHistoricalEventTime(i));
+-                            }
+-                        }
+-                    }
+-
+-                    // Now process the current values
+-                    for (TouchContext aTouchContextMap : touchContextMap) {
+-                        if (aTouchContextMap.getActionIndex() < event.getPointerCount())
+-                        {
+-                            aTouchContextMap.touchMoveEvent(
+-                                    (int)(event.getX(aTouchContextMap.getActionIndex()) + xOffset),
+-                                    (int)(event.getY(aTouchContextMap.getActionIndex()) + yOffset),
+-                                    event.getEventTime());
+-                        }
+-                    }
+-                    break;
+-                case MotionEvent.ACTION_CANCEL:
+-                    for (TouchContext aTouchContext : touchContextMap) {
+-                        aTouchContext.cancelTouch();
+-                        aTouchContext.setPointerCount(0);
+-                    }
+-                    break;
+-                default:
++                if (!streamControls.onFingers(event)) {
+                     return false;
+                 }
+             }
+@@ -2257,8 +2122,8 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+         else {
+             // For the containing background view, we must subtract the origin
+             // of the StreamView to get video-relative coordinates.
+-            eventX = event.getX(0) - streamView.getX();
+-            eventY = event.getY(0) - streamView.getY();
++            eventX = (event.getX(0) - streamView.getX()) / streamView.getScaleX();
++            eventY = (event.getY(0) - streamView.getY()) / streamView.getScaleY();
+         }
+ 
+         if (event.getPointerCount() == 1 && event.getActionIndex() == 0 &&
+diff --git a/app/src/main/java/com/limelight/binding/input/touch/AbsoluteTouchContext.java b/app/src/main/java/com/limelight/binding/input/touch/AbsoluteTouchContext.java
+deleted file mode 100644
+index d5fb470..0000000
+--- a/app/src/main/java/com/limelight/binding/input/touch/AbsoluteTouchContext.java
++++ /dev/null
+@@ -1,249 +0,0 @@
+-package com.limelight.binding.input.touch;
+-
+-import android.os.Handler;
+-import android.os.Looper;
+-import android.view.View;
+-
+-import com.limelight.nvstream.NvConnection;
+-import com.limelight.nvstream.input.MouseButtonPacket;
+-
+-public class AbsoluteTouchContext implements TouchContext {
+-    private int lastTouchDownX = 0;
+-    private int lastTouchDownY = 0;
+-    private long lastTouchDownTime = 0;
+-    private int lastTouchUpX = 0;
+-    private int lastTouchUpY = 0;
+-    private long lastTouchUpTime = 0;
+-    private int lastTouchLocationX = 0;
+-    private int lastTouchLocationY = 0;
+-    private boolean cancelled;
+-    private boolean confirmedLongPress;
+-    private boolean confirmedTap;
+-
+-    private final Runnable longPressRunnable = new Runnable() {
+-        @Override
+-        public void run() {
+-            // This timer should have already expired, but cancel it just in case
+-            cancelTapDownTimer();
+-
+-            // Switch from a left click to a right click after a long press
+-            confirmedLongPress = true;
+-            if (confirmedTap) {
+-                conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT);
+-            }
+-            conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_RIGHT);
+-        }
+-    };
+-
+-    private final Runnable tapDownRunnable = new Runnable() {
+-        @Override
+-        public void run() {
+-            // Start our tap
+-            tapConfirmed();
+-        }
+-    };
+-
+-    private final NvConnection conn;
+-    private final int actionIndex;
+-    private final View targetView;
+-    private final Handler handler;
+-
+-    private final Runnable leftButtonUpRunnable = new Runnable() {
+-        @Override
+-        public void run() {
+-            conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT);
+-        }
+-    };
+-
+-    private static final int SCROLL_SPEED_FACTOR = 3;
+-
+-    private static final int LONG_PRESS_TIME_THRESHOLD = 650;
+-    private static final int LONG_PRESS_DISTANCE_THRESHOLD = 30;
+-
+-    private static final int DOUBLE_TAP_TIME_THRESHOLD = 250;
+-    private static final int DOUBLE_TAP_DISTANCE_THRESHOLD = 60;
+-
+-    private static final int TOUCH_DOWN_DEAD_ZONE_TIME_THRESHOLD = 100;
+-    private static final int TOUCH_DOWN_DEAD_ZONE_DISTANCE_THRESHOLD = 20;
+-
+-    public AbsoluteTouchContext(NvConnection conn, int actionIndex, View view)
+-    {
+-        this.conn = conn;
+-        this.actionIndex = actionIndex;
+-        this.targetView = view;
+-        this.handler = new Handler(Looper.getMainLooper());
+-    }
+-
+-    @Override
+-    public int getActionIndex()
+-    {
+-        return actionIndex;
+-    }
+-
+-    @Override
+-    public boolean touchDownEvent(int eventX, int eventY, long eventTime, boolean isNewFinger)
+-    {
+-        if (!isNewFinger) {
+-            // We don't handle finger transitions for absolute mode
+-            return true;
+-        }
+-
+-        lastTouchLocationX = lastTouchDownX = eventX;
+-        lastTouchLocationY = lastTouchDownY = eventY;
+-        lastTouchDownTime = eventTime;
+-        cancelled = confirmedTap = confirmedLongPress = false;
+-
+-        if (actionIndex == 0) {
+-            // Start the timers
+-            startTapDownTimer();
+-            startLongPressTimer();
+-        }
+-
+-        return true;
+-    }
+-
+-    private boolean distanceExceeds(int deltaX, int deltaY, double limit) {
+-        return Math.sqrt(Math.pow(deltaX, 2) + Math.pow(deltaY, 2)) > limit;
+-    }
+-
+-    private void updatePosition(int eventX, int eventY) {
+-        // We may get values slightly outside our view region on ACTION_HOVER_ENTER and ACTION_HOVER_EXIT.
+-        // Normalize these to the view size. We can't just drop them because we won't always get an event
+-        // right at the boundary of the view, so dropping them would result in our cursor never really
+-        // reaching the sides of the screen.
+-        eventX = Math.min(Math.max(eventX, 0), targetView.getWidth());
+-        eventY = Math.min(Math.max(eventY, 0), targetView.getHeight());
+-
+-        conn.sendMousePosition((short)eventX, (short)eventY, (short)targetView.getWidth(), (short)targetView.getHeight());
+-    }
+-
+-    @Override
+-    public void touchUpEvent(int eventX, int eventY, long eventTime)
+-    {
+-        if (cancelled) {
+-            return;
+-        }
+-
+-        if (actionIndex == 0) {
+-            // Cancel the timers
+-            cancelLongPressTimer();
+-            cancelTapDownTimer();
+-
+-            // Raise the mouse buttons that we currently have down
+-            if (confirmedLongPress) {
+-                conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
+-            }
+-            else if (confirmedTap) {
+-                conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT);
+-            }
+-            else {
+-                // If we get here, this means that the tap completed within the touch down
+-                // deadzone time. We'll need to send the touch down and up events now at the
+-                // original touch down position.
+-                tapConfirmed();
+-
+-                // Release the left mouse button in 100ms to allow for apps that use polling
+-                // to detect mouse button presses.
+-                handler.removeCallbacks(leftButtonUpRunnable);
+-                handler.postDelayed(leftButtonUpRunnable, 100);
+-            }
+-        }
+-
+-        lastTouchLocationX = lastTouchUpX = eventX;
+-        lastTouchLocationY = lastTouchUpY = eventY;
+-        lastTouchUpTime = eventTime;
+-    }
+-
+-    private void startLongPressTimer() {
+-        cancelLongPressTimer();
+-        handler.postDelayed(longPressRunnable, LONG_PRESS_TIME_THRESHOLD);
+-    }
+-
+-    private void cancelLongPressTimer() {
+-        handler.removeCallbacks(longPressRunnable);
+-    }
+-
+-    private void startTapDownTimer() {
+-        cancelTapDownTimer();
+-        handler.postDelayed(tapDownRunnable, TOUCH_DOWN_DEAD_ZONE_TIME_THRESHOLD);
+-    }
+-
+-    private void cancelTapDownTimer() {
+-        handler.removeCallbacks(tapDownRunnable);
+-    }
+-
+-    private void tapConfirmed() {
+-        if (confirmedTap || confirmedLongPress) {
+-            return;
+-        }
+-
+-        confirmedTap = true;
+-        cancelTapDownTimer();
+-
+-        // Left button down at original position
+-        if (lastTouchDownTime - lastTouchUpTime > DOUBLE_TAP_TIME_THRESHOLD ||
+-                distanceExceeds(lastTouchDownX - lastTouchUpX, lastTouchDownY - lastTouchUpY, DOUBLE_TAP_DISTANCE_THRESHOLD)) {
+-            // Don't reposition for finger down events within the deadzone. This makes double-clicking easier.
+-            updatePosition(lastTouchDownX, lastTouchDownY);
+-        }
+-        conn.sendMouseButtonDown(MouseButtonPacket.BUTTON_LEFT);
+-    }
+-
+-    @Override
+-    public boolean touchMoveEvent(int eventX, int eventY, long eventTime)
+-    {
+-        if (cancelled) {
+-            return true;
+-        }
+-
+-        if (actionIndex == 0) {
+-            if (distanceExceeds(eventX - lastTouchDownX, eventY - lastTouchDownY, LONG_PRESS_DISTANCE_THRESHOLD)) {
+-                // Moved too far since touch down. Cancel the long press timer.
+-                cancelLongPressTimer();
+-            }
+-
+-            // Ignore motion within the deadzone period after touch down
+-            if (confirmedTap || distanceExceeds(eventX - lastTouchDownX, eventY - lastTouchDownY, TOUCH_DOWN_DEAD_ZONE_DISTANCE_THRESHOLD)) {
+-                tapConfirmed();
+-                updatePosition(eventX, eventY);
+-            }
+-        }
+-        else if (actionIndex == 1) {
+-            conn.sendMouseHighResScroll((short)((eventY - lastTouchLocationY) * SCROLL_SPEED_FACTOR));
+-        }
+-
+-        lastTouchLocationX = eventX;
+-        lastTouchLocationY = eventY;
+-
+-        return true;
+-    }
+-
+-    @Override
+-    public void cancelTouch() {
+-        cancelled = true;
+-
+-        // Cancel the timers
+-        cancelLongPressTimer();
+-        cancelTapDownTimer();
+-
+-        // Raise the mouse buttons
+-        if (confirmedLongPress) {
+-            conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
+-        }
+-        else if (confirmedTap) {
+-            conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT);
+-        }
+-    }
+-
+-    @Override
+-    public boolean isCancelled() {
+-        return cancelled;
+-    }
+-
+-    @Override
+-    public void setPointerCount(int pointerCount) {
+-        if (actionIndex == 0 && pointerCount > 1) {
+-            cancelTouch();
+-        }
+-    }
+-}
+diff --git a/app/src/main/java/com/limelight/binding/input/touch/RelativeTouchContext.java b/app/src/main/java/com/limelight/binding/input/touch/RelativeTouchContext.java
+deleted file mode 100644
+index 7ed8f09..0000000
+--- a/app/src/main/java/com/limelight/binding/input/touch/RelativeTouchContext.java
++++ /dev/null
+@@ -1,331 +0,0 @@
+-package com.limelight.binding.input.touch;
+-
+-import android.os.Handler;
+-import android.os.Looper;
+-import android.view.View;
+-
+-import com.limelight.nvstream.NvConnection;
+-import com.limelight.nvstream.input.MouseButtonPacket;
+-import com.limelight.preferences.PreferenceConfiguration;
+-
+-public class RelativeTouchContext implements TouchContext {
+-    private int lastTouchX = 0;
+-    private int lastTouchY = 0;
+-    private int originalTouchX = 0;
+-    private int originalTouchY = 0;
+-    private long originalTouchTime = 0;
+-    private boolean cancelled;
+-    private boolean confirmedMove;
+-    private boolean confirmedDrag;
+-    private boolean confirmedScroll;
+-    private double distanceMoved;
+-    private double xFactor, yFactor;
+-    private int pointerCount;
+-    private int maxPointerCountInGesture;
+-
+-    private final NvConnection conn;
+-    private final int actionIndex;
+-    private final int referenceWidth;
+-    private final int referenceHeight;
+-    private final View targetView;
+-    private final PreferenceConfiguration prefConfig;
+-    private final Handler handler;
+-
+-    private final Runnable dragTimerRunnable = new Runnable() {
+-        @Override
+-        public void run() {
+-            // Check if someone already set move
+-            if (confirmedMove) {
+-                return;
+-            }
+-
+-            // The drag should only be processed for the primary finger
+-            if (actionIndex != maxPointerCountInGesture - 1) {
+-                return;
+-            }
+-
+-            // We haven't been cancelled before the timer expired so begin dragging
+-            confirmedDrag = true;
+-            conn.sendMouseButtonDown(getMouseButtonIndex());
+-        }
+-    };
+-
+-    // Indexed by MouseButtonPacket.BUTTON_XXX - 1
+-    private final Runnable[] buttonUpRunnables = new Runnable[] {
+-            new Runnable() {
+-                @Override
+-                public void run() {
+-                    conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_LEFT);
+-                }
+-            },
+-            new Runnable() {
+-                @Override
+-                public void run() {
+-                    conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_MIDDLE);
+-                }
+-            },
+-            new Runnable() {
+-                @Override
+-                public void run() {
+-                    conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_RIGHT);
+-                }
+-            },
+-            new Runnable() {
+-                @Override
+-                public void run() {
+-                    conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_X1);
+-                }
+-            },
+-            new Runnable() {
+-                @Override
+-                public void run() {
+-                    conn.sendMouseButtonUp(MouseButtonPacket.BUTTON_X2);
+-                }
+-            }
+-    };
+-
+-    private static final int TAP_MOVEMENT_THRESHOLD = 20;
+-    private static final int TAP_DISTANCE_THRESHOLD = 25;
+-    private static final int TAP_TIME_THRESHOLD = 250;
+-    private static final int DRAG_TIME_THRESHOLD = 650;
+-
+-    private static final int SCROLL_SPEED_FACTOR = 5;
+-
+-    public RelativeTouchContext(NvConnection conn, int actionIndex,
+-                                int referenceWidth, int referenceHeight,
+-                                View view, PreferenceConfiguration prefConfig)
+-    {
+-        this.conn = conn;
+-        this.actionIndex = actionIndex;
+-        this.referenceWidth = referenceWidth;
+-        this.referenceHeight = referenceHeight;
+-        this.targetView = view;
+-        this.prefConfig = prefConfig;
+-        this.handler = new Handler(Looper.getMainLooper());
+-    }
+-
+-    @Override
+-    public int getActionIndex()
+-    {
+-        return actionIndex;
+-    }
+-
+-    private boolean isWithinTapBounds(int touchX, int touchY)
+-    {
+-        int xDelta = Math.abs(touchX - originalTouchX);
+-        int yDelta = Math.abs(touchY - originalTouchY);
+-        return xDelta <= TAP_MOVEMENT_THRESHOLD &&
+-                yDelta <= TAP_MOVEMENT_THRESHOLD;
+-    }
+-
+-    private boolean isTap(long eventTime)
+-    {
+-        if (confirmedDrag || confirmedMove || confirmedScroll) {
+-            return false;
+-        }
+-
+-        // If this input wasn't the last finger down, do not report
+-        // a tap. This ensures we don't report duplicate taps for each
+-        // finger on a multi-finger tap gesture
+-        if (actionIndex + 1 != maxPointerCountInGesture) {
+-            return false;
+-        }
+-
+-        long timeDelta = eventTime - originalTouchTime;
+-        return isWithinTapBounds(lastTouchX, lastTouchY) && timeDelta <= TAP_TIME_THRESHOLD;
+-    }
+-
+-    private byte getMouseButtonIndex()
+-    {
+-        if (actionIndex == 1) {
+-            return MouseButtonPacket.BUTTON_RIGHT;
+-        }
+-        else {
+-            return MouseButtonPacket.BUTTON_LEFT;
+-        }
+-    }
+-
+-    @Override
+-    public boolean touchDownEvent(int eventX, int eventY, long eventTime, boolean isNewFinger)
+-    {
+-        // Get the view dimensions to scale inputs on this touch
+-        xFactor = referenceWidth / (double)targetView.getWidth();
+-        yFactor = referenceHeight / (double)targetView.getHeight();
+-
+-        originalTouchX = lastTouchX = eventX;
+-        originalTouchY = lastTouchY = eventY;
+-
+-        if (isNewFinger) {
+-            maxPointerCountInGesture = pointerCount;
+-            originalTouchTime = eventTime;
+-            cancelled = confirmedDrag = confirmedMove = confirmedScroll = false;
+-            distanceMoved = 0;
+-
+-            if (actionIndex == 0) {
+-                // Start the timer for engaging a drag
+-                startDragTimer();
+-            }
+-        }
+-
+-        return true;
+-    }
+-
+-    @Override
+-    public void touchUpEvent(int eventX, int eventY, long eventTime)
+-    {
+-        if (cancelled) {
+-            return;
+-        }
+-
+-        // Cancel the drag timer
+-        cancelDragTimer();
+-
+-        byte buttonIndex = getMouseButtonIndex();
+-
+-        if (confirmedDrag) {
+-            // Raise the button after a drag
+-            conn.sendMouseButtonUp(buttonIndex);
+-        }
+-        else if (isTap(eventTime))
+-        {
+-            // Lower the mouse button
+-            conn.sendMouseButtonDown(buttonIndex);
+-
+-            // Release the mouse button in 100ms to allow for apps that use polling
+-            // to detect mouse button presses.
+-            Runnable buttonUpRunnable = buttonUpRunnables[buttonIndex - 1];
+-            handler.removeCallbacks(buttonUpRunnable);
+-            handler.postDelayed(buttonUpRunnable, 100);
+-        }
+-    }
+-
+-    private void startDragTimer() {
+-        cancelDragTimer();
+-        handler.postDelayed(dragTimerRunnable, DRAG_TIME_THRESHOLD);
+-    }
+-
+-    private void cancelDragTimer() {
+-        handler.removeCallbacks(dragTimerRunnable);
+-    }
+-
+-    private void checkForConfirmedMove(int eventX, int eventY) {
+-        // If we've already confirmed something, get out now
+-        if (confirmedMove || confirmedDrag) {
+-            return;
+-        }
+-
+-        // If it leaves the tap bounds before the drag time expires, it's a move.
+-        if (!isWithinTapBounds(eventX, eventY)) {
+-            confirmedMove = true;
+-            cancelDragTimer();
+-            return;
+-        }
+-
+-        // Check if we've exceeded the maximum distance moved
+-        distanceMoved += Math.sqrt(Math.pow(eventX - lastTouchX, 2) + Math.pow(eventY - lastTouchY, 2));
+-        if (distanceMoved >= TAP_DISTANCE_THRESHOLD) {
+-            confirmedMove = true;
+-            cancelDragTimer();
+-            return;
+-        }
+-    }
+-
+-    private void checkForConfirmedScroll() {
+-        // Enter scrolling mode if we've already left the tap zone
+-        // and we have 2 fingers on screen. Leave scroll mode if
+-        // we no longer have 2 fingers on screen
+-        confirmedScroll = (actionIndex == 0 && pointerCount == 2 && confirmedMove);
+-    }
+-
+-    @Override
+-    public boolean touchMoveEvent(int eventX, int eventY, long eventTime)
+-    {
+-        if (cancelled) {
+-            return true;
+-        }
+-
+-        if (eventX != lastTouchX || eventY != lastTouchY)
+-        {
+-            checkForConfirmedMove(eventX, eventY);
+-            checkForConfirmedScroll();
+-
+-            // We only send moves and drags for the primary touch point
+-            if (actionIndex == 0) {
+-                int deltaX = eventX - lastTouchX;
+-                int deltaY = eventY - lastTouchY;
+-
+-                // Scale the deltas based on the factors passed to our constructor
+-                deltaX = (int) Math.round((double) Math.abs(deltaX) * xFactor);
+-                deltaY = (int) Math.round((double) Math.abs(deltaY) * yFactor);
+-
+-                // Fix up the signs
+-                if (eventX < lastTouchX) {
+-                    deltaX = -deltaX;
+-                }
+-                if (eventY < lastTouchY) {
+-                    deltaY = -deltaY;
+-                }
+-
+-                if (pointerCount == 2) {
+-                    if (confirmedScroll) {
+-                        conn.sendMouseHighResScroll((short)(deltaY * SCROLL_SPEED_FACTOR));
+-                    }
+-                } else {
+-                    if (prefConfig.absoluteMouseMode) {
+-                        conn.sendMouseMoveAsMousePosition(
+-                                (short) deltaX,
+-                                (short) deltaY,
+-                                (short) targetView.getWidth(),
+-                                (short) targetView.getHeight());
+-                    }
+-                    else {
+-                        conn.sendMouseMove((short) deltaX, (short) deltaY);
+-                    }
+-                }
+-
+-                // If the scaling factor ended up rounding deltas to zero, wait until they are
+-                // non-zero to update lastTouch that way devices that report small touch events often
+-                // will work correctly
+-                if (deltaX != 0) {
+-                    lastTouchX = eventX;
+-                }
+-                if (deltaY != 0) {
+-                    lastTouchY = eventY;
+-                }
+-            }
+-            else {
+-                lastTouchX = eventX;
+-                lastTouchY = eventY;
+-            }
+-        }
+-
+-        return true;
+-    }
+-
+-    @Override
+-    public void cancelTouch() {
+-        cancelled = true;
+-
+-        // Cancel the drag timer
+-        cancelDragTimer();
+-
+-        // If it was a confirmed drag, we'll need to raise the button now
+-        if (confirmedDrag) {
+-            conn.sendMouseButtonUp(getMouseButtonIndex());
+-        }
+-    }
+-
+-    @Override
+-    public boolean isCancelled() {
+-        return cancelled;
+-    }
+-
+-    @Override
+-    public void setPointerCount(int pointerCount) {
+-        this.pointerCount = pointerCount;
+-
+-        if (pointerCount > maxPointerCountInGesture) {
+-            maxPointerCountInGesture = pointerCount;
+-        }
+-    }
+-}
+diff --git a/app/src/main/java/com/limelight/binding/input/touch/TouchContext.java b/app/src/main/java/com/limelight/binding/input/touch/TouchContext.java
+deleted file mode 100644
+index a04388f..0000000
+--- a/app/src/main/java/com/limelight/binding/input/touch/TouchContext.java
++++ /dev/null
+@@ -1,11 +0,0 @@
+-package com.limelight.binding.input.touch;
+-
+-public interface TouchContext {
+-    int getActionIndex();
+-    void setPointerCount(int pointerCount);
+-    boolean touchDownEvent(int eventX, int eventY, long eventTime, boolean isNewFinger);
+-    boolean touchMoveEvent(int eventX, int eventY, long eventTime);
+-    void touchUpEvent(int eventX, int eventY, long eventTime);
+-    void cancelTouch();
+-    boolean isCancelled();
+-}
+diff --git a/app/src/main/res/values-ar/strings.xml b/app/src/main/res/values-ar/strings.xml
+index 51d786b..aaff966 100644
+--- a/app/src/main/res/values-ar/strings.xml
++++ b/app/src/main/res/values-ar/strings.xml
+@@ -154,7 +154,7 @@
+     <string name="summary_checkbox_gamepad_motion_fallback">يستخدم مستشعرات الحركة في جهازك إن لم تكن يد التحكم أو نسخة Android تدعمها.\nملاحظة: قد يجعل هذا الخيار يد التحكم تظهر على الحاسوب كيد تحكم PlayStation.</string>
+     <string name="category_input_settings">إعدادات الإدخال</string>
+     <string name="title_checkbox_touchscreen_trackpad">استخدام شاشة اللمس كلوحة لمس</string>
+-    <string name="summary_checkbox_touchscreen_trackpad">عند التشغيل، تعمل الشاشة كلوحة لمس. وعند الإيقاف، تتحكم مباشرة في مؤشر الفأرة.</string>
++    <string name="summary_checkbox_touchscreen_trackpad">تشغيل: حرّك إصبعك لتحريك المؤشر كما في الحاسوب المحمول. إيقاف: المس مباشرة ما تريد النقر عليه.</string>
+     <string name="title_checkbox_absolute_mouse_mode">وضع الفأرة لسطح المكتب البعيد</string>
+     <string name="summary_checkbox_absolute_mouse_mode">يجعل حركة الفأرة طبيعية أكثر عند استخدام سطح المكتب، لكنه لا يتوافق مع ألعاب كثيرة.</string>
+     <string name="title_checkbox_mouse_nav_buttons">تشغيل زرّي الرجوع والتقدم في الفأرة</string>
+@@ -254,4 +254,18 @@
+     <string name="hesper_help_title">طريقة الاتصال</string>
+     <string name="hesper_help_body">1. شغّل Hesper على حاسوبك.\n\n2. في المنزل، يظهر حاسوبك هنا وحده. وخارج المنزل، وصّل الجهازين بشبكة Tailscale، ثم اضغط + واكتب عنوان الحاسوب في Tailscale.\n\n3. اضغط على الحاسوب. في المرة الأولى، اكتب على الحاسوب الرقم الظاهر هنا.\n\nأثناء البث، اضغط بإصبع واحد للنقر، وبإصبعين للنقر الأيمن، وبثلاثة أصابع لفتح لوحة المفاتيح.</string>
+     <string name="hesper_credits">‏EOSIA Hesper %1$s. مبني على Moonlight for Android %2$s من مشروع Moonlight Game Streaming. برنامج حر برخصة GNU GPL الإصدار 3، دون أي ضمان. ومن حقك الحصول على شفرته المصدرية.</string>
++    <string name="title_checkbox_control_bar">إظهار شريط التحكم</string>
++    <string name="summary_checkbox_control_bar">زر صغير أعلى البث يفتح لوحة المفاتيح والمفاتيح الخاصة وإعدادات اللمس</string>
++    <string name="hesper_bar_open">فتح شريط التحكم</string>
++    <string name="hesper_bar_close">إغلاق شريط التحكم</string>
++    <string name="hesper_bar_trackpad">لوحة لمس</string>
++    <string name="hesper_bar_direct">لمس مباشر</string>
++    <string name="hesper_bar_keyboard">لوحة المفاتيح</string>
++    <string name="hesper_bar_whole">الشاشة كاملة</string>
++    <string name="hesper_hint_trackpad">المس للنقر، واستعمل إصبعين للنقر الأيمن أو التمرير، وباعد بينهما للتكبير. للسحب، اضغط مطولًا ثم حرّك.</string>
++    <string name="hesper_hint_direct">المس للنقر، وحرّك للتمرير، واضغط مطولًا للنقر الأيمن، وباعد بين إصبعين للتكبير. للسحب، اضغط مطولًا ثم حرّك.</string>
++    <string name="hesper_key_left">سهم يسار</string>
++    <string name="hesper_key_up">سهم أعلى</string>
++    <string name="hesper_key_down">سهم أسفل</string>
++    <string name="hesper_key_right">سهم يمين</string>
+ </resources>
+diff --git a/app/src/main/res/values-fr/strings.xml b/app/src/main/res/values-fr/strings.xml
+index c1cccd5..aa6183f 100644
+--- a/app/src/main/res/values-fr/strings.xml
++++ b/app/src/main/res/values-fr/strings.xml
+@@ -121,7 +121,7 @@
+     <string name="summary_audio_config_list">Activer le son surround 5.1 ou 7.1 pour les systèmes home cinéma</string>
+     <string name="category_input_settings">Paramètres d\'entrée</string>
+     <string name="title_checkbox_touchscreen_trackpad">Utiliser l\'écran tactile comme trackpad</string>
+-    <string name="summary_checkbox_touchscreen_trackpad">Si activé, l\'écran tactile agit comme un trackpad. Si désactivé, l\'écran tactile contrôle directement le curseur de la souris.</string>
++    <string name="summary_checkbox_touchscreen_trackpad">Activé : glissez un doigt pour déplacer le pointeur, comme sur un portable. Désactivé : touchez directement ce que vous voulez cliquer.</string>
+     <string name="title_checkbox_multi_controller">Détécter automatiquement la présence de manette</string>
+     <string name="summary_checkbox_multi_controller">Décocher cette option force une manette à toujours être présente</string>
+     <string name="title_checkbox_vibrate_fallback">Émuler les vibrations de la manette avec l\'appareil</string>
+@@ -277,4 +277,18 @@
+     <string name="hesper_help_title">Comment se connecter</string>
+     <string name="hesper_help_body">1. Lancez Hesper sur votre PC.\n\n2. Chez vous, le PC apparaît ici tout seul. Ailleurs, connectez les deux à Tailscale, touchez + et saisissez l\'adresse Tailscale du PC.\n\n3. Touchez le PC. La première fois, saisissez sur le PC le code affiché ici.\n\nPendant la session, touchez avec un doigt pour cliquer, deux pour un clic droit, trois pour ouvrir le clavier.</string>
+     <string name="hesper_credits">EOSIA Hesper %1$s. Basé sur Moonlight pour Android %2$s, du Moonlight Game Streaming Project. Logiciel libre sous licence GNU GPL version 3, sans garantie. Vous avez droit à son code source.</string>
++    <string name="title_checkbox_control_bar">Afficher la barre de contrôle</string>
++    <string name="summary_checkbox_control_bar">Un petit bouton en haut du stream ouvre le clavier, les touches spéciales et les réglages tactiles</string>
++    <string name="hesper_bar_open">Ouvrir la barre de contrôle</string>
++    <string name="hesper_bar_close">Fermer la barre de contrôle</string>
++    <string name="hesper_bar_trackpad">Trackpad</string>
++    <string name="hesper_bar_direct">Toucher direct</string>
++    <string name="hesper_bar_keyboard">Clavier</string>
++    <string name="hesper_bar_whole">Écran entier</string>
++    <string name="hesper_hint_trackpad">Touchez pour cliquer, deux doigts pour le clic droit ou défiler, pincez pour zoomer. Pour glisser, maintenez puis déplacez.</string>
++    <string name="hesper_hint_direct">Touchez pour cliquer, glissez pour défiler, maintenez pour le clic droit, pincez pour zoomer. Pour déplacer, maintenez puis glissez.</string>
++    <string name="hesper_key_left">Flèche gauche</string>
++    <string name="hesper_key_up">Flèche haut</string>
++    <string name="hesper_key_down">Flèche bas</string>
++    <string name="hesper_key_right">Flèche droite</string>
+ </resources>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 828f57d..beb7496 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -184,7 +184,7 @@
+ 
+     <string name="category_input_settings">Input Settings</string>
+     <string name="title_checkbox_touchscreen_trackpad">Use the touchscreen as a trackpad</string>
+-    <string name="summary_checkbox_touchscreen_trackpad">If enabled, the touchscreen acts like a trackpad. If disabled, the touchscreen directly controls the mouse cursor.</string>
++    <string name="summary_checkbox_touchscreen_trackpad">On: slide a finger to move the pointer, like on a laptop. Off: tap directly on what you want to click.</string>
+     <string name="title_checkbox_absolute_mouse_mode">Remote desktop mouse mode</string>
+     <string name="summary_checkbox_absolute_mouse_mode">This can make mouse acceleration behave more naturally for remote desktop usage, but it is incompatible with many games.</string>
+     <string name="title_checkbox_mouse_nav_buttons">Enable back and forward mouse buttons</string>
+@@ -302,4 +302,18 @@
+     <string name="hesper_help_title">How to connect</string>
+     <string name="hesper_help_body">1. Start Hesper on your PC.\n\n2. At home, your PC appears here by itself. Away from home, connect both to Tailscale, tap + and type the PC\'s Tailscale address.\n\n3. Tap the PC. The first time, type the number shown here on the PC.\n\nWhile streaming, tap with one finger to click, with two to right-click, and with three to open the keyboard.</string>
+     <string name="hesper_credits">EOSIA Hesper %1$s. Built on Moonlight for Android %2$s by the Moonlight Game Streaming Project. Free software under the GNU GPL version 3, without warranty. You have the right to its source code.</string>
++    <string name="title_checkbox_control_bar">Show the control bar</string>
++    <string name="summary_checkbox_control_bar">A small button at the top of the stream opens the keyboard, special keys and the touch settings</string>
++    <string name="hesper_bar_open">Open the control bar</string>
++    <string name="hesper_bar_close">Close the control bar</string>
++    <string name="hesper_bar_trackpad">Trackpad</string>
++    <string name="hesper_bar_direct">Direct touch</string>
++    <string name="hesper_bar_keyboard">Keyboard</string>
++    <string name="hesper_bar_whole">Whole screen</string>
++    <string name="hesper_hint_trackpad">Tap to click, two fingers to right-click or scroll, pinch to zoom. To drag, hold and then slide.</string>
++    <string name="hesper_hint_direct">Tap to click, slide to scroll, hold to right-click, pinch to zoom. To drag, hold and then slide.</string>
++    <string name="hesper_key_left">Left arrow</string>
++    <string name="hesper_key_up">Up arrow</string>
++    <string name="hesper_key_down">Down arrow</string>
++    <string name="hesper_key_right">Right arrow</string>
+ </resources>
+diff --git a/app/src/main/res/xml/preferences.xml b/app/src/main/res/xml/preferences.xml
+index ba7d478..f4218b8 100644
+--- a/app/src/main/res/xml/preferences.xml
++++ b/app/src/main/res/xml/preferences.xml
+@@ -134,6 +134,11 @@
+             android:title="@string/title_checkbox_touchscreen_trackpad"
+             android:summary="@string/summary_checkbox_touchscreen_trackpad"
+             android:defaultValue="true" />
++        <CheckBoxPreference
++            android:key="checkbox_control_bar"
++            android:title="@string/title_checkbox_control_bar"
++            android:summary="@string/summary_checkbox_control_bar"
++            android:defaultValue="true" />
+         <CheckBoxPreference
+             android:key="checkbox_mouse_nav_buttons"
+             android:title="@string/title_checkbox_mouse_nav_buttons"
+diff --git a/app/src/test/java/com/eosia/hesper/TouchControlTest.java b/app/src/test/java/com/eosia/hesper/TouchControlTest.java
+new file mode 100644
+index 0000000..741f2b5
+--- /dev/null
++++ b/app/src/test/java/com/eosia/hesper/TouchControlTest.java
+@@ -0,0 +1,286 @@
++// Part of EOSIA Hesper. SPDX-License-Identifier: GPL-3.0-only
++package com.eosia.hesper;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertTrue;
++
++import org.junit.Test;
++
++import java.util.ArrayList;
++import java.util.List;
++
++public class TouchControlTest implements TouchControl.Out, TouchControl.Clock {
++    private final List<String> did = new ArrayList<>();
++    private final List<Object[]> later = new ArrayList<>();
++    private long now = 10_000;
++    private int movedX, scrolledUp, scrolledRight;
++    private final Zoom picture = new Zoom();
++    private TouchControl touch;
++
++    private void start(boolean direct) {
++        picture.layout(800, 400, 800, 400);
++        touch = new TouchControl(this, this, direct);
++    }
++
++    @Override public void move(int dx, int dy) { movedX += dx; }
++    @Override public void point(float x, float y) { did.add("at " + (int) x + "," + (int) y); }
++    @Override public void button(int which, boolean down) { did.add((which == 1 ? "left " : "right ") + (down ? "down" : "up")); }
++    @Override public void scroll(int up, int right) { scrolledUp += up; scrolledRight += right; }
++    @Override public void zoom(float factor, float x, float y) { picture.by(factor, x, y); }
++    @Override public float[] pan(float dx, float dy) { return picture.pan(dx, dy); }
++    @Override public void keyboard() { did.add("keyboard"); }
++    @Override public void buzz() { did.add("buzz"); }
++    @Override public void after(Runnable what, long ms) { later.add(new Object[] {now + ms, what}); }
++    @Override public void cancel(Runnable what) { later.removeIf(l -> l[1] == what); }
++
++    private void pass(long ms) {
++        long end = now + ms;
++        while (true) {
++            Object[] next = null;
++            for (Object[] l : later) {
++                if ((long) l[0] <= end && (next == null || (long) l[0] < (long) next[0])) next = l;
++            }
++            if (next == null) break;
++            later.remove(next);
++            now = (long) next[0];
++            ((Runnable) next[1]).run();
++        }
++        now = end;
++    }
++
++    private static float[] f(float... v) { return v; }
++
++    private void tap(float x, float y) {
++        touch.down(f(x), f(y), now);
++        pass(50);
++        touch.move(f(x + 3), f(y + 3), now);
++        pass(20);
++        touch.up(0, now);
++    }
++
++    private void slide(float x, float y, float dx, float dy, long ms) {
++        touch.down(f(x), f(y), now);
++        slideOn(x, y, dx, dy, ms);
++    }
++
++    private void slideOn(float x, float y, float dx, float dy, long ms) {
++        for (int i = 1; i <= 20; i++) {
++            pass(ms / 20);
++            touch.move(f(x + dx * i / 20), f(y + dy * i / 20), now);
++        }
++    }
++
++    private void slideTwo(float dx, float dy, float open) {
++        touch.down(f(300), f(200), now);
++        touch.down(f(300, 400), f(200, 200), now);
++        for (int i = 1; i <= 20; i++) {
++            pass(10);
++            float o = open * i / 40;
++            touch.move(f(300 + dx * i / 20 - o, 400 + dx * i / 20 + o), f(200 + dy * i / 20, 200 + dy * i / 20), now);
++        }
++    }
++
++    private void did(String... what) {
++        assertEquals(java.util.Arrays.asList(what), did);
++    }
++
++    @Test
++    public void aShakyTapIsStillAClick() {
++        start(false);
++        tap(100, 100);
++        pass(500);
++        did("left down", "left up");
++        assertEquals(0, movedX);
++    }
++
++    @Test
++    public void twoQuickTapsAreADoubleClick() {
++        start(false);
++        tap(100, 100);
++        pass(80);
++        tap(110, 105);
++        did("left down", "left up", "left down", "left up");
++    }
++
++    @Test
++    public void tapAndSlideDrags() {
++        start(false);
++        tap(100, 100);
++        pass(80);
++        slide(100, 100, 200, 0, 300);
++        assertTrue(movedX > 200);
++        did("left down", "left up", "left down");
++        touch.up(0, now);
++        did("left down", "left up", "left down", "left up");
++    }
++
++    @Test
++    public void slowIsExactAndFastIsFar() {
++        start(false);
++        slide(100, 100, 100, 0, 2_000);
++        touch.up(0, now);
++        int slow = movedX;
++        movedX = 0;
++        pass(1_000);
++        slide(100, 100, 100, 0, 80);
++        touch.up(0, now);
++        assertTrue(slow + " " + movedX, slow > 90 && slow < 130 && movedX > slow * 2);
++        did();
++    }
++
++    @Test
++    public void holdingDragsOnTheTrackpad() {
++        start(false);
++        touch.down(f(100), f(100), now);
++        pass(500);
++        did("left down", "buzz");
++        // Another finger that lands by accident changes nothing.
++        touch.down(f(100, 300), f(100, 300), now);
++        touch.up(1, now);
++        touch.up(0, now);
++        did("left down", "buzz", "left up");
++    }
++
++    @Test
++    public void directTouchClicksWhereYouTap() {
++        start(true);
++        tap(120, 90);
++        pass(100);
++        tap(130, 95);
++        pass(500);
++        did("at 120,90", "left down", "left up", "left down", "left up");
++    }
++
++    @Test
++    public void directHoldIsARightClickOrADrag() {
++        start(true);
++        touch.down(f(50), f(60), now);
++        pass(500);
++        touch.up(0, now);
++        pass(100);
++        did("at 50,60", "buzz", "at 50,60", "right down", "right up");
++        did.clear();
++        pass(1_000);
++        touch.down(f(50), f(60), now);
++        pass(500);
++        slideOn(50, 60, 100, 0, 200);
++        touch.up(0, now);
++        assertEquals("left down", did.get(2));
++        assertEquals("at 150,60", did.get(did.size() - 2));
++        assertEquals("left up", did.get(did.size() - 1));
++    }
++
++    @Test
++    public void directSlideScrollsWithTheFinger() {
++        start(true);
++        slide(400, 300, 5, -200, 400);
++        pass(100); // The finger rests, so the page does not go on.
++        touch.up(0, now);
++        int at = scrolledUp;
++        assertTrue("" + at, at < -500 && at > -600);
++        assertEquals(0, scrolledRight);
++        pass(1_000);
++        assertEquals(at, scrolledUp);
++        did("at 400,300");
++    }
++
++    @Test
++    public void aThrownPageGoesOnAndATouchStopsIt() {
++        start(false);
++        slideTwo(0, 150, 0);
++        touch.up(1, now);
++        touch.up(0, now);
++        int at = scrolledUp;
++        pass(200);
++        int later = scrolledUp;
++        assertTrue(at > 0 && later > at);
++        touch.down(f(1), f(1), now);
++        pass(300);
++        assertEquals(later, scrolledUp);
++        touch.up(0, now);
++        did();
++    }
++
++    @Test
++    public void twoAndThreeFingerTaps() {
++        start(false);
++        touch.down(f(300), f(200), now);
++        pass(20);
++        touch.down(f(300, 400), f(200, 200), now);
++        pass(60);
++        touch.up(1, now);
++        touch.up(0, now);
++        pass(100);
++        did("right down", "right up");
++        did.clear();
++        touch.down(f(300), f(200), now);
++        touch.down(f(300, 400), f(200, 200), now);
++        touch.down(f(300, 400, 500), f(200, 200, 200), now);
++        pass(60);
++        touch.up(2, now);
++        touch.up(1, now);
++        touch.up(0, now);
++        did("keyboard");
++    }
++
++    @Test
++    public void pinchZoomsAndThenTwoFingersMoveThePicture() {
++        start(false);
++        slideTwo(0, 0, 100);
++        touch.up(1, now);
++        touch.up(0, now);
++        assertTrue("" + picture.scale(), picture.scale() > 1.5);
++        assertEquals(0, scrolledUp);
++        float before = picture.y();
++        pass(1_000);
++        slideTwo(0, -40, 0);
++        assertTrue(picture.y() < before);
++        assertEquals(0, scrolledUp);
++        slideOnTwoFar();
++        assertTrue("at the edge the page scrolls", scrolledUp < 0);
++    }
++
++    private void slideOnTwoFar() {
++        for (int i = 1; i <= 50; i++) {
++            pass(10);
++            touch.move(f(300, 400), f(160 - i * 10, 160 - i * 10), now);
++        }
++    }
++
++    @Test
++    public void nothingStaysPressed() {
++        start(false);
++        touch.down(f(100), f(100), now);
++        pass(500);
++        touch.cancel();
++        pass(1_000);
++        did("left down", "buzz", "left up");
++    }
++
++    @Test
++    public void theKeyboardDoesNotHideWhereYouType() {
++        Zoom z = new Zoom();
++        z.layout(800, 400, 800, 400);
++        assertEquals(0, z.y(), 0);
++        z.layout(800, 400, 800, 180);
++        z.show(350, 40);
++        assertEquals(-210, z.y(), 0.01);
++        assertEquals(350, z.inPictureY(140), 0.01);
++        z.layout(800, 400, 800, 400);
++        assertEquals(0, z.y(), 0);
++    }
++
++    @Test
++    public void zoomKeepsThePointUnderTheFingers() {
++        Zoom z = new Zoom();
++        z.layout(800, 400, 1000, 400);
++        assertEquals(100, z.x(), 0);
++        float x = z.inPictureX(500), y = z.inPictureY(250);
++        z.by(2, 500, 250);
++        assertEquals(x, z.inPictureX(500), 0.01);
++        assertEquals(y, z.inPictureY(250), 0.01);
++        z.by(0.1f, 500, 250);
++        assertEquals(1, z.scale(), 0);
++        assertEquals(100, z.x(), 0);
++    }
++}

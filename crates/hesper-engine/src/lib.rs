@@ -97,6 +97,9 @@ pub struct Sample {
     pub kbps: u32,
     pub adjustable: bool,
     pub rtt_ms: u32,
+    /// How long the Client has said nothing. Missing in older engines.
+    #[serde(default)]
+    pub silent_ms: u64,
     pub frames_sent: u64,
     pub frames_lost: u64,
     pub bytes_sent: u64,

@@ -499,6 +499,37 @@ The same Galaxy S23 Ultra with plain Moonlight, Wi-Fi off, through a Tailscale r
 
 This is not an exact comparison: another moment, and we did not check that the same video played. Hesper counts what the phone reports; the phone was not filmed this time.
 
-**The stream then ended badly.** About 85 seconds in, the phone stopped answering, and ten seconds later the engine closed the stream ("Ping Timeout"). It is not known yet whether the phone lost its connection or the app was left. **A fault of ours:** in those last seconds Hesper kept raising the bitrate, from 4.3 to 8.3 Mbps, because nothing reported a loss. Silence should make it careful instead.
+**The stream then ended badly.** About 85 seconds in, the phone stopped answering, and ten seconds later the engine closed the stream ("Ping Timeout"). It is not known yet whether the phone lost its connection or the app was left. **A fault of ours:** in those last seconds Hesper kept raising the bitrate, from 4.3 to 8.3 Mbps, because nothing reported a loss. Silence should make it careful instead. Fixed since, see below.
 
 **Also seen:** it often stays at 30 pictures a second although short moments carried 6 to 8 Mbps.
+
+## A silent phone, 26 December 2026, 17:00
+
+The fault above, made again on purpose: our engine on Linux, streaming to our Android app on an emulated phone, and the link cut for 6 seconds.
+
+- During the cut the engine heard of no new loss, and the delay stayed at 15 ms. To the Host that looked perfect.
+- With patch 0014 the engine also says how long the device has been silent: at most 104 ms in 8 normal seconds, then rising to 6,024 ms, and back below 100 ms as soon as the link returned.
+- The Host now stops raising after half a second of silence, and halves the bitrate each second from the first second on, down to its lowest level. Afterwards it climbs again. This part is checked by tests with made-up samples, not in the same stream.
+
+Rust: 171 tests pass. Windows engine: all 1,066 tests pass. Not repeated: the pairing test, because the installed Hesper uses its places. This change does not touch pairing. **Not installed on the Legion yet.**
+
+## Finger control on the phone, 26 December 2026, 16:50
+
+After the two phone streams with plain Moonlight, the user said controlling the PC from the phone was very bad. Moonlight counts finger distances in pixels. On a sharp phone screen a tap that moves one millimetre becomes a movement, scrolling runs 3 to 5 wheel units for every pixel, dragging needs a long wait, and there is no zoom and no visible keyboard button.
+
+Our app now has its own control ([what each gesture does](../../client/android/README.md#fingers)). Tested with our app on an emulated phone, 2340 x 1080, streaming from our engine on Linux. This is what the PC received:
+
+| Gesture | The PC received |
+| --- | --- |
+| Tap | Left down, left up |
+| Slide 400 pixels in 1.5 s / in 0.12 s | Pointer moved 169 / 497 |
+| Hold, then slide | Left down, movement, left up |
+| Tap with two fingers | Right down, right up |
+| Two fingers up 300 pixels | 443 wheel units, 3.7 steps |
+| Pinch | Nothing; the picture grew |
+| Direct touch: tap in the middle | Pointer exactly in the middle, click |
+| Direct touch: hold / hold and slide | Right-click / drag |
+| Ctrl in the bar, then C twice | Ctrl was let go after the first C |
+| Three fingers | The keyboard opened, and the place touched before stayed visible |
+
+14 new tests cover the gestures. One found that touching the screen to stop a moving page also clicked; fixed. **Not tried yet:** a real phone, which is what counts here.

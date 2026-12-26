@@ -22,6 +22,8 @@ pub struct Sample {
     pub at_ms: u64,
     /// Latest round-trip time, or 0 when it is not known yet.
     pub rtt_ms: u32,
+    /// How long the Client has said nothing. It normally speaks every 100 ms.
+    pub silent_ms: u64,
     pub frames_sent: u32,
     pub frames_lost: u32,
     /// Everything sent for video, including error-correction data.
@@ -66,6 +68,10 @@ const FLOOD: f64 = 0.20;
 const FLOOD_WINDOW_MS: u64 = 300;
 const FLOOD_CUT: f64 = 0.5;
 const MOST_DEEP_CUTS: u32 = 2;
+/// A Client that says nothing for this long can no longer report trouble.
+const SILENT_MS: u64 = 500;
+/// From here on, halve the bitrate each second until it speaks again.
+const SILENT_CUT_MS: u64 = 1_000;
 /// Smallest cut, and the headroom left under a measured limit.
 const CUT: f64 = 0.80;
 /// Clean time needed before the first raise after a cut.
@@ -88,6 +94,8 @@ pub enum Reason {
     Loss,
     /// Delay rose clearly above its usual level.
     Delay,
+    /// The Client says nothing any more, so nobody could report a loss.
+    Silence,
     /// The connection is clean and has room.
     Room,
     /// The route changed, so earlier measurements no longer apply.
@@ -196,6 +204,16 @@ impl Controller {
         self.window.push_back(s);
         while self.window.front().is_some_and(|f| f.at_ms + WINDOW_MS <= s.at_ms) {
             self.window.pop_front();
+        }
+
+        if s.silent_ms >= SILENT_MS {
+            // The delay and the losses are old news now.
+            self.last_trouble = s.at_ms;
+            if s.silent_ms < SILENT_CUT_MS || s.at_ms < self.settle_until {
+                return None;
+            }
+            self.settle_until = s.at_ms + SILENT_CUT_MS;
+            return self.set(self.target * 0.5, Reason::Silence);
         }
 
         let rtt_high = self.rtt_is_high(s);
@@ -438,6 +456,7 @@ mod tests {
         Sample {
             at_ms,
             rtt_ms,
+            silent_ms: 0,
             frames_sent: 6,
             frames_lost: lost,
             bytes_sent: kbps * 100 / 8,
@@ -466,6 +485,41 @@ mod tests {
                 c.on_sample(sample(i, u32::MAX, u32::MAX, u64::from(u32::MAX)));
             }
             assert!(c.target_kbps() >= 1);
+        }
+    }
+
+    #[test]
+    fn silence_is_not_a_good_sign() {
+        // As on mobile data on 26 December 2026: the phone stopped answering and
+        // the bitrate went on rising.
+        let mut c = Controller::new(Limits::for_session(15_000));
+        let mut at = 0;
+        let mut go = |c: &mut Controller, seconds: u64, silent: bool| {
+            for i in 1..=seconds * 10 {
+                at += 100;
+                let mut s = sample(at, 79, 0, u64::from(c.target_kbps()));
+                s.silent_ms = if silent { i * 100 } else { 60 };
+                c.on_sample(s);
+            }
+            c.target_kbps()
+        };
+        let before = go(&mut c, 5, false);
+        assert!(go(&mut c, 1, true) <= before);
+        let after = go(&mut c, 5, true);
+        assert!(after <= before / 8, "{before} then {after}");
+        assert!(go(&mut c, 30, true) >= MIN_KBPS);
+        assert!(go(&mut c, 30, false) > before);
+    }
+
+    #[test]
+    fn a_short_silence_costs_nothing() {
+        let mut c = Controller::new(Limits::for_session(15_000));
+        for i in 1..=300u64 {
+            let before = c.target_kbps();
+            let mut s = sample(i * 100, 79, 0, u64::from(before));
+            s.silent_ms = if i % 50 < 9 { i % 50 * 100 } else { 60 };
+            c.on_sample(s);
+            assert!(c.target_kbps() >= before);
         }
     }
 

@@ -12,8 +12,22 @@ The app is [Moonlight for Android](https://github.com/moonlight-stream/moonlight
 | 0006 | Follows a change of picture size while streaming, if the phone's decoders can |
 | 0007 | Shares copied text with the PC while streaming. A switch in the settings turns it off |
 | 0008 | Speaks Arabic, from right to left. Accepts an address typed with Arabic digits |
+| 0009 | New finger control, zoom and a control bar |
 
 `prepare.sh` also applies `client/common/clipboard.patch` to Moonlight's shared library.
+
+## Fingers
+
+The small button at the top of the stream opens the control bar: keyboard, Esc, Tab, Ctrl, Alt, Shift, Win, Del, arrows, and a switch between two ways to point. Ctrl, Alt and Shift stay on for the next key or click.
+
+| | Trackpad (at first) | Direct touch |
+| --- | --- | --- |
+| Tap | Click where the pointer is | Click right there |
+| Slide | Move the pointer: slow is exact, fast goes far | Scroll |
+| Hold | Press, then slide to drag | Right-click, or slide to drag |
+| Tap, then slide at once | Drag | Scroll |
+
+In both: two fingers scroll, or right-click with a tap; pinch to zoom, and two fingers then move the picture; a tap with three fingers opens the keyboard. The picture moves up so that the place you touched stays above the keyboard. Zoom needs Android 7.
 
 ## When the connection breaks
 

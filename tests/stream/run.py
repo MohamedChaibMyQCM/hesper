@@ -231,6 +231,9 @@ def main():
     ask.add_argument("--pad", action="store_true")
     ask.add_argument("--queue", type=int, default=8)
     a = ask.parse_args()
+    with socket.socket() as probe:
+        if probe.connect_ex(("127.0.0.1", HOST_PORT)) == 0:
+            sys.exit("Hesper is running on this PC. Quit it and stop its engine first: the test needs their places.")
     if (a.two_screens or a.pad or a.queue != 8) and not a.wsl:
         sys.exit("--two-screens, --pad and --queue need --wsl.")
     global SLOW

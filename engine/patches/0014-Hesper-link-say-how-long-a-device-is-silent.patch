@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hesper build <build@localhost>
+Date: Sat, 26 Dec 2026 16:56:23 +0100
+Subject: [PATCH] Hesper link: say how long a device is silent
+
+A device that is cut off reports no losses, and its delay stays what it was.
+The Host took that for a good connection and raised the bitrate.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/hesper_link.cpp             | 11 +++++++++++
+ src/hesper_link.h               | 14 ++++++++++++++
+ src/stream.cpp                  |  1 +
+ tests/unit/test_hesper_link.cpp | 13 +++++++++++++
+ 4 files changed, 39 insertions(+)
+
+diff --git a/src/hesper_link.cpp b/src/hesper_link.cpp
+index e641df8..6214b1a 100644
+--- a/src/hesper_link.cpp
++++ b/src/hesper_link.cpp
+@@ -204,6 +204,7 @@ namespace hesper {
+         {"kbps", s.active_kbps.load()},
+         {"adjustable", s.adjustable.load()},
+         {"rtt_ms", s.rtt_ms.load()},
++        {"silent_ms", s.silent_ms(std::chrono::steady_clock::now())},
+         {"frames_sent", s.frames_sent.load()},
+         {"frames_lost", s.frames_lost.load()},
+         {"bytes_sent", s.bytes_sent.load()},
+@@ -350,6 +351,16 @@ namespace hesper {
+     unmatched_requests = std::min(unmatched_requests + 1, MAX_UNMATCHED);
+   }
+ 
++  void session_link_t::heard(std::chrono::steady_clock::time_point now) {
++    heard_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
++  }
++
++  std::int64_t session_link_t::silent_ms(std::chrono::steady_clock::time_point now) const {
++    const auto heard = heard_ms.load();
++    const auto at = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
++    return heard == 0 ? 0 : std::max<std::int64_t>(at - heard, 0);
++  }
++
+   bool session_link_t::needs_refresh(std::chrono::steady_clock::time_point now) {
+     // The lowest time, so that the loss of the fresh picture itself is never missed.
+     if (const auto rtt = rtt_ms.load(); rtt > 0) {
+diff --git a/src/hesper_link.h b/src/hesper_link.h
+index 6e54640..538a096 100644
+--- a/src/hesper_link.h
++++ b/src/hesper_link.h
+@@ -121,6 +121,7 @@ namespace hesper {
+     std::uint32_t max_kbps = 0;  ///< Highest video bitrate the Client allows.
+ 
+     std::atomic<std::uint32_t> rtt_ms {0};  ///< Latest round-trip time; 0 until measured.
++    std::atomic<std::int64_t> heard_ms {0};  ///< When the Client last sent anything, on the steady clock; 0 until it did.
+     std::atomic<std::uint64_t> frames_sent {0};  ///< Video frames sent since the session started.
+     std::atomic<std::uint64_t> frames_lost {0};  ///< Video frames the Client could not rebuild.
+     std::atomic<std::uint64_t> bytes_sent {0};  ///< Video bytes sent, including repair data.
+@@ -155,6 +156,19 @@ namespace hesper {
+      */
+     void note_refresh_request();
+ 
++    /**
++     * @brief Remember that the Client just sent something.
++     * @param now The current time.
++     */
++    void heard(std::chrono::steady_clock::time_point now);
++
++    /**
++     * @brief How long the Client has said nothing. It normally speaks every 100 ms.
++     * @param now The current time.
++     * @return Milliseconds, or 0 before its first word.
++     */
++    std::int64_t silent_ms(std::chrono::steady_clock::time_point now) const;
++
+     /**
+      * @brief Decide whether a request for a fresh picture needs one more.
+      *
+diff --git a/src/stream.cpp b/src/stream.cpp
+index 9cd9d27..2076184 100644
+--- a/src/stream.cpp
++++ b/src/stream.cpp
+@@ -791,6 +791,7 @@ namespace stream {
+       }
+ 
+       session->pingTimeout = std::chrono::steady_clock::now() + config::stream.ping_timeout;
++      session->link->heard(std::chrono::steady_clock::now());
+ 
+       switch (event.type) {
+         case ENET_EVENT_TYPE_RECEIVE:
+diff --git a/tests/unit/test_hesper_link.cpp b/tests/unit/test_hesper_link.cpp
+index 4f621c1..4584a12 100644
+--- a/tests/unit/test_hesper_link.cpp
++++ b/tests/unit/test_hesper_link.cpp
+@@ -385,3 +385,16 @@ TEST(HesperLinkTest, SendsOneFreshPictureAtATime) {
+   link.rtt_ms = 5;  // Moved to a faster connection.
+   EXPECT_TRUE(link.needs_refresh(start + 126ms));
+ }
++
++TEST(HesperLinkTest, KnowsHowLongAClientIsSilent) {
++  using namespace std::chrono_literals;
++  const std::chrono::steady_clock::time_point start {1h};
++  hesper::session_link_t link;
++  EXPECT_EQ(link.silent_ms(start), 0);  // It has not spoken yet.
++  link.heard(start);
++  EXPECT_EQ(link.silent_ms(start + 90ms), 90);
++  EXPECT_EQ(link.silent_ms(start + 8s), 8000);
++  link.heard(start + 9s);
++  EXPECT_EQ(link.silent_ms(start + 9s), 0);
++  EXPECT_EQ(link.silent_ms(start + 8s), 0);  // Read on another thread just before.
++}

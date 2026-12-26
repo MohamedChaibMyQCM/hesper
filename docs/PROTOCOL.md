@@ -21,6 +21,7 @@ For each stream, about every 100 ms:
 | `clipboard` | Whether the Client was told that the clipboard is shared. Missing if this Client cannot share one |
 | `adjustable` | `false` if this encoder refused a change |
 | `rtt_ms` | Round-trip time, 0 until measured |
+| `silent_ms` | How long the Client has sent nothing. It normally speaks every 100 ms. Missing in older engines |
 | `frames_sent`, `frames_lost`, `bytes_sent` | Totals since the stream started. Bytes include repair data |
 | `peer` | The Client's address, empty until known |
 

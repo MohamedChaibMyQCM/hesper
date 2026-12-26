@@ -102,6 +102,9 @@ def main():
     ask.add_argument("host", type=Path)
     ask.add_argument("--serve", action="store_true")
     a = ask.parse_args()
+    with socket.socket() as probe:
+        if probe.connect_ex(("127.0.0.1", HOST_PORT)) == 0:
+            sys.exit("Hesper is running on this PC. Quit it and stop its engine first: the test needs their places.")
     work = Path(tempfile.mkdtemp(prefix="hesper-pairing-"))
     running = []
     out = open(work / "engine.out", "w")

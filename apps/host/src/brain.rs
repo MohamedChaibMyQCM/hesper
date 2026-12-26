@@ -548,6 +548,7 @@ impl Stream {
         self.controller.on_sample(hesper_quality::Sample {
             at_ms: s.at_ms,
             rtt_ms: s.rtt_ms,
+            silent_ms: s.silent_ms,
             frames_sent: u32::try_from(sent).unwrap_or(u32::MAX),
             frames_lost: u32::try_from(lost).unwrap_or(u32::MAX),
             bytes_sent: s.bytes_sent.saturating_sub(self.last.bytes_sent),

@@ -170,6 +170,7 @@ fn run(net: &Net, motion: &Motion, policy: &mut dyn Policy, secs: u64) -> Run {
                 frames_sent: sent,
                 frames_lost: lost,
                 bytes_sent: bytes,
+                silent_ms: 0,
             });
             (sent, bytes) = (0, 0);
             out.targets.push((ms + 1, policy.kbps()));
