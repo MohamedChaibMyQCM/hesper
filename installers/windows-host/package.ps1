@@ -23,7 +23,20 @@ try {
     Copy-Item licences\host.txt (Join-Path $out 'THIRD-PARTY.txt')
     python tools\licences.py check $out
     if ($LASTEXITCODE) { throw 'A part of the app has no licence text.' }
-    if ($EngineMsi) { Copy-Item $EngineMsi (Join-Path $out 'hesper-engine.msi') }
+    if ($EngineMsi) {
+        # A build without a version is called 0.0.0-commit, which is not a valid version.
+        $open = [Reflection.BindingFlags]::InvokeMethod
+        $msi = New-Object -ComObject WindowsInstaller.Installer
+        $base = $msi.GetType().InvokeMember('OpenDatabase', $open, $null, $msi, @((Resolve-Path $EngineMsi).Path, 0))
+        $view = $base.OpenView("SELECT Value FROM Property WHERE Property='ProductVersion'")
+        $view.Execute()
+        $engineVersion = $view.Fetch().StringData(1)
+        $view.Close()
+        if ($engineVersion -notmatch '^\d+\.\d+\.\d+$' -or $engineVersion -eq '0.0.0') {
+            throw "The engine has no proper version ($engineVersion). Build it with engine/build.sh."
+        }
+        Copy-Item $EngineMsi (Join-Path $out 'hesper-engine.msi')
+    }
     # GPL-3.0: whoever gets the programs also gets the exact source.
     git archive --format=zip --output (Join-Path $out 'source.zip') HEAD
     if ($LASTEXITCODE) { throw 'The source could not be packed.' }

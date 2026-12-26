@@ -58,6 +58,22 @@ if (-not $Remove) {
     }
 }
 
+# Windows Installer reports success even when the engine's service could not be made,
+# for example while the Services window still holds the old one.
+function Repair-Engine([string]$Setup) {
+    foreach ($try in 1..3) {
+        $service = Get-Service SunshineService -ErrorAction SilentlyContinue
+        if ($service -and $service.Status -eq 'Running') { return $true }
+        if ($service) { Start-Service SunshineService -ErrorAction SilentlyContinue }
+        elseif (Test-Path $Setup) {
+            & $Setup | Out-Null
+            Set-Service SunshineService -StartupType Automatic -ErrorAction SilentlyContinue
+        }
+        Start-Sleep 3
+    }
+    (Get-Service SunshineService -ErrorAction SilentlyContinue).Status -eq 'Running'
+}
+
 # The virtual screen. We read the source of this version. Only this exact file is accepted.
 $driverUrl = 'https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download/26.12.3/VirtualDisplayDriver-x64.Driver.Only.zip'
 $driverHash = '9238068c6288e05445381e7bfb111d71e1a554d44f5f9293d5156d181c83c066'
@@ -126,6 +142,9 @@ if (Test-Path $engine) {
     $done = Start-Process msiexec -ArgumentList "/i `"$engine`" /qn /norestart /l*v `"$log`"" -Wait -PassThru
     if ($done.ExitCode -notin 0, 3010) { throw "The engine could not be installed (code $($done.ExitCode)). Details: $log" }
     if ($done.ExitCode -eq 3010) { Write-Host 'Windows needs a restart to finish the engine.' }
+    elseif (-not (Repair-Engine (Join-Path $env:ProgramFiles 'Sunshine\scripts\install-service.bat'))) {
+        throw "The engine is installed but does not start. Close the Windows Services window if it is open, restart the PC, then run this again. Your settings and paired devices are kept. Details: $log"
+    }
 }
 
 New-Item -ItemType Directory -Force $folder | Out-Null

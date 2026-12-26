@@ -430,3 +430,11 @@ Hesper also tests now and then whether more fits. On a very weak connection such
 **Still weak:** about 4 of 10 pictures are missing in the first 3 seconds.
 
 **Blocked ports.** On this PC, WSL with mirrored networking held ports 43255 to 47350, which `netstat` does not show. If that happens to a port of the engine, streams can't start and only the engine's log says so. Hesper's page and `hesper-host doctor` now name the port and say what to do. Tested with ports held by a test, not with the engine's own ports held by WSL.
+
+## Installer, checked without installing, 26 December 2026
+
+- The engine package was built by hand without a version and called itself `0.0.0-bbe4a50-dirty`, which is not a valid Windows Installer version. It is rebuilt as `0.1.0`, and packaging now refuses such an engine. With the new build all engine tests that can run here pass (1063, 15 skipped), and so does the pairing and apps test.
+- Windows Installer ignores errors of the engine's setup script, so an engine without its service would have looked installed. `install.ps1` now checks that the engine runs, repairs it up to three times, and otherwise says what to do. Tested with a stand-in for the service.
+- Read in the source, not tried: the package replaces a Sunshine with a higher version number, and nothing in it deletes settings or paired devices.
+
+**Not tried:** the installation itself.
