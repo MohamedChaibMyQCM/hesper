@@ -58,6 +58,9 @@ pub struct Sample {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
+    /// Most frames a second sent now. Missing from engines that can't change it.
+    #[serde(default)]
+    pub now_fps: Option<u32>,
     pub codec: u32,
     pub max_kbps: u32,
     pub kbps: u32,
@@ -77,10 +80,23 @@ fn lenient_address<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<IpAd
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Command {
-    Bitrate { id: u32, kbps: u32 },
-    Pair { id: String, pin: String, name: String },
-    Refuse { id: String },
-    Forget { id: String },
+    Bitrate {
+        id: u32,
+        kbps: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        fps: Option<u32>,
+    },
+    Pair {
+        id: String,
+        pin: String,
+        name: String,
+    },
+    Refuse {
+        id: String,
+    },
+    Forget {
+        id: String,
+    },
 }
 
 pub fn codec_name(codec: u32) -> &'static str {
@@ -148,7 +164,11 @@ mod tests {
     fn run(input: &str) -> (io::Result<()>, Vec<Message>, String) {
         let (mut seen, mut out) = (vec![], vec![]);
         let result = talk(input.as_bytes(), &mut out, |m| {
-            let reply = matches!(m, Message::Sample(_)).then_some(Command::Bitrate { id: 3, kbps: 5000 });
+            let reply = matches!(m, Message::Sample(_)).then_some(Command::Bitrate {
+                id: 3,
+                kbps: 5000,
+                fps: None,
+            });
             seen.push(m);
             reply
         });

@@ -48,9 +48,24 @@ bash tests/stream/build.sh <moonlight-common-c folder> client.exe    # MSYS2 UCR
 python tests/stream/run.py <engine build folder> client.exe target/release/hesper-host.exe
 ```
 
-Add `--fixed` to see the same connection without our bitrate control.
+Add `--fixed` to see the same connection without our bitrate control, `--smooth` to keep every frame, or `--slow 2000` for a weaker one.
 
-**Status, 26 December 2026:** not completed yet. The engine started and the Host connected to it, but Windows refused the screen capture because no screen was on.
+**Without a screen,** use our engine built for Linux, on a virtual screen, in a throwaway Ubuntu 24.04 (a separate WSL distribution). The Host stays the real Windows program, and the Linux kernel slows the connection down.
+
+```sh
+# In that Ubuntu, in a folder made by engine/prepare.sh:
+bash scripts/linux_build.sh --step=deps --skip-cuda
+bash scripts/linux_build.sh --step=cmake --skip-cuda
+ninja -C build sunshine
+apt-get install -y xvfb ffmpeg socat ethtool python3
+# On Windows, in this repository:
+cargo build --release && cargo build --release --examples
+python tests/stream/run.py <path of build/sunshine in Ubuntu> client.exe target/release/hesper-host.exe --wsl <distribution>
+```
+
+In Git Bash, first run `export MSYS_NO_PATHCONV=1`, or it changes the Ubuntu path.
+
+**Status, 26 December 2026:** passed with the Linux engine ([results](test/RESULTS.md#real-video-through-a-weak-connection-26-december-2026-0830)). Not yet with the Windows engine: Windows refuses to capture the screen while no screen is on.
 
 ## Real tests
 

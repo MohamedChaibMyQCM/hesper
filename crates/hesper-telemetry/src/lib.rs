@@ -191,7 +191,8 @@ impl Advice {
 }
 
 /// Advice about a running stream.
-pub fn advise(live: &Live, path: Path, adjustable: bool, max_kbps: u32) -> Vec<Advice> {
+/// `fewer`: the frame rate used instead of the full one, when it was lowered.
+pub fn advise(live: &Live, path: Path, adjustable: bool, max_kbps: u32, fewer: Option<u32>) -> Vec<Advice> {
     let mut out = Vec::new();
     if !adjustable {
         out.push(Advice::new(
@@ -223,6 +224,13 @@ pub fn advise(live: &Live, path: Path, adjustable: bool, max_kbps: u32) -> Vec<A
             Level::Note,
             format!("The network adds {} ms of delay.", live.rtt_ms),
             "Work and films are fine. Fast games will feel slow.",
+        ));
+    }
+    if let Some(fps) = fewer {
+        out.push(Advice::new(
+            Level::Note,
+            format!("Hesper is sending {fps} frames a second to keep the picture clear."),
+            "The connection has little room now. The frames come back by themselves.",
         ));
     }
     if live.fps > 20.0 && max_kbps >= 4_000 && live.target_kbps < 2_500 {
@@ -294,7 +302,7 @@ mod tests {
             target_kbps: 20_000,
             sent_kbps: 20_000,
         };
-        assert_eq!(advise(&live, Path::Home, true, 20_000), vec![]);
+        assert_eq!(advise(&live, Path::Home, true, 20_000, None), vec![]);
     }
 
     #[test]
@@ -306,7 +314,7 @@ mod tests {
             target_kbps: 1_500,
             sent_kbps: 2_000,
         };
-        let a = advise(&live, Path::Relay, true, 20_000);
+        let a = advise(&live, Path::Relay, true, 20_000, None);
         assert_eq!(a.len(), 4);
         assert_eq!(a[0].what, "50% of frames are getting lost.");
         assert!(a.iter().all(|a| !a.action.is_empty()));

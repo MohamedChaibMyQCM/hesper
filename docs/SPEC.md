@@ -240,7 +240,7 @@ Capture → frame queue → GPU processing → encoder → packetizer → secure
 1. **Start carefully.** Begin at a moderate bitrate and climb as the connection proves itself. Do not trust a fixed starting value.
 2. **Go down fast, on two signals.** Cut the bitrate when delay rises, and also when frames are lost while delay stays normal. In our test the delay stayed at 62 to 76 ms while half the frames were lost, so a controller that watches only delay would have missed it.
 3. **Come back slowly.** Raise the bitrate in small steps after a stable period, so quality does not jump back and forth.
-4. **Give up things in order.** Bitrate first, then resolution, then frame rate. In Gaming mode, protect frame rate; in Desktop mode, protect readable text.
+4. **Give up things in order.** Bitrate first, then resolution, then frame rate. In Gaming mode, protect frame rate; in Desktop mode, protect readable text. *Built so far: bitrate, then frame rate down to 30. Resolution comes later, because it needs a new start of the encoder. The switch "Clear before smooth" keeps every frame instead.*
 5. **Protect input and sound.** Mouse, keyboard, controller and audio go before video when there is little room.
 6. **Plan for movement.** A still page needs little; a video or game needs far more a moment later. Limit sudden bursts, so a change of scene does not flood the connection.
 7. **Adapt to the route.** Measure again when the connection changes between direct and relay, or between Wi-Fi and mobile data.

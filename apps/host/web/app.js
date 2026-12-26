@@ -220,6 +220,8 @@ let editing = 0; // Don't overwrite a choice that is still being saved.
 function showSettings(s) {
   if (editing) return;
   $('adaptive').checked = s.adaptive;
+  $('frames').checked = s.adapt_frames;
+  $('frames').disabled = !s.adaptive;
   $('awake').checked = s.keep_awake;
   let option = [...$('limit').options].find(o => +o.value === s.limit_kbps);
   if (!option) {
@@ -264,7 +266,7 @@ async function save(event) {
   explainLimit();
   const said = $(event.currentTarget.id === 'away' ? 'saved-away' : 'saved');
   try {
-    await ask('/api/settings', 'PUT', { adaptive: $('adaptive').checked, limit_kbps: +$('limit').value, keep_awake: $('awake').checked });
+    await ask('/api/settings', 'PUT', { adaptive: $('adaptive').checked, adapt_frames: $('frames').checked, limit_kbps: +$('limit').value, keep_awake: $('awake').checked });
     said.className = '';
     said.textContent = 'Saved.';
   } catch (e) {

@@ -16,6 +16,7 @@ For each stream, about every 100 ms:
 | `width`, `height`, `fps`, `codec` | What was agreed. Codec: 0 H.264, 1 HEVC, 2 AV1 |
 | `max_kbps` | Highest bitrate the Client allows |
 | `kbps` | Bitrate the encoder uses now |
+| `now_fps` | Most frames a second sent now. Missing in older engines, and then the Host never sends `fps` |
 | `adjustable` | `false` if this encoder refused a change |
 | `rtt_ms` | Round-trip time, 0 until measured |
 | `frames_sent`, `frames_lost`, `bytes_sent` | Totals since the stream started. Bytes include repair data |
@@ -35,6 +36,7 @@ After `pair`, `refuse` or `forget`: `{"type":"answer","id":"...","ok":false,"why
 | Message | Meaning |
 | --- | --- |
 | `{"type":"bitrate","id":1,"kbps":8000}` | Use this bitrate. The engine keeps it between 500 and `max_kbps` |
+| `{"type":"bitrate","id":1,"kbps":3000,"fps":30}` | The same, and send at most this many frames a second. The engine keeps it between 10 and the agreed `fps`. Each frame may then be larger, so the connection still carries `kbps` |
 | `{"type":"pair","id":"...","pin":"0412","name":"My phone"}` | Accept a waiting device. One at a time; the answer can take 10 seconds |
 | `{"type":"refuse","id":"..."}` | Turn a waiting device away |
 | `{"type":"forget","id":"..."}` | Remove a paired device and end its stream |
@@ -50,3 +52,9 @@ The last three work only if the person running the Host is an administrator of t
 ## Where lost frames come from
 
 Moonlight already reports them on the control connection, so no Client change is needed: a report for each frame with missing packets (`0x5502`), and a request for a new reference when a frame could not be shown. A frame counts once, and only if the repair data was not enough.
+
+A request for a completely fresh picture names no frame, so it counts as one, unless a report already covers it. On a very weak connection it can be the only sign: large frames arrive in pieces, and Moonlight reports the piece that came through, not the one that is missing.
+
+## On Linux, for tests
+
+The Hesper engine is for Windows. On Linux the link stays off unless `HESPER_LINK` names a path. Then the engine opens a Unix socket there that only its own user can use, reports streams, and accepts `bitrate`. It has no lists of devices.

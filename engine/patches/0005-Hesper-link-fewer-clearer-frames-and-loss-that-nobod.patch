@@ -1,0 +1,551 @@
+From f042e9c9c9c222ed4b2447eca2c4b611b37a079d Mon Sep 17 00:00:00 2001
+From: Hesper build <build@localhost>
+Date: Sat, 26 Dec 2026 08:12:08 +0100
+Subject: [PATCH] Hesper link: fewer, clearer frames, and loss that nobody
+ reported
+
+The Host can ask for fewer frames a second. The encoder then gets a larger share for each one, so the connection carries the same bitrate. A request for a fresh picture now counts as a lost frame, because on a very weak connection it is the only sign. On Linux, an optional link for tests, off unless HESPER_LINK is set. Modified for EOSIA Hesper on 26 December 2026.
+---
+ src/hesper_link.cpp             | 179 ++++++++++++++++++++++++++++----
+ src/hesper_link.h               |  56 ++++++++++
+ src/stream.cpp                  |   1 +
+ src/video.cpp                   |  31 ++++--
+ tests/unit/test_hesper_link.cpp |  72 +++++++++++++
+ 5 files changed, 311 insertions(+), 28 deletions(-)
+
+diff --git a/src/hesper_link.cpp b/src/hesper_link.cpp
+index bdfa9f8..781337b 100644
+--- a/src/hesper_link.cpp
++++ b/src/hesper_link.cpp
+@@ -5,6 +5,7 @@
+ 
+ // standard includes
+ #include <algorithm>
++#include <array>
+ #include <chrono>
+ #include <future>
+ #include <mutex>
+@@ -25,6 +26,14 @@
+   #include <Windows.h>
+   #include <sddl.h>
+   // clang-format on
++#else
++  #include <cerrno>
++  #include <cstdlib>
++  #include <poll.h>
++  #include <sys/socket.h>
++  #include <sys/stat.h>
++  #include <sys/un.h>
++  #include <unistd.h>
+ #endif
+ 
+ // local includes
+@@ -41,7 +50,11 @@ namespace hesper {
+   namespace {
+     constexpr int PROTOCOL = 1;  ///< Version of the messages below.
+     constexpr std::int64_t MAX_LOST_PER_REPORT = 600;  ///< Never trust a longer gap from the network.
++    /// Reports and requests about one frame arrive within about 100 ms of each other.
++    constexpr std::uint64_t MAX_UNMATCHED = 4;
+     constexpr std::uint32_t MIN_KBPS = 500;  ///< Lowest bitrate the engine accepts.
++    constexpr int MIN_FPS = 10;  ///< Lowest frame rate the engine accepts.
++    constexpr std::size_t MAX_LINE = 4096;  ///< Longest command in bytes.
+ 
+     constexpr std::size_t MAX_LIST = 12 * 1024;  ///< Longest device list in bytes; the Host refuses lines over 16 KB.
+     constexpr std::size_t MAX_NAME = 128;  ///< Longest device name passed on, in bytes.
+@@ -95,11 +108,56 @@ namespace hesper {
+       return found != message.end() && found->is_string() ? std::optional {found->get<std::string>()} : std::nullopt;
+     }
+ 
++    /**
++     * @brief Describe a stream as it is now.
++     */
++    nlohmann::json sample(const session_link_t &s, std::int64_t at_ms) {
++      return {
++        {"type", "sample"},
++        {"id", s.id},
++        {"at_ms", at_ms},
++        {"width", s.width},
++        {"height", s.height},
++        {"fps", s.fps},
++        {"now_fps", s.active_fps.load()},
++        {"codec", s.codec},
++        {"max_kbps", s.max_kbps},
++        {"kbps", s.active_kbps.load()},
++        {"adjustable", s.adjustable.load()},
++        {"rtt_ms", s.rtt_ms.load()},
++        {"frames_sent", s.frames_sent.load()},
++        {"frames_lost", s.frames_lost.load()},
++        {"bytes_sent", s.bytes_sent.load()},
++        {"peer", s.peer()},
++      };
++    }
++
+     std::uint16_t read_be16(const std::string_view &data, std::size_t at) {
+       return static_cast<std::uint16_t>((static_cast<std::uint8_t>(data[at]) << 8) | static_cast<std::uint8_t>(data[at + 1]));
+     }
+   }  // namespace
+ 
++  int session_link_t::encoder_kbps(std::uint32_t kbps, int frames) const {
++    if (frames <= 0 || frames >= fps) {
++      return static_cast<int>(kbps);
++    }
++    return static_cast<int>(std::min<std::uint64_t>(static_cast<std::uint64_t>(kbps) * static_cast<std::uint64_t>(fps) / static_cast<std::uint64_t>(frames), 4'000'000));
++  }
++
++  frame_pacer_t::clock::duration frame_pacer_t::wait(clock::time_point now) const {
++    return std::clamp<clock::duration>(due - now, 0ms, 100ms);
++  }
++
++  void frame_pacer_t::taken(clock::time_point now, int frames, int full) {
++    if (frames <= 0 || frames >= full) {
++      due = {};
++      return;
++    }
++    const auto step = std::chrono::duration_cast<clock::duration>(1s) / frames;
++    // Keep the beat after a small delay, without a burst after a long one.
++    due = std::max(due + step, now + step / 2);
++  }
++
+   void session_link_t::set_peer(const std::string &address) {
+     std::scoped_lock lock {peer_mutex};
+     peer_address = address;
+@@ -118,10 +176,26 @@ namespace hesper {
+     if (last < first) {
+       return;
+     }
+-    frames_lost += static_cast<std::uint64_t>(std::min(last - first + 1, MAX_LOST_PER_REPORT));
++    count_lost(static_cast<std::uint64_t>(std::min(last - first + 1, MAX_LOST_PER_REPORT)));
+     last_lost_frame = last;
+   }
+ 
++  void session_link_t::count_lost(std::uint64_t frames) {
++    const auto known = std::min(frames, unmatched_requests);
++    unmatched_requests -= known;
++    frames_lost += frames - known;
++    unmatched_reports = std::min(unmatched_reports + frames - known, MAX_UNMATCHED);
++  }
++
++  void session_link_t::note_refresh_request() {
++    if (unmatched_reports > 0) {
++      --unmatched_reports;
++      return;
++    }
++    ++frames_lost;
++    unmatched_requests = std::min(unmatched_requests + 1, MAX_UNMATCHED);
++  }
++
+   void session_link_t::note_fec_status(const std::string_view &payload) {
+     // Layout of SS_FRAME_FEC_STATUS in moonlight-common-c, big-endian.
+     constexpr std::size_t SIZE = 21;
+@@ -144,6 +218,7 @@ namespace hesper {
+     session->codec = codec;
+     session->max_kbps = max_kbps;
+     session->active_kbps = max_kbps;
++    session->active_fps = fps;
+ 
+     std::scoped_lock lock {sessions_mutex};
+     session->id = next_id++;
+@@ -162,10 +237,18 @@ namespace hesper {
+       return false;
+     }
+     const auto wanted = kbps->get<std::uint64_t>();
++    const auto frames = message.find("fps");
++    if (frames != message.end() && !frames->is_number_unsigned()) {
++      return false;
++    }
+     for (const auto &session : live_sessions()) {
+       if (session->id == id->get<std::uint64_t>()) {
+         const auto highest = std::max(session->max_kbps, MIN_KBPS);
+         session->wanted_kbps = static_cast<std::uint32_t>(std::clamp<std::uint64_t>(wanted, MIN_KBPS, highest));
++        if (frames != message.end()) {
++          const auto full = static_cast<std::uint64_t>(std::max(session->fps, MIN_FPS));
++          session->wanted_fps = static_cast<int>(std::clamp<std::uint64_t>(frames->get<std::uint64_t>(), MIN_FPS, full));
++        }
+         return true;
+       }
+     }
+@@ -225,7 +308,6 @@ namespace hesper {
+     // Nobody else, and never over the network (PIPE_REJECT_REMOTE_CLIENTS).
+     constexpr auto ACCESS_RULES = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)";
+     constexpr DWORD BUFFER = 64 * 1024;
+-    constexpr std::size_t MAX_LINE = 4096;
+ 
+     struct handle_t {
+       HANDLE value = INVALID_HANDLE_VALUE;
+@@ -467,24 +549,7 @@ namespace hesper {
+         const auto live = live_sessions();
+         const auto at = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+         for (const auto &s : live) {
+-          const nlohmann::json sample {
+-            {"type", "sample"},
+-            {"id", s->id},
+-            {"at_ms", at},
+-            {"width", s->width},
+-            {"height", s->height},
+-            {"fps", s->fps},
+-            {"codec", s->codec},
+-            {"max_kbps", s->max_kbps},
+-            {"kbps", s->active_kbps.load()},
+-            {"adjustable", s->adjustable.load()},
+-            {"rtt_ms", s->rtt_ms.load()},
+-            {"frames_sent", s->frames_sent.load()},
+-            {"frames_lost", s->frames_lost.load()},
+-            {"bytes_sent", s->bytes_sent.load()},
+-            {"peer", s->peer()},
+-          };
+-          if (!send_line(pipe, event, to_line(sample))) {
++          if (!send_line(pipe, event, to_line(sample(*s, at)))) {
+             return;
+           }
+         }
+@@ -524,8 +589,80 @@ namespace hesper {
+     }
+   }
+ #else
++  namespace {
++    /**
++     * @brief Report every stream to one Host, and take its bitrates, until either side leaves.
++     */
++    void serve(int host) {
++      auto shutdown = mail::man->event<bool>(mail::shutdown);
++      const auto started = std::chrono::steady_clock::now();
++      const auto say = [host](const nlohmann::json &message) {
++        const auto line = to_line(message) + '\n';
++        return send(host, line.data(), line.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(line.size());
++      };
++      std::string pending;
++      if (!say({{"v", PROTOCOL}, {"type", "hello"}, {"engine", PROJECT_VERSION}})) {
++        return;
++      }
++      for (int round = 0; !shutdown->peek(); ++round) {
++        std::array<char, MAX_LINE> chunk;
++        const auto got = recv(host, chunk.data(), chunk.size(), MSG_DONTWAIT);
++        if (got == 0 || (got < 0 && errno != EAGAIN)) {
++          return;
++        }
++        pending.append(chunk.data(), static_cast<std::size_t>(std::max<ssize_t>(got, 0)));
++        for (auto end = pending.find('\n'); end != std::string::npos; end = pending.find('\n')) {
++          if (!apply_command(std::string_view {pending}.substr(0, end))) {
++            BOOST_LOG(debug) << "Hesper link: ignored a command"sv;
++          }
++          pending.erase(0, end + 1);
++        }
++        const auto live = live_sessions();
++        const auto at = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
++        const bool told = std::ranges::all_of(live, [&](const auto &s) {
++          return say(sample(*s, at));
++        });
++        if (!told || pending.size() > MAX_LINE || (live.empty() && round % 10 == 0 && !say({{"type", "idle"}, {"at_ms", at}}))) {
++          return;
++        }
++        std::this_thread::sleep_for(100ms);
++      }
++    }
++  }  // namespace
++
+   void run() {
+-    // The Hesper Host runs on Windows first (specification 4).
++    // For testing the engine on Linux: the Hesper Host runs on Windows first (specification 4).
++    // Off unless asked for. Devices can't be managed here, because nothing checks who asks.
++    const char *path = std::getenv("HESPER_LINK");
++    sockaddr_un address {};
++    address.sun_family = AF_UNIX;
++    if (!path || std::string_view {path}.size() >= sizeof(address.sun_path)) {
++      return;
++    }
++    std::string_view {path}.copy(address.sun_path, sizeof(address.sun_path) - 1);
++    const int link = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
++    unlink(path);
++    if (link < 0 || bind(link, reinterpret_cast<const sockaddr *>(&address), sizeof(address)) != 0 || chmod(path, S_IRUSR | S_IWUSR) != 0 || listen(link, 1) != 0) {
++      BOOST_LOG(error) << "Hesper link: could not open the local link"sv;
++    } else {
++      BOOST_LOG(info) << "Hesper link is ready"sv;
++      auto shutdown = mail::man->event<bool>(mail::shutdown);
++      while (!shutdown->peek()) {
++        pollfd waiting {link, POLLIN, 0};
++        if (poll(&waiting, 1, 500) <= 0) {
++          continue;
++        }
++        if (const int host = accept4(link, nullptr, nullptr, SOCK_CLOEXEC); host >= 0) {
++          BOOST_LOG(info) << "Hesper Host connected"sv;
++          serve(host);
++          close(host);
++          BOOST_LOG(info) << "Hesper Host disconnected"sv;
++        }
++      }
++    }
++    if (link >= 0) {
++      close(link);
++    }
+   }
+ #endif
+ }  // namespace hesper
+diff --git a/src/hesper_link.h b/src/hesper_link.h
+index 0093c1d..7344edb 100644
+--- a/src/hesper_link.h
++++ b/src/hesper_link.h
+@@ -10,6 +10,7 @@
+ 
+ // standard includes
+ #include <atomic>
++#include <chrono>
+ #include <cstdint>
+ #include <memory>
+ #include <mutex>
+@@ -35,6 +36,8 @@ namespace hesper {
+     std::atomic<std::uint64_t> bytes_sent {0};  ///< Video bytes sent, including repair data.
+     std::atomic<std::uint32_t> active_kbps {0};  ///< Bitrate the encoder uses now.
+     std::atomic<std::uint32_t> wanted_kbps {0};  ///< Bitrate asked for by the Host; 0 when none.
++    std::atomic<int> active_fps {0};  ///< Most frames per second sent now.
++    std::atomic<int> wanted_fps {0};  ///< Frame rate asked for by the Host; 0 when none.
+     std::atomic<bool> adjustable {true};  ///< False once the encoder refused a change.
+ 
+     /**
+@@ -45,6 +48,15 @@ namespace hesper {
+      */
+     void note_lost(std::int64_t first, std::int64_t last);
+ 
++    /**
++     * @brief Count a request for a fresh picture: the Client could not show at least one frame.
++     *
++     * On a very weak connection this is the only sign of trouble, because no frame gets through to
++     * be reported on. A frame that was reported already is not counted again. Call from the control
++     * thread only.
++     */
++    void note_refresh_request();
++
+     /**
+      * @brief Count a frame described by the Client's error-correction report.
+      *
+@@ -59,6 +71,18 @@ namespace hesper {
+      */
+     void set_peer(const std::string &address);
+ 
++    /**
++     * @brief Bitrate to ask from an encoder that still counts on the full frame rate.
++     *
++     * Encoders share the bitrate between the frames they were promised. With fewer frames, each
++     * one may be larger, and the connection still carries `kbps`.
++     *
++     * @param kbps Bitrate the connection should carry.
++     * @param frames Frames per second sent.
++     * @return Bitrate for the encoder.
++     */
++    int encoder_kbps(std::uint32_t kbps, int frames) const;
++
+     /**
+      * @brief Return the address the Client uses.
+      *
+@@ -67,11 +91,43 @@ namespace hesper {
+     std::string peer() const;
+ 
+   private:
++    void count_lost(std::uint64_t frames);
++
+     std::int64_t last_lost_frame = -1;
++    std::uint64_t unmatched_reports = 0;  ///< Lost frames that may still lead to a refresh request.
++    std::uint64_t unmatched_requests = 0;  ///< Refresh requests that may still be explained by a report.
+     mutable std::mutex peer_mutex;
+     std::string peer_address;
+   };
+ 
++  /**
++   * @brief Spaces out frames when the Host asks for fewer than the capture delivers.
++   */
++  class frame_pacer_t {
++  public:
++    using clock = std::chrono::steady_clock;
++
++    /**
++     * @brief Return how long to wait before taking the next frame.
++     *
++     * @param now Current time.
++     * @return Time to wait, never negative and never over 100 ms.
++     */
++    clock::duration wait(clock::time_point now) const;
++
++    /**
++     * @brief Note that a frame was taken.
++     *
++     * @param now Current time.
++     * @param frames Frames per second wanted.
++     * @param full Frame rate of the stream; nothing waits at this rate.
++     */
++    void taken(clock::time_point now, int frames, int full);
++
++  private:
++    clock::time_point due {};
++  };
++
+   /**
+    * @brief Apply one command line from the Host.
+    *
+diff --git a/src/stream.cpp b/src/stream.cpp
+index 6f87a82..001232a 100644
+--- a/src/stream.cpp
++++ b/src/stream.cpp
+@@ -1247,6 +1247,7 @@ namespace stream {
+       BOOST_LOG(debug) << "type [IDX_REQUEST_IDR_FRAME]"sv;
+ 
+       session->video.idr_events->raise(true);
++      session->link->note_refresh_request();
+     });
+ 
+     server->map(packetTypes[IDX_INVALIDATE_REF_FRAMES], [&](session_t *session, const std::string_view &payload) {
+diff --git a/src/video.cpp b/src/video.cpp
+index 9363581..d58f27a 100644
+--- a/src/video.cpp
++++ b/src/video.cpp
+@@ -2793,7 +2793,12 @@ namespace video {
+     // The encoder restarts when the display changes. Keep the bitrate the Hesper Host asked for.
+     const auto link = channel_data ? stream::session::link(*channel_data) : std::make_shared<hesper::session_link_t>();
+     if (const auto wanted = static_cast<int>(link->wanted_kbps.load()); wanted > 0) {
+-      config.bitrate = wanted;
++      const int frames = link->wanted_fps > 0 ? link->wanted_fps.load() : config.framerate;
++      config.bitrate = link->encoder_kbps(static_cast<std::uint32_t>(wanted), frames);
++      link->active_kbps = static_cast<std::uint32_t>(wanted);
++      link->active_fps = frames;
++    } else if (config.bitrate > 0) {
++      link->active_kbps = static_cast<std::uint32_t>(config.bitrate);
+     }
+ 
+     auto session = make_encode_session(disp.get(), encoder, config, disp->width, disp->height, std::move(encode_device));
+@@ -2801,9 +2806,8 @@ namespace video {
+       return;
+     }
+     link->adjustable = true;
+-    if (config.bitrate > 0) {
+-      link->active_kbps = static_cast<std::uint32_t>(config.bitrate);
+-    }
++    hesper::frame_pacer_t pacer;
++    const auto pacing_timer = platf::create_high_precision_timer();
+ 
+     // As a workaround for NVENC hangs and to generally speed up encoder reinit,
+     // we will complete the encoder teardown in a separate thread if supported.
+@@ -2863,6 +2867,15 @@ namespace video {
+ 
+       std::optional<std::chrono::steady_clock::time_point> frame_timestamp;
+ 
++      // Wait before taking the image, not after, so that the newest one is sent.
++      if (const auto pause = pacer.wait(std::chrono::steady_clock::now()); pause > 0ms && !requested_idr_frame) {
++        if (pacing_timer && *pacing_timer) {
++          pacing_timer->sleep_for(pause);
++        } else {
++          std::this_thread::sleep_for(pause);
++        }
++      }
++
+       // Encode at a minimum FPS to avoid image quality issues with static content
+       if (!requested_idr_frame || images->peek()) {
+         if (auto img = images->pop(max_frametime)) {
+@@ -2890,10 +2903,13 @@ namespace video {
+         break;
+       }
+ 
+-      if (const auto wanted = link->wanted_kbps.load(); wanted > 0 && wanted != link->active_kbps && link->adjustable) {
+-        if (session->set_bitrate(static_cast<int>(wanted))) {
++      const auto wanted = link->wanted_kbps.load();
++      const int frames = link->wanted_fps > 0 ? link->wanted_fps.load() : link->active_fps.load();
++      if (wanted > 0 && (wanted != link->active_kbps || frames != link->active_fps) && link->adjustable) {
++        if (session->set_bitrate(link->encoder_kbps(wanted, frames))) {
+           link->active_kbps = wanted;
+-          BOOST_LOG(debug) << "Bitrate changed to "sv << wanted << " kbps"sv;
++          link->active_fps = frames;
++          BOOST_LOG(debug) << "Changed to "sv << wanted << " kbps, "sv << frames << " fps"sv;
+         } else {
+           link->adjustable = false;
+           BOOST_LOG(warning) << "This encoder can't change its bitrate while streaming"sv;
+@@ -2906,6 +2922,7 @@ namespace video {
+       }
+ 
+       session->request_normal_frame();
++      pacer.taken(std::chrono::steady_clock::now(), link->active_fps, config.framerate);
+ 
+       // While streaming check to see if the mouse is present and enable Mouse Keys to force the cursor to appear
+       // This is useful for KVM switch scenarios where mouse may disappear during streaming
+diff --git a/tests/unit/test_hesper_link.cpp b/tests/unit/test_hesper_link.cpp
+index b5d2d05..42d2c2e 100644
+--- a/tests/unit/test_hesper_link.cpp
++++ b/tests/unit/test_hesper_link.cpp
+@@ -73,6 +73,78 @@ TEST(HesperLinkTest, AcceptsOnlySafeBitrates) {
+   EXPECT_EQ(link->wanted_kbps, 500u);
+ }
+ 
++TEST(HesperLinkTest, TakesAFrameRateWithTheBitrate) {
++  const auto link = hesper::open_session(1920, 1080, 60, 1, 15000);
++  const auto command = [&link](const std::string &fps) {
++    return hesper::apply_command(R"({"type":"bitrate","id":)" + std::to_string(link->id) + R"(,"kbps":3000,"fps":)" + fps + "}");
++  };
++  EXPECT_EQ(link->active_fps, 60);
++  EXPECT_TRUE(command("30"));
++  EXPECT_EQ(link->wanted_fps, 30);
++  EXPECT_TRUE(command("0"));
++  EXPECT_EQ(link->wanted_fps, 10);
++  EXPECT_TRUE(command("99999999999"));
++  EXPECT_EQ(link->wanted_fps, 60);  // Never above what the Client asked for.
++  EXPECT_FALSE(command("-30"));
++  EXPECT_FALSE(command("\"30\""));
++  EXPECT_EQ(link->wanted_fps, 60);
++  // Half the frames, each twice as large.
++  EXPECT_EQ(link->encoder_kbps(3000, 30), 6000);
++  EXPECT_EQ(link->encoder_kbps(3000, 60), 3000);
++  EXPECT_EQ(link->encoder_kbps(3000, 0), 3000);
++}
++
++TEST(HesperLinkTest, SpacesOutFrames) {
++  using clock = hesper::frame_pacer_t::clock;
++  const auto start = clock::now();
++  const auto count = [start](int frames) {
++    hesper::frame_pacer_t pacer;
++    auto now = start;
++    int taken = 0;
++    while (now < start + std::chrono::seconds {10}) {
++      now += pacer.wait(now);
++      // The capture has a new image every 1/60 s.
++      const auto tick = std::chrono::nanoseconds {16'666'667};
++      now += tick - (now - start) % tick;
++      pacer.taken(now, frames, 60);
++      ++taken;
++    }
++    return taken / 10.0;
++  };
++  EXPECT_NEAR(count(60), 60, 1);
++  EXPECT_NEAR(count(30), 30, 1);
++  EXPECT_NEAR(count(20), 20, 1);
++
++  // No burst after a long pause.
++  hesper::frame_pacer_t pacer;
++  pacer.taken(start, 30, 60);
++  const auto later = start + std::chrono::seconds {5};
++  pacer.taken(later, 30, 60);
++  EXPECT_GT(pacer.wait(later), std::chrono::milliseconds {10});
++}
++
++TEST(HesperLinkTest, CountsRequestsForAFreshPicture) {
++  // Nothing gets through: requests are the only sign.
++  hesper::session_link_t silent;
++  for (int i = 0; i < 30; ++i) {
++    silent.note_refresh_request();
++  }
++  EXPECT_EQ(silent.frames_lost, 30u);
++
++  // The same frame, reported before or after its request, counts once.
++  hesper::session_link_t link;
++  link.note_lost(10, 10);
++  link.note_refresh_request();
++  EXPECT_EQ(link.frames_lost, 1u);
++  link.note_refresh_request();
++  link.note_lost(20, 20);
++  EXPECT_EQ(link.frames_lost, 2u);
++
++  // Old requests do not hide later losses.
++  silent.note_lost(100, 199);
++  EXPECT_GE(silent.frames_lost, 126u);
++}
++
+ TEST(HesperLinkTest, RejectsUnknownCommandsAndSessions) {
+   const auto link = hesper::open_session(1280, 720, 60, 0, 10000);
+   EXPECT_FALSE(hesper::apply_command(""));
+-- 
+2.56.1.windows.2
+

@@ -5,19 +5,25 @@ python tests/stream/run.py <engine folder> <client.exe> <hesper-host.exe> [--fix
 
 The engine runs from a temporary folder, on other ports, and only on 127.0.0.1.
 A window with a moving picture opens for the length of the test. --fixed keeps
-the bitrate constant, for comparison.
+the bitrate constant, for comparison. --smooth never lowers the frame rate.
+
+Without a screen, --wsl <distribution> uses an engine built for Linux instead,
+on a virtual screen. Then <engine folder> is the engine program inside WSL, and
+the example link_to_wsl must be built (cargo build --release --examples).
 """
 import argparse, ctypes, heapq, http.client, json, os, re, secrets, shutil, socket, ssl
 import subprocess, sys, tempfile, threading, time, uuid
 from pathlib import Path
 
+LINK = "/tmp/hesper-engine.sock"  # Inside WSL.
 ENGINE, PROXY, BASE, HOST_PORT = "127.0.0.1", "127.0.0.2", 40989, 47800
 SECONDS, DELAY = 90, 0.030  # 30 ms each way
+SLOW = 5_000
 
 
 def room(t):
     """What the connection carries, in kbps, t seconds into the stream."""
-    return 5_000 if 25 <= t < 60 else 40_000
+    return SLOW if 25 <= t < 60 else 40_000
 
 
 class Link:
@@ -99,6 +105,23 @@ class Link:
                 time.sleep(min(wait, 0.001))
 
 
+class LinuxLink:
+    """The kernel in WSL does the same there."""
+
+    def __init__(self, linux, script):
+        self.command, self.start = [*linux, "bash", script, "room"], None
+        threading.Thread(target=self.follow, daemon=True).start()
+
+    def follow(self):
+        now = room(0)
+        while True:
+            wanted = room(time.perf_counter() - self.start) if self.start else now
+            if wanted != now:
+                now = wanted
+                subprocess.run([*self.command, str(now)], check=True, stderr=subprocess.DEVNULL)
+            time.sleep(0.05)
+
+
 def forward_tcp(port):
     def pipe(a, b):
         try:
@@ -133,17 +156,23 @@ def tag(xml, name):
 
 def main():
     ask = argparse.ArgumentParser()
-    ask.add_argument("engine", type=Path)
+    ask.add_argument("engine")
     ask.add_argument("client", type=Path)
     ask.add_argument("host", type=Path)
     ask.add_argument("--fixed", action="store_true")
+    ask.add_argument("--smooth", action="store_true")
+    ask.add_argument("--wsl")
+    ask.add_argument("--slow", type=int, default=5_000, help="kbps while the connection is slow")
     ask.add_argument("--kbps", type=int, default=20_000)
     ask.add_argument("--keep", type=Path, help="copy the engine log here")
     a = ask.parse_args()
+    global SLOW
+    SLOW = a.slow
     work = Path(tempfile.mkdtemp(prefix="hesper-stream-"))
     running = []
-    wake_screen()
-    if "No screen is on" in subprocess.run([a.host, "doctor"], capture_output=True, text=True).stdout:
+    if not a.wsl:
+        wake_screen()
+    if not a.wsl and "No screen is on" in subprocess.run([a.host, "doctor"], capture_output=True, text=True).stdout:
         work.rmdir()
         sys.exit("No screen is on. Open the laptop lid and unlock Windows, then run this again.")
     engine_out = open(work / "engine.out", "w")
@@ -156,19 +185,36 @@ def main():
             {"name": "test", "cert": cert.read_text(), "uuid": str(uuid.uuid4()), "enabled": "true"}]}}))
         (work / "apps.json").write_text(json.dumps({"env": {}, "apps": [{"name": "Desktop"}]}))
         w = work.as_posix()
+        if a.wsl:
+            w = f"/mnt/{w[0].lower()}{w[2:]}"
         (work / "engine.conf").write_text(
-            f"port = {BASE}\nbind_address = {ENGINE}\nfile_state = {w}/state.json\nfile_apps = {w}/apps.json\n"
+            f"port = {BASE}\nfile_state = {w}/state.json\nfile_apps = {w}/apps.json\n"
             f"log_path = {w}/engine.log\npkey = {w}/server.key\ncert = {w}/server.pem\nmin_log_level = debug\n"
-            "stream_audio = disabled\ninstall_steam_audio_drivers = disabled\nsystem_tray = disabled\nupnp = disabled\n")
-        running.append(subprocess.Popen([a.engine / "sunshine.exe", work / "engine.conf"], cwd=a.engine,
-                                        stdout=engine_out, stderr=engine_out))
+            "stream_audio = disabled\ninstall_steam_audio_drivers = disabled\nsystem_tray = disabled\nupnp = disabled\n"
+            + ("capture = x11\nencoder = software\n" if a.wsl else f"bind_address = {ENGINE}\n"))
+        if a.wsl:
+            script = Path(__file__).with_name("linux-engine.sh").resolve().as_posix()
+            script = f"/mnt/{script[0].lower()}{script[2:]}"
+            linux = ["wsl.exe", "-d", a.wsl, "-u", "root", "--"]
+            running.append(subprocess.Popen(
+                [*linux, "bash", script, a.engine, f"{w}/engine.conf", LINK, str(BASE)],
+                stdin=subprocess.PIPE, stdout=engine_out, stderr=engine_out))
+        else:
+            running.append(subprocess.Popen([Path(a.engine) / "sunshine.exe", work / "engine.conf"], cwd=a.engine,
+                                            stdout=engine_out, stderr=engine_out))
         for port in range(100):
             try:
-                socket.create_connection((ENGINE, BASE - 5), 1).close()
+                early = http.client.HTTPConnection(ENGINE, BASE, timeout=2)
+                early.request("GET", "/serverinfo")
+                early.getresponse().read()
+                early.close()
                 break
-            except OSError:
+            except (OSError, http.client.HTTPException):
                 time.sleep(0.3)
 
+        if a.wsl:
+            running.append(subprocess.Popen([a.host.parent / "examples" / "link_to_wsl.exe", a.wsl, LINK],
+                                            stdout=subprocess.DEVNULL, stderr=engine_out))
         env = {**os.environ, "LOCALAPPDATA": str(work)}  # Keep the test out of the real history.
         host = subprocess.Popen([a.host, "--no-open"], stdout=subprocess.PIPE, text=True, env=env)
         running.append(host)
@@ -180,7 +226,7 @@ def main():
             c.request(method, path, body and json.dumps(body), {"Authorization": f"Bearer {token}"})
             return json.loads(c.getresponse().read())
 
-        hesper("PUT", "/api/settings", {"adaptive": not a.fixed, "limit_kbps": 0})
+        hesper("PUT", "/api/settings", {"adaptive": not a.fixed, "adapt_frames": not a.smooth, "limit_kbps": 0})
         for _ in range(20):
             if hesper("GET", "/api/state")["engine"]:
                 break
@@ -194,17 +240,20 @@ def main():
 
         def engine(path):
             c = http.client.HTTPSConnection(ENGINE, BASE - 5, context=tls, timeout=60)
-            c.request("GET", path)
-            return c.getresponse().read().decode()
+            try:
+                c.request("GET", path, headers={"Connection": "close"})
+                return c.getresponse().read().decode()
+            finally:
+                c.close()
 
         who = "uniqueid=0123456789ABCDEF&uuid=" + uuid.uuid4().hex
         info = engine(f"/serverinfo?{who}")
         app = re.search(r"<ID>(\d+)</ID>", engine(f"/applist?{who}"))[1]
 
         # Hard to compress, so the bitrate really matters.
-        running.append(subprocess.Popen(
+        a.wsl or running.append(subprocess.Popen(
             ["ffplay", "-hide_banner", "-loglevel", "error", "-fs", "-an", "-f", "lavfi",
-             "-i", "life=s=1280x800:mold=10:r=60:ratio=0.3:death_color=#C83232:life_color=#00ff00,scale=2560:1600:flags=neighbor"],
+             "-i", "testsrc2=s=640x400:r=60,noise=alls=30:allf=t,scale=2560:1600:flags=neighbor"],
             stdin=subprocess.DEVNULL))
         time.sleep(2)
 
@@ -212,13 +261,16 @@ def main():
         launched = engine(f"/launch?{who}&appid={app}&mode=1920x1080x60&additionalStates=1&sops=0&rikey={secret}"
                           f"&rikeyid={number}&localAudioPlayMode=1&surroundAudioInfo=196610&corever=1")
         url = tag(launched, "sessionUrl0")
-        link = Link([BASE + 9, BASE + 10, BASE + 11])
-        threading.Thread(target=forward_tcp, args=(BASE + 21,), daemon=True).start()
-        client = subprocess.Popen([a.client, PROXY, url.replace(ENGINE, PROXY), tag(info, "appversion"),
+        if a.wsl:
+            link, front = LinuxLink(linux, script), ENGINE
+        else:
+            link, front = Link([BASE + 9, BASE + 10, BASE + 11]), PROXY
+            threading.Thread(target=forward_tcp, args=(BASE + 21,), daemon=True).start()
+        client = subprocess.Popen([a.client, front, re.sub(r"//[^:/]+", f"//{front}", url), tag(info, "appversion"),
                                    tag(info, "ServerCodecModeSupport"), secret, str(number), str(a.kbps), str(SECONDS)],
                                   stdout=subprocess.PIPE, text=True)
         running.append(client)
-        print("second  room  target  sent | frames  missing  arrived  delay | path, state")
+        print("second  room  target  sent  fps | frames  missing  arrived  delay | path, state")
         rows = []
         for line in client.stdout:
             s, frames, missing, kbps, delay = map(int, line.split())
@@ -228,7 +280,7 @@ def main():
             seen = streams[-1] if streams else None
             live = seen["live"] if seen else {"target_kbps": 0, "sent_kbps": 0}
             rows.append((s, frames, missing))
-            print(f"{s:6} {room(s):5} {live['target_kbps']:7} {live['sent_kbps']:5} | {frames:6} {missing:8} {kbps:8} {delay:6} | "
+            print(f"{s:6} {room(s):5} {live['target_kbps']:7} {live['sent_kbps']:5} {seen['now_fps'] if seen else 0:4} | {frames:6} {missing:8} {kbps:8} {delay:6} | "
                   + (f"{seen['path']}, {seen['state']}, {seen['codec']}, adjustable={seen['adjustable']}" if seen else "not seen by the Host"), flush=True)
         for name, first, last in (("good", 5, 25), ("slow, first 3 s", 26, 28), ("slow, after that", 29, 60), ("good again", 63, SECONDS)):
             part = [r for r in rows if first <= r[0] <= last]
@@ -240,6 +292,9 @@ def main():
         print("Saved session:", hesper("GET", "/api/state")["sessions"][:1])
     finally:
         for p in reversed(running):
+            if p.stdin:  # Tells linux-engine.sh to stop its own programs first.
+                p.stdin.close()
+                time.sleep(2)
             p.kill()
             p.wait()
         engine_out.close()

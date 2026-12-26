@@ -16,6 +16,8 @@ const KEEP: u32 = 500;
 pub struct Settings {
     /// Change the bitrate in real time.
     pub adaptive: bool,
+    /// Send fewer, clearer frames when the bitrate is low.
+    pub adapt_frames: bool,
     /// Never go above this, for a data plan. 0 = no limit.
     pub limit_kbps: u32,
     /// No sleep while plugged in, so this PC can always be reached.
@@ -26,6 +28,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             adaptive: true,
+            adapt_frames: true,
             limit_kbps: 0,
             keep_awake: true,
         }
@@ -151,6 +154,7 @@ mod tests {
         let file = folder.join("deep").join("hesper.db");
         let wanted = Settings {
             adaptive: false,
+            adapt_frames: false,
             limit_kbps: 8_000,
             keep_awake: false,
         };

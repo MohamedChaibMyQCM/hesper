@@ -149,3 +149,27 @@ The app ran on the Legion. The picture came from a small Linux PC with a virtual
 | Servers contacted at start | None outside. Only the PCs on the local and private network |
 
 **Not tested:** a second computer, a real network change, reopening a stream started from the app's window, full screen, hardware decoding, sound by ear, controllers, and the bitrate control, which needs a picture from the Hesper engine.
+
+## Real video through a weak connection, 26 December 2026, 08:30
+
+The first pictures streamed by our own engine. It ran on a Linux test PC inside the Legion, with a virtual 1080p screen, H.264 on the processor, and moving noise that is hard to compress. The Host was the real Windows program. The connection carried 40 Mbps, dropped to a lower speed from second 25 to 60, and returned. It added 60 ms of delay and threw away what did not fit, like the mobile relay in the second test. The Client allowed 15 Mbps.
+
+**Frames a second that arrived**
+
+| Connection drops to | Setting | First 3 seconds | Rest of the weak period | After it returned |
+| --- | --- | --- | --- | --- |
+| 5 Mbps | Fixed bitrate | 2.7 | **0** | 60 |
+| 5 Mbps | Hesper | 24.0 | **28.9** | 52.5 |
+| 5 Mbps | Hesper, every frame kept | 25.7 | 57.4 | 60 |
+| 2 Mbps | Fixed bitrate | 2.0 | **0** | 60 |
+| 2 Mbps | Hesper | 2.7 | **27.8** | 40.1 |
+
+With 30 frames a second, 30 is all of them. The first seconds still contain frames from before the drop. With 5 Mbps the picture moved again after about 1.5 seconds, and full bitrate was back 9 seconds after the connection returned.
+
+**This test found three faults that the simulations had missed. All are fixed.**
+
+- **Loss was invisible when almost nothing arrived.** Moonlight then only asks for a fresh picture, up to 40 times a second, and we did not count that. The Host saw 0% loss and raised the bitrate, so the picture was gone for 16 seconds.
+- **Coming back took over 20 seconds,** because the old limit was remembered after it had clearly been passed.
+- **A simple moving picture stayed at 30 fps for good,** even on a perfect connection, because it never used enough bitrate to prove there was room.
+
+**Limits of this test.** One run per line. Not the Windows engine or its encoders, not a real mobile connection. Nobody looked at the picture: whether 30 clearer frames really look better than 60 is not measured. Losses still happen when Hesper tests for more room, 4% of frames at 5 Mbps. At 2 Mbps they were 24% in total, mostly in the first seconds.

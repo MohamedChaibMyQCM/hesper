@@ -38,7 +38,7 @@ async def copy(reader, writer):
         await asyncio.sleep(0.3)
         writer.write_eof()
     except (OSError, asyncio.CancelledError):
-        pass
+        writer.transport.abort()  # Broken on one side: say so on the other.
 
 
 async def tcp(reader, writer, port):

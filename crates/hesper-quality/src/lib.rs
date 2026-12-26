@@ -9,6 +9,10 @@
 //!   network that simply drops the excess);
 //! * **delay is rising** above its usual level (a router that queues it).
 
+mod frames;
+
+pub use frames::FrameRate;
+
 use std::collections::VecDeque;
 
 /// What happened on the network since the previous sample.
@@ -295,7 +299,11 @@ impl Controller {
             return None;
         }
         self.last_raise = now;
-        if self.ceiling.is_some_and(|(_, t)| now > t + CEILING_MEMORY_MS) {
+        // Too old, or clearly passed without trouble: the limit has moved.
+        if self
+            .ceiling
+            .is_some_and(|(bad, t)| now > t + CEILING_MEMORY_MS || self.target > bad * 1.05)
+        {
             self.ceiling = None;
         }
         let next = match self.ceiling {

@@ -66,8 +66,8 @@ pub fn write(shared: &Shared) -> String {
     add(
         "Settings",
         format!(
-            "adapt {}, limit {} kbps, keep awake {}",
-            s.adaptive, s.limit_kbps, s.keep_awake
+            "adapt {}, frames {}, limit {} kbps, keep awake {}",
+            s.adaptive, s.adapt_frames, s.limit_kbps, s.keep_awake
         ),
     );
     for s in brain.streams() {

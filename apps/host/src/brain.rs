@@ -6,7 +6,7 @@ use crate::devices::Desk;
 use hesper_config::{Settings, Store};
 use hesper_engine::{codec_name, Command, Message, Sample};
 use hesper_network::{Network, Path, Status};
-use hesper_quality::{Controller, Limits};
+use hesper_quality::{Controller, FrameRate, Limits};
 use hesper_session::{Session, State};
 use hesper_telemetry::{advise, Advice, Live, Meter, Totals};
 use serde::Serialize;
@@ -32,6 +32,7 @@ pub struct Point {
 struct Stream {
     last: Sample,
     controller: Controller,
+    frames: FrameRate,
     meter: Meter,
     session: Session,
     path: Path,
@@ -48,6 +49,8 @@ pub struct StreamView {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
+    /// Most frames a second sent now.
+    pub now_fps: u32,
     pub codec: &'static str,
     pub max_kbps: u32,
     pub adjustable: bool,
@@ -227,9 +230,19 @@ impl Brain {
         };
         // Compared with what the encoder really uses, so a lost or late
         // command is simply sent again.
-        (wanted != stream.last.kbps).then_some(Command::Bitrate {
+        let fps = stream.last.now_fps.map(|_| {
+            if self.settings.adaptive && self.settings.adapt_frames {
+                stream
+                    .frames
+                    .follow(stream.last.at_ms, wanted, stream.meter.live().sent_kbps)
+            } else {
+                stream.last.fps
+            }
+        });
+        (wanted != stream.last.kbps || fps != stream.last.now_fps).then_some(Command::Bitrate {
             id: stream.last.id,
             kbps: wanted,
+            fps,
         })
     }
 
@@ -244,6 +257,7 @@ impl Brain {
                     width: s.last.width,
                     height: s.last.height,
                     fps: s.last.fps,
+                    now_fps: now_fps(&s.last),
                     codec: codec_name(s.last.codec),
                     max_kbps: cap(&self.settings, s.last.max_kbps),
                     adjustable: s.last.adjustable,
@@ -258,7 +272,13 @@ impl Brain {
                     seconds: s.meter.seconds(),
                     live,
                     points: s.points.iter().copied().collect(),
-                    advice: advise(&live, s.path, s.last.adjustable, s.last.max_kbps),
+                    advice: advise(
+                        &live,
+                        s.path,
+                        s.last.adjustable,
+                        s.last.max_kbps,
+                        (now_fps(&s.last) < s.last.fps).then(|| now_fps(&s.last)),
+                    ),
                 }
             })
             .collect()
@@ -270,6 +290,10 @@ fn cap(settings: &Settings, max_kbps: u32) -> u32 {
         0 => max_kbps,
         limit => limit.min(max_kbps),
     }
+}
+
+fn now_fps(s: &Sample) -> u32 {
+    s.now_fps.unwrap_or(s.fps)
 }
 
 fn find_path(network: &Network, sample: &Sample) -> Path {
@@ -304,6 +328,7 @@ impl Stream {
         }
         Self {
             controller: Controller::new(Limits::for_session(cap)),
+            frames: FrameRate::new(first.width, first.height, first.fps, first.codec),
             meter: Meter::new(totals(&first)),
             session,
             path,
@@ -398,8 +423,9 @@ mod tests {
                 self.s.frames_lost += 4;
             }
             let c = b.on_message(Message::Sample(self.s.clone()), 1_000);
-            if let Some(Command::Bitrate { kbps, .. }) = c {
+            if let Some(Command::Bitrate { kbps, fps, .. }) = c {
                 self.s.kbps = kbps;
+                self.s.now_fps = fps.or(self.s.now_fps);
             }
             c
         }
@@ -428,7 +454,14 @@ mod tests {
     #[test]
     fn the_first_answer_is_a_careful_start() {
         let c = Fake::new(1, 50_000.0).step(&mut brain());
-        assert_eq!(c, Some(Command::Bitrate { id: 1, kbps: 6_000 }));
+        assert_eq!(
+            c,
+            Some(Command::Bitrate {
+                id: 1,
+                kbps: 6_000,
+                fps: None
+            })
+        );
     }
 
     #[test]
@@ -466,6 +499,22 @@ mod tests {
         })
         .unwrap();
         assert_eq!(f.step(&mut b), None); // Already at the Client's own value.
+    }
+
+    #[test]
+    fn a_weak_connection_gets_fewer_frames_unless_switched_off() {
+        let (mut b, mut f) = (brain(), Fake::new(1, 2_500.0));
+        f.s.now_fps = Some(60);
+        f.run(&mut b, 20);
+        assert_eq!((f.s.now_fps, b.streams()[0].now_fps), (Some(30), 30));
+        assert!(b.streams()[0].advice.iter().any(|a| a.what.contains("30 frames")));
+        b.set_settings(Settings {
+            adapt_frames: false,
+            ..Settings::default()
+        })
+        .unwrap();
+        f.run(&mut b, 1);
+        assert_eq!(f.s.now_fps, Some(60));
     }
 
     #[test]
