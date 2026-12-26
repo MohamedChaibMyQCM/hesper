@@ -27,9 +27,9 @@ Updated 26 December 2026. "Tested" says exactly what was tested.
 | 1. Host | Host app, page, diagnostics, history | Built, with pairing, a tray icon, keeping the PC awake while plugged in, a problem report, and an install script that also starts it with Windows. The script has not been run |
 | 2. Remote and adaptive | Path detection, real-time bitrate, frame rate, picture size and sound | Works in the lab, waiting for the real test. The codec does not adapt yet |
 | 3. Client | Our own app, from Moonlight | [Android](../client/android/README.md): built and tested on an emulated phone. No signed release. [Windows](../client/windows/README.md): built and tested on one PC. No installer |
-| 4. Games | RTX encoding when Intel draws the screen, 120 fps, controllers | Not started, but the RTX encoder already obeys our bitrate control. The RTX reached 86 fps at 2560 x 1600 in a separate test |
+| 4. Games | RTX encoding when Intel draws the screen, 120 fps, controllers | Not started, but the RTX encoder already obeys our bitrate control. Controllers rely on ViGEmBus: Xbox 360 and PlayStation 4 types only, not tested through Hesper. The RTX reached 86 fps at 2560 x 1600 in a separate test |
 | 5. Work | Virtual display (also needed to stream with the lid closed), clipboard, files, several screens | **The shared clipboard works in the lab,** both ways, with both apps ([results](test/RESULTS.md#copy-and-paste-between-devices-26-december-2026-0930)). The rest is not started |
 | Power (FR-012) | Wake-up from sleep, recovery after a restart | Not started. Hesper starts when you sign in, not before |
-| 6. Release | Signed installers, updates, licence and patent check, security review | Not started |
+| 6. Release | Signed installers, updates, licence and patent check, security review | [Licences](LICENCES.md) are checked and the texts are in each package. Video patents need a lawyer. The rest is not started |
 
 The full plan is in [the specification](SPEC.md), section 21.

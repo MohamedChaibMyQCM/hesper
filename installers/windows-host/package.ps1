@@ -18,6 +18,9 @@ try {
     if (Test-Path $out) { Remove-Item $out -Recurse }
     New-Item -ItemType Directory $out | Out-Null
     Copy-Item target\release\hesper.exe, target\release\hesper-host.exe, LICENSE, NOTICE.md, installers\windows-host\install.ps1 $out
+    Copy-Item licences\host.txt (Join-Path $out 'THIRD-PARTY.txt')
+    python tools\licences.py check $out
+    if ($LASTEXITCODE) { throw 'A part of the app has no licence text.' }
     if ($EngineMsi) { Copy-Item $EngineMsi (Join-Path $out 'hesper-engine.msi') }
     # GPL-3.0: whoever gets the programs also gets the exact source.
     git archive --format=zip --output (Join-Path $out 'source.zip') HEAD

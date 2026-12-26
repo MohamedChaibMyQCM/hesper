@@ -31,7 +31,7 @@ python client/windows/fetch-qt.py build/qt
 client\windows\build.bat build\pc build\qt
 ```
 
-The app is then in `build\pc\out\app`.
+The app is then in `build\pc\out\app`. `client\windows\package.ps1 -App build\pc\out\app` makes the zip, with the licences and the source.
 
 ## Limits
 

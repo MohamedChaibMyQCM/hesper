@@ -528,7 +528,7 @@ Evaluate in the first development cycle:
 
 The long-term aim is an original Hesper experience on an architecture we control. Do not copy upstream code or protocols blindly.
 
-**Licence gate.** Before distributing any embedded Sunshine, Moonlight, FFmpeg or other component, audit every dependency: licence, sub-dependencies, trademark conditions and redistribution duties.
+**Licence gate.** Before distributing any embedded Sunshine, Moonlight, FFmpeg or other component, audit every dependency: licence, sub-dependencies, trademark conditions and redistribution duties. Done for the first three packages on 26 December 2026, except video patents: see the [licence review](LICENCES.md).
 
 **Decided on 26 December 2026: open source, GPL-3.0** ([decision 0001](adr/0001-open-source-on-sunshine-and-moonlight.md)). Sunshine and Moonlight are published under GPL-3.0. If Hesper includes or is built from their code and is then distributed, the combined work generally has to be offered under the GPL too.
 

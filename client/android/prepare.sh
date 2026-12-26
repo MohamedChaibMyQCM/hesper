@@ -15,4 +15,7 @@ git checkout -q FETCH_HEAD
 git submodule update --init --recursive --depth 1
 git -C app/src/main/jni/moonlight-core/moonlight-common-c apply "$here/../common/clipboard.patch"
 git am -q "$here"/patches/*.patch
+# The licence texts travel inside the app.
+mkdir -p app/src/main/assets
+cp "$here/../../licences/android.txt" app/src/main/assets/THIRD-PARTY.txt
 git log --oneline -5

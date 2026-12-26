@@ -32,7 +32,7 @@ if ($Remove) {
     return
 }
 
-foreach ($file in 'hesper.exe', 'hesper-host.exe', 'LICENSE', 'NOTICE.md') {
+foreach ($file in 'hesper.exe', 'hesper-host.exe', 'LICENSE', 'NOTICE.md', 'THIRD-PARTY.txt') {
     if (-not (Test-Path (Join-Path $PSScriptRoot $file))) { throw "This Hesper folder is incomplete: $file is missing." }
 }
 
@@ -47,7 +47,7 @@ if (Test-Path $engine) {
 }
 
 New-Item -ItemType Directory -Force $folder | Out-Null
-foreach ($file in 'hesper.exe', 'hesper-host.exe', 'LICENSE', 'NOTICE.md') {
+foreach ($file in 'hesper.exe', 'hesper-host.exe', 'LICENSE', 'NOTICE.md', 'THIRD-PARTY.txt') {
     Copy-Item (Join-Path $PSScriptRoot $file) $folder -Force
 }
 $shell = New-Object -ComObject WScript.Shell

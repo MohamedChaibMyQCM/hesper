@@ -225,3 +225,11 @@ Text copied on one side can now be pasted on the other during a stream. Tested w
 - **On Hesper's page, a switch could jump back for a moment** after a change, when an older answer arrived late.
 
 **Limits of this test.** Not with the Windows engine streaming, not on a real phone, and not the Windows app together with the real Host. Pictures and files are not shared.
+
+## Engine without the proprietary input code, 26 December 2026, 09:45
+
+After [patch 0008](../../engine/README.md), on the Legion with its screen off:
+
+- **Files compiled into the engine under a licence that is not open source:** 4 before, 0 now.
+- **The engine's own tests:** 1,052 passed. 3 failed, and the same 3 fail without our patch, because they need an active screen. 16 were skipped.
+- **Not tested:** real mouse, keyboard, touch or controller input through a stream to Windows. The mouse, keyboard, touch and pen code is unchanged from the library, but it runs from a new file.

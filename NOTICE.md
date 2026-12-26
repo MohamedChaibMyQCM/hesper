@@ -7,8 +7,8 @@
 | [Tailscale](https://github.com/tailscale/tailscale) | BSD-3-Clause | The private network, unchanged and installed separately |
 | Hanken Grotesk, IBM Plex Sans Arabic | SIL OFL 1.1 | Interface and brand type |
 
-Sunshine includes further components under their own licences; they stay in its source tree and packages. The Windows app also ships Qt (LGPL-3.0), FFmpeg, SDL, OpenSSL and the other libraries of `moonlight-qt-deps`. Rust dependencies are listed in `Cargo.lock`.
+**Everything else** is listed with its licence text in `THIRD-PARTY.txt` inside each package, and in the [`licences`](https://github.com/MohamedChaibMyQCM/hesper/tree/main/licences) folder of the source.
 
-**Before the first public release:** a full licence audit of the engine package and the apps, including FFmpeg and video patents (specification 18).
+**Before the first public release:** advice on video patents. The [licence review](https://github.com/MohamedChaibMyQCM/hesper/blob/main/docs/LICENCES.md) says what is checked and what is still open.
 
 **Name and logo.** "Hesper" and the Hesper logo belong to EOSIA. GPL-3.0 covers the code, not the name or the logo. If you publish a changed version, please give it another name.
