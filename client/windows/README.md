@@ -34,8 +34,13 @@ client\windows\build.bat build\pc build\qt
 
 The app is then in `build\pc\out\app`. `client\windows\package.ps1 -App build\pc\out\app` makes the zip, with the licences and the source.
 
+## Install
+
+Unpack the zip and double-click `Install Hesper.cmd`. It installs for your own account, without administrator rights, and adds "Hesper Client" to the Start menu. A newer version installs over the old one. Remove it in Windows Settings, Apps; your PCs and settings stay. The app also runs straight from the unpacked folder.
+
 ## Limits
 
 - English, French and Arabic are complete. Other languages show English for the sentences we changed. An AI wrote the Arabic; a native reader should check it.
-- There is no installer and no signature. Windows warns when you open an unsigned app from the internet.
+- There is no signature, so Windows warns when you open the app from the internet. The installer speaks English only.
+- The app does not update itself. Install the newer version over it.
 - The "Help" button in error messages opens Moonlight's help page in your browser.

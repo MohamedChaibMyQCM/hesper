@@ -250,7 +250,7 @@ WINDOWS = [
     (r"(av\w+|swscale)-\d+\.dll", "FFmpeg"), (r"SDL2\.dll", "sdl2-compat"), (r"SDL3\.dll", "SDL"), (r"SDL2_ttf\.dll", "SDL_ttf"), (r"dav1d\.dll", "dav1d"),
     (r"libplacebo-\d+\.dll", "libplacebo"), (r"lib(crypto|ssl)-3-x64\.dll", "OpenSSL"), (r"opus\.dll", "Opus"), (r"AntiHooking\.dll", "Detours"),
     (r"(concrt|msvcp|vccorlib|vcruntime)140.*\.dll", "Microsoft Visual C++ runtime"),
-    (r"LICENSE|NOTICE\.md|THIRD-PARTY\.txt|source\.zip", None),
+    (r"LICENSE|NOTICE\.md|THIRD-PARTY\.txt|source\.zip|install\.ps1|Install Hesper\.cmd|VERSION", None),
 ]
 
 

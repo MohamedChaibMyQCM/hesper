@@ -437,4 +437,8 @@ Hesper also tests now and then whether more fits. On a very weak connection such
 - Windows Installer ignores errors of the engine's setup script, so an engine without its service would have looked installed. `install.ps1` now checks that the engine runs, repairs it up to three times, and otherwise says what to do. Tested with a stand-in for the service.
 - Read in the source, not tried: the package replaces a Sunshine with a higher version number, and nothing in it deletes settings or paired devices.
 
-**Not tried:** the installation itself.
+**Not tried:** installing the Host.
+
+**The Windows app's installer** was run in a temporary folder with Arabic in its name: install, update, an update while the app is open or a file is in use, an unfinished earlier update, an incomplete package, and removal. The app opened from its shortcut. Windows' usual way to make shortcuts fails when the account name is in Arabic, so the installer uses another. **Not tried:** the real Start menu, Windows Settings, and another PC.
+
+**Tried and dropped:** halving the pictures a second 0.1 s after a sudden drop, instead of after 1 s. In 3 streams 39 to 50% were missing in the first 3 seconds, so it does not help, and it made the picture too small on a very weak connection.
