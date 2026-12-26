@@ -1,0 +1,169 @@
+From 46a149e57daac5349cdc2dd1caf1248d23e543cc Mon Sep 17 00:00:00 2001
+From: EOSIA Hesper <hesper@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 05:59:13 +0100
+Subject: [PATCH] Build as Hesper: own app id, version and colours
+
+---
+ app/build.gradle                              | 46 ++++---------------
+ app/src/main/res/values-v21/styles.xml        | 11 ++++-
+ app/src/main/res/values-v29/styles.xml        |  7 +++
+ app/src/main/res/values/hesper.xml            |  8 ++++
+ .../res/values/ic_launcher_background.xml     |  2 +-
+ 5 files changed, 34 insertions(+), 40 deletions(-)
+ create mode 100644 app/src/main/res/values/hesper.xml
+
+diff --git a/app/build.gradle b/app/build.gradle
+index c9cc3e47ac3bf92be15af67385828ec0d0d770f0..43d6ebc255ddb640a5676aed7dff379ae242648a 100644
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -1,7 +1,7 @@
+ apply plugin: 'com.android.application'
+ 
+ android {
+-    ndkVersion "29.0.14206865"
++    ndkVersion "27.1.12297006"
+ 
+     compileSdk 37
+ 
+@@ -11,8 +11,9 @@ android {
+         minSdk 21
+         targetSdk 36
+ 
+-        versionName "12.2"
+-        versionCode = 315
++        versionName "0.1.0"
++        versionCode = 1
++        buildConfigField "String", "MOONLIGHT_VERSION", "\"12.2\""
+ 
+         // Generate native debug symbols to allow Google Play to symbolicate our native crashes
+         ndk.debugSymbolLevel = 'FULL'
+@@ -49,7 +50,7 @@ android {
+                 }
+             }
+ 
+-            applicationId "com.limelight"
++            applicationId "com.eosia.hesper"
+             dimension "root"
+             buildConfigField "boolean", "ROOT_BUILD", "false"
+         }
+@@ -84,42 +85,11 @@ android {
+     buildTypes {
+         debug {
+             applicationIdSuffix ".debug"
+-            resValue "string", "app_label", "Moonlight (Debug)"
++            resValue "string", "app_label", "Hesper (test)"
+             resValue "string", "app_label_root", "Moonlight (Root Debug)"
+         }
+         release {
+-            // To whomever is releasing/using an APK in release mode with
+-            // Moonlight's official application ID, please stop. I see every
+-            // single one of your crashes in my Play Console and it makes
+-            // Moonlight's reliability look worse and makes it more difficult
+-            // to distinguish real crashes from your crashy VR app. Seriously,
+-            // 44 of the *same* native crash in 72 hours and a few each of
+-            // several other crashes.
+-            //
+-            // This is technically not your fault. I would have hoped Google
+-            // would validate the signature of the APK before attributing
+-            // the crash to it. I asked their Play Store support about this
+-            // and they said they don't and don't have plans to, so that sucks.
+-            //
+-            // In any case, it's bad form to release an APK using someone
+-            // else's application ID. There is no legitimate reason, that
+-            // anyone would need to comment out the following line, except me
+-            // when I release an official signed Moonlight build. If you feel
+-            // like doing so would solve something, I can tell you it will not.
+-            // You can't upgrade an app while retaining data without having the
+-            // same signature as the official version. Nor can you post it on
+-            // the Play Store, since that application ID is already taken.
+-            // Reputable APK hosting websites similarly validate the signature
+-            // is consistent with the Play Store and won't allow an APK that
+-            // isn't signed the same as the original.
+-            //
+-            // I wish any and all people using Moonlight as the basis of other
+-            // cool projects the best of luck with their efforts. All I ask
+-            // is to please change the applicationId before you publish.
+-            //
+-            // TL;DR: Leave the following line alone!
+-            applicationIdSuffix ".unofficial"
+-            resValue "string", "app_label", "Moonlight"
++            resValue "string", "app_label", "Hesper"
+             resValue "string", "app_label_root", "Moonlight (Root)"
+ 
+             minifyEnabled true
+@@ -149,5 +119,7 @@ dependencies {
+     implementation 'org.jmdns:jmdns:3.6.3'
+     implementation 'com.github.cgutman:ShieldControllerExtensions:1.0.1'
+ 
++    testImplementation 'junit:junit:4.13.2'
++
+     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
+ }
+diff --git a/app/src/main/res/values-v21/styles.xml b/app/src/main/res/values-v21/styles.xml
+index 56d50e0f0d65a514a0d906c849a478be48aa1630..14dca4a7ae7a139bf588246a71583ef60cdc6a20 100644
+--- a/app/src/main/res/values-v21/styles.xml
++++ b/app/src/main/res/values-v21/styles.xml
+@@ -6,9 +6,16 @@
+         res/values-v21/styles.xml on API 21+ devices.
+     -->
+     <style name="AppBaseTheme" parent="android:Theme.Material">
++        <item name="android:colorPrimary">@color/hesper_night</item>
++        <item name="android:colorAccent">@color/hesper_rose</item>
++        <item name="android:windowBackground">@color/hesper_night</item>
++        <item name="android:colorBackground">@color/hesper_night</item>
++        <item name="android:colorBackgroundFloating">@color/hesper_panel</item>
++        <item name="android:textColorPrimary">@color/hesper_text</item>
++        <item name="android:textColorSecondary">@color/hesper_soft</item>
+         <!-- API 21 theme customizations can go here. -->
+-        <item name="android:statusBarColor">#212121</item>
+-        <item name="android:navigationBarColor">#212121</item>
++        <item name="android:statusBarColor">@color/hesper_night</item>
++        <item name="android:navigationBarColor">@color/hesper_night</item>
+     </style>
+ 
+ </resources>
+diff --git a/app/src/main/res/values-v29/styles.xml b/app/src/main/res/values-v29/styles.xml
+index ec435e558d930c88c7c65524392e79c41fa443eb..18896e4afb521acbadbe54728a4c4ed25a5a51f6 100644
+--- a/app/src/main/res/values-v29/styles.xml
++++ b/app/src/main/res/values-v29/styles.xml
+@@ -1,5 +1,12 @@
+ <resources>
+     <style name="AppBaseTheme" parent="android:Theme.Material">
++        <item name="android:colorPrimary">@color/hesper_night</item>
++        <item name="android:colorAccent">@color/hesper_rose</item>
++        <item name="android:windowBackground">@color/hesper_night</item>
++        <item name="android:colorBackground">@color/hesper_night</item>
++        <item name="android:colorBackgroundFloating">@color/hesper_panel</item>
++        <item name="android:textColorPrimary">@color/hesper_text</item>
++        <item name="android:textColorSecondary">@color/hesper_soft</item>
+         <item name="android:navigationBarColor">@android:color/transparent</item>
+         <item name="android:statusBarColor">@android:color/transparent</item>
+         <!-- Avoid some systems like MIUI which break the visibility of games title -->
+diff --git a/app/src/main/res/values/hesper.xml b/app/src/main/res/values/hesper.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..71e0d56e40bb70e0b2a7702ece5f35bf30120595
+--- /dev/null
++++ b/app/src/main/res/values/hesper.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <color name="hesper_night">#07080E</color>
++    <color name="hesper_panel">#1B1D2E</color>
++    <color name="hesper_text">#F1F2F6</color>
++    <color name="hesper_soft">#A3A8BA</color>
++    <color name="hesper_rose">#F472B6</color>
++</resources>
+diff --git a/app/src/main/res/values/ic_launcher_background.xml b/app/src/main/res/values/ic_launcher_background.xml
+index edbfd3a922ad2de97265837fbb9013409da094a2..90da55bd5fac63aacd6655833c1e4b1b364fde62 100644
+--- a/app/src/main/res/values/ic_launcher_background.xml
++++ b/app/src/main/res/values/ic_launcher_background.xml
+@@ -1,4 +1,4 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-  <color name="ic_launcher_background">#565C64</color>
++  <color name="ic_launcher_background">#120E1E</color>
+ </resources>
+\ No newline at end of file
+-- 
+2.56.1.windows.2
+

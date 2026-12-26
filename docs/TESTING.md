@@ -43,3 +43,11 @@ Add `--fixed` to see the same connection without our bitrate control.
 ## Real tests
 
 [The test plan](test/TEST-PLAN.md) and [the first results](test/RESULTS.md).
+
+## Test the Android app without a phone
+
+1. In a throwaway Ubuntu 24.04 (for example a separate WSL distribution), install the packages listed at the top of `tests/android/pc.sh`, then run it as root.
+2. Start an Android emulator and install the app.
+3. Pair through the debug link: run `adb reverse tcp:42989 tcp:42989` and `adb reverse tcp:42984 tcp:42984`, add `127.0.0.1:42989` in the app, and run `pc.sh pin` with the number it shows.
+4. Run `adb reverse --remove-all`, add `10.0.2.2:42989`, and stream.
+5. Write `down` to `/tmp/link` in that Ubuntu to cut the connection, and `up` to restore it.

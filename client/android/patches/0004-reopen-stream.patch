@@ -1,0 +1,528 @@
+From 66b249ec846b697fecb1adf79e3fea4c0210294c Mon Sep 17 00:00:00 2001
+From: EOSIA Hesper <hesper@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 06:45:50 +0100
+Subject: [PATCH] Reopen a broken stream by itself
+
+---
+ .../main/java/com/eosia/hesper/FindPc.java    |  59 ++++++++
+ .../main/java/com/eosia/hesper/Reconnect.java |  80 +++++++++++
+ app/src/main/java/com/limelight/Game.java     | 127 +++++++++++++++++-
+ .../java/com/eosia/hesper/FindPcTest.java     |  48 +++++++
+ .../java/com/eosia/hesper/ReconnectTest.java  |  88 ++++++++++++
+ 5 files changed, 397 insertions(+), 5 deletions(-)
+ create mode 100644 app/src/main/java/com/eosia/hesper/FindPc.java
+ create mode 100644 app/src/main/java/com/eosia/hesper/Reconnect.java
+ create mode 100644 app/src/test/java/com/eosia/hesper/FindPcTest.java
+ create mode 100644 app/src/test/java/com/eosia/hesper/ReconnectTest.java
+
+diff --git a/app/src/main/java/com/eosia/hesper/FindPc.java b/app/src/main/java/com/eosia/hesper/FindPc.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..d06793d45bb7ac5f276894b07ccae7ce6cfa9aad
+--- /dev/null
++++ b/app/src/main/java/com/eosia/hesper/FindPc.java
+@@ -0,0 +1,59 @@
++// Part of EOSIA Hesper. SPDX-License-Identifier: GPL-3.0-only
++package com.eosia.hesper;
++
++import android.content.Context;
++
++import com.limelight.computers.ComputerDatabaseManager;
++import com.limelight.nvstream.http.ComputerDetails;
++
++import java.io.IOException;
++import java.net.InetSocketAddress;
++import java.net.Socket;
++import java.util.ArrayList;
++import java.util.List;
++
++/**
++ * Finds which known address of the PC answers now. After a move from Wi-Fi to
++ * mobile data, the home address is gone but the private network address works.
++ */
++public class FindPc {
++    private static final int TIMEOUT_MS = 2_000;
++
++    /** Blocks, so never call it on the main thread. Returns null when nothing answers. */
++    public static ComputerDetails.AddressTuple answering(Context context, String uuid, String host, int port) {
++        List<ComputerDetails.AddressTuple> addresses = new ArrayList<>();
++        addresses.add(new ComputerDetails.AddressTuple(host, port));
++
++        if (uuid != null) {
++            ComputerDatabaseManager db = new ComputerDatabaseManager(context);
++            try {
++                ComputerDetails pc = db.getComputerByUUID(uuid);
++                if (pc != null) {
++                    for (ComputerDetails.AddressTuple a : new ComputerDetails.AddressTuple[] {
++                            pc.localAddress, pc.manualAddress, pc.remoteAddress, pc.ipv6Address}) {
++                        if (a != null && !addresses.contains(a)) {
++                            addresses.add(a);
++                        }
++                    }
++                }
++            } finally {
++                db.close();
++            }
++        }
++
++        return firstAnswering(addresses);
++    }
++
++    /** This only picks an address. The stream itself still checks the PC's saved certificate. */
++    static ComputerDetails.AddressTuple firstAnswering(List<ComputerDetails.AddressTuple> addresses) {
++        for (ComputerDetails.AddressTuple a : addresses) {
++            try (Socket socket = new Socket()) {
++                socket.connect(new InetSocketAddress(a.address, a.port), TIMEOUT_MS);
++                return a;
++            } catch (IOException | IllegalArgumentException ignored) {
++                // Try the next one
++            }
++        }
++        return null;
++    }
++}
+diff --git a/app/src/main/java/com/eosia/hesper/Reconnect.java b/app/src/main/java/com/eosia/hesper/Reconnect.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..4591f972a3eb9512725c75e4ac9eddfe666a9110
+--- /dev/null
++++ b/app/src/main/java/com/eosia/hesper/Reconnect.java
+@@ -0,0 +1,80 @@
++// Part of EOSIA Hesper. SPDX-License-Identifier: GPL-3.0-only
++package com.eosia.hesper;
++
++import com.limelight.nvstream.jni.MoonBridge;
++
++/**
++ * Decides when a broken stream is worth reopening without asking (FR-011).
++ * All times are milliseconds from a clock that keeps running during sleep.
++ */
++public class Reconnect {
++    /** A stream that lasted this long worked. Before that, the user should see the real error. */
++    static final long PROVEN_MS = 10_000;
++    /** How long to keep trying. The engine keeps the session open meanwhile. */
++    static final long GIVE_UP_MS = 120_000;
++    static final long LONGEST_WAIT_MS = 5_000;
++
++    private long connectedAt = -1;
++    private long brokeAt = -1;
++    private int tries;
++
++    public Reconnect() {}
++
++    /** Continues an attempt after the screen was rebuilt. */
++    public Reconnect(long brokeAt, int tries) {
++        this.brokeAt = brokeAt;
++        this.tries = tries;
++    }
++
++    public void connected(long now) {
++        connectedAt = now;
++    }
++
++    /** Returns true when the stream should be reopened after this failure. */
++    public boolean broke(int error, long now) {
++        boolean proven = connectedAt >= 0 && now - connectedAt >= PROVEN_MS;
++        connectedAt = -1;
++
++        if (proven) {
++            brokeAt = -1;
++            tries = 0;
++        }
++
++        if (error == MoonBridge.ML_ERROR_GRACEFUL_TERMINATION
++                || error == MoonBridge.ML_ERROR_PROTECTED_CONTENT
++                || error == MoonBridge.ML_ERROR_FRAME_CONVERSION) {
++            return false;
++        }
++
++        if (brokeAt < 0) {
++            if (!proven) {
++                return false;
++            }
++            brokeAt = now;
++        }
++        return !tooLate(now);
++    }
++
++    public boolean trying() {
++        return brokeAt >= 0;
++    }
++
++    public boolean tooLate(long now) {
++        return now - brokeAt >= GIVE_UP_MS;
++    }
++
++    /** The wait before the next try: 0.5, 1, 2, 4, then 5 seconds. */
++    public long nextWait() {
++        long wait = Math.min(LONGEST_WAIT_MS, 500L << Math.min(tries, 10));
++        tries++;
++        return wait;
++    }
++
++    public long brokeAt() {
++        return brokeAt;
++    }
++
++    public int tries() {
++        return tries;
++    }
++}
+diff --git a/app/src/main/java/com/limelight/Game.java b/app/src/main/java/com/limelight/Game.java
+index d721067e1bdb6d436f30ef73dfdff338546d71a2..91d8430683ffbabdd7fc0a9bfd437f123e301c87 100644
+--- a/app/src/main/java/com/limelight/Game.java
++++ b/app/src/main/java/com/limelight/Game.java
+@@ -1,6 +1,8 @@
+ package com.limelight;
+ 
+ 
++import com.eosia.hesper.FindPc;
++import com.eosia.hesper.Reconnect;
+ import com.limelight.binding.PlatformBinding;
+ import com.limelight.binding.audio.AndroidAudioRenderer;
+ import com.limelight.binding.input.ControllerHandler;
+@@ -60,6 +62,7 @@ import android.os.Build;
+ import android.os.Bundle;
+ import android.os.Handler;
+ import android.os.IBinder;
++import android.os.SystemClock;
+ import android.util.Rational;
+ import android.view.Display;
+ import android.view.InputDevice;
+@@ -124,6 +127,15 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+     private boolean autoEnterPip = false;
+     private boolean surfaceCreated = false;
+     private boolean attemptedConnection = false;
++
++    private static final String STATE_BROKE_AT = "HesperBrokeAt";
++    private static final String STATE_TRIES = "HesperTries";
++    private static final String STATE_HOST = "HesperHost";
++    private static final String STATE_PORT = "HesperPort";
++    private Reconnect reconnect = new Reconnect();
++    private boolean rebuilding = false;
++    private String host;
++    private int port;
+     private int suppressPipRefCount = 0;
+     private String pcName;
+     private String appName;
+@@ -211,8 +223,13 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+         // Inflate the content
+         setContentView(R.layout.activity_game);
+ 
++        if (savedInstanceState != null && savedInstanceState.containsKey(STATE_BROKE_AT)) {
++            reconnect = new Reconnect(savedInstanceState.getLong(STATE_BROKE_AT), savedInstanceState.getInt(STATE_TRIES));
++        }
++
+         // Start the spinner
+-        spinner = SpinnerDialog.displayDialog(this, getResources().getString(R.string.conn_establishing_title),
++        spinner = SpinnerDialog.displayDialog(this, getResources().getString(
++                        reconnect.trying() ? R.string.hesper_reconnecting_title : R.string.conn_establishing_title),
+                 getResources().getString(R.string.conn_establishing_msg), true);
+ 
+         // Read the stream preferences
+@@ -310,8 +327,13 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+         appName = Game.this.getIntent().getStringExtra(EXTRA_APP_NAME);
+         pcName = Game.this.getIntent().getStringExtra(EXTRA_PC_NAME);
+ 
+-        String host = Game.this.getIntent().getStringExtra(EXTRA_HOST);
+-        int port = Game.this.getIntent().getIntExtra(EXTRA_PORT, NvHTTP.DEFAULT_HTTP_PORT);
++        host = Game.this.getIntent().getStringExtra(EXTRA_HOST);
++        port = Game.this.getIntent().getIntExtra(EXTRA_PORT, NvHTTP.DEFAULT_HTTP_PORT);
++        if (savedInstanceState != null && savedInstanceState.containsKey(STATE_HOST)) {
++            // The PC may have answered at another address than the one we started with
++            host = savedInstanceState.getString(STATE_HOST);
++            port = savedInstanceState.getInt(STATE_PORT);
++        }
+         int httpsPort = Game.this.getIntent().getIntExtra(EXTRA_HTTPS_PORT, 0); // 0 is treated as unknown
+         int appId = Game.this.getIntent().getIntExtra(EXTRA_APP_ID, StreamConfiguration.INVALID_APP_ID);
+         String uniqueId = Game.this.getIntent().getStringExtra(EXTRA_UNIQUEID);
+@@ -1092,7 +1114,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+             displayedFailureDialog = true;
+             stopConnection();
+ 
+-            if (prefConfig.enableLatencyToast) {
++            if (prefConfig.enableLatencyToast && !rebuilding) {
+                 int averageEndToEndLat = decoderRenderer.getAverageEndToEndLatency();
+                 int averageDecoderLat = decoderRenderer.getAverageDecoderLatency();
+                 String message = null;
+@@ -1144,7 +1166,78 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+             }
+         }
+ 
+-        finish();
++        // Reopening the stream rebuilds this screen, which also stops it for a moment
++        if (!rebuilding) {
++            finish();
++        }
++    }
++
++    @Override
++    protected void onSaveInstanceState(Bundle outState) {
++        super.onSaveInstanceState(outState);
++        if (rebuilding) {
++            outState.putLong(STATE_BROKE_AT, reconnect.brokeAt());
++            outState.putInt(STATE_TRIES, reconnect.tries());
++            outState.putString(STATE_HOST, host);
++            outState.putInt(STATE_PORT, port);
++        }
++    }
++
++    private void showGaveUp() {
++        if (spinner != null) {
++            spinner.dismiss();
++            spinner = null;
++        }
++        Dialog.displayDialog(this, getResources().getString(R.string.hesper_reconnecting_title),
++                getResources().getString(R.string.hesper_reconnect_failed), true);
++    }
++
++    /**
++     * Waits until the PC answers, then rebuilds this screen, which opens the stream again
++     * with a fresh decoder. Leaving the app or cancelling the dialog ends it.
++     */
++    private void reopenStream() {
++        if (spinner == null) {
++            spinner = SpinnerDialog.displayDialog(this, getResources().getString(R.string.hesper_reconnecting_title),
++                    getResources().getString(R.string.hesper_reconnecting_msg), true);
++        }
++        else {
++            spinner.setMessage(getResources().getString(R.string.hesper_reconnecting_msg));
++        }
++
++        final String uuid = getIntent().getStringExtra(EXTRA_PC_UUID);
++        new Thread("Hesper reconnect") {
++            @Override
++            public void run() {
++                while (!isFinishing() && !isDestroyed()) {
++                    SystemClock.sleep(reconnect.nextWait());
++                    final ComputerDetails.AddressTuple found = FindPc.answering(Game.this, uuid, host, port);
++                    final boolean tooLate = reconnect.tooLate(SystemClock.elapsedRealtime());
++                    if (found == null && !tooLate) {
++                        continue;
++                    }
++
++                    runOnUiThread(new Runnable() {
++                        @Override
++                        public void run() {
++                            if (isFinishing() || isDestroyed()) {
++                                return;
++                            }
++                            if (found == null) {
++                                showGaveUp();
++                                return;
++                            }
++                            LimeLog.info("Reopening the stream, try " + reconnect.tries());
++                            host = found.address;
++                            port = found.port;
++                            rebuilding = true;
++                            recreate();
++                        }
++                    });
++                    return;
++                }
++            }
++        }.start();
+     }
+ 
+     private void setInputGrabState(boolean grab) {
+@@ -2253,6 +2346,18 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+         runOnUiThread(new Runnable() {
+             @Override
+             public void run() {
++                if (!displayedFailureDialog && reconnect.trying()) {
++                    displayedFailureDialog = true;
++                    LimeLog.warning(stage + " failed while reopening: " + errorCode);
++                    if (reconnect.tooLate(SystemClock.elapsedRealtime())) {
++                        showGaveUp();
++                    }
++                    else {
++                        reopenStream();
++                    }
++                    return;
++                }
++
+                 if (spinner != null) {
+                     spinner.dismiss();
+                     spinner = null;
+@@ -2301,6 +2406,11 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+                     LimeLog.severe("Connection terminated: " + errorCode);
+                     stopConnection();
+ 
++                    if (reconnect.broke(errorCode, SystemClock.elapsedRealtime())) {
++                        reopenStream();
++                        return;
++                    }
++
+                     // Display the error dialog if it was an unexpected termination.
+                     // Otherwise, just finish the activity immediately.
+                     if (errorCode != MoonBridge.ML_ERROR_GRACEFUL_TERMINATION) {
+@@ -2396,6 +2506,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+ 
+                 connected = true;
+                 connecting = false;
++                reconnect.connected(SystemClock.elapsedRealtime());
+                 updatePipAutoEnter();
+ 
+                 // Hide the mouse cursor now after a short delay.
+@@ -2435,6 +2546,12 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+ 
+     @Override
+     public void displayMessage(final String message) {
++        if (reconnect.trying()) {
++            // The dialog already says what is happening
++            LimeLog.warning(message);
++            return;
++        }
++
+         runOnUiThread(new Runnable() {
+             @Override
+             public void run() {
+diff --git a/app/src/test/java/com/eosia/hesper/FindPcTest.java b/app/src/test/java/com/eosia/hesper/FindPcTest.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..9628af2077112adcac9532716213c3269127354f
+--- /dev/null
++++ b/app/src/test/java/com/eosia/hesper/FindPcTest.java
+@@ -0,0 +1,48 @@
++// Part of EOSIA Hesper. SPDX-License-Identifier: GPL-3.0-only
++package com.eosia.hesper;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertNull;
++
++import com.limelight.nvstream.http.ComputerDetails.AddressTuple;
++
++import org.junit.Test;
++
++import java.net.InetAddress;
++import java.net.ServerSocket;
++import java.util.Arrays;
++
++public class FindPcTest {
++    private static ServerSocket listen() throws Exception {
++        return new ServerSocket(0, 5, InetAddress.getByName("127.0.0.1"));
++    }
++
++    private static AddressTuple at(ServerSocket socket) {
++        return new AddressTuple("127.0.0.1", socket.getLocalPort());
++    }
++
++    private static AddressTuple gone() throws Exception {
++        try (ServerSocket socket = listen()) {
++            return at(socket);
++        }
++    }
++
++    @Test
++    public void theCurrentAddressIsKeptWhileItAnswers() throws Exception {
++        try (ServerSocket home = listen(); ServerSocket away = listen()) {
++            assertEquals(at(home), FindPc.firstAnswering(Arrays.asList(at(home), at(away))));
++        }
++    }
++
++    @Test
++    public void anotherAddressIsUsedWhenTheCurrentOneIsGone() throws Exception {
++        try (ServerSocket away = listen()) {
++            assertEquals(at(away), FindPc.firstAnswering(Arrays.asList(gone(), at(away))));
++        }
++    }
++
++    @Test
++    public void nothingAnswers() throws Exception {
++        assertNull(FindPc.firstAnswering(Arrays.asList(gone(), gone())));
++    }
++}
+diff --git a/app/src/test/java/com/eosia/hesper/ReconnectTest.java b/app/src/test/java/com/eosia/hesper/ReconnectTest.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..0224d68af74b6f1c7699bd959defd8b28f7a6590
+--- /dev/null
++++ b/app/src/test/java/com/eosia/hesper/ReconnectTest.java
+@@ -0,0 +1,88 @@
++// Part of EOSIA Hesper. SPDX-License-Identifier: GPL-3.0-only
++package com.eosia.hesper;
++
++import static org.junit.Assert.assertEquals;
++import static org.junit.Assert.assertFalse;
++import static org.junit.Assert.assertTrue;
++
++import com.limelight.nvstream.jni.MoonBridge;
++
++import org.junit.Test;
++
++public class ReconnectTest {
++    private static final int LOST = 110;
++
++    private static Reconnect streamingFor(long ms) {
++        Reconnect r = new Reconnect();
++        r.connected(1_000);
++        assertEquals(ms >= Reconnect.PROVEN_MS, r.broke(LOST, 1_000 + ms));
++        return r;
++    }
++
++    @Test
++    public void aWorkingStreamIsReopened() {
++        assertTrue(streamingFor(60_000).trying());
++    }
++
++    @Test
++    public void aStreamThatNeverWorkedShowsItsError() {
++        assertFalse(new Reconnect().broke(MoonBridge.ML_ERROR_NO_VIDEO_TRAFFIC, 5_000));
++        assertFalse(streamingFor(3_000).trying());
++    }
++
++    @Test
++    public void endingOnPurposeStaysEnded() {
++        Reconnect r = new Reconnect();
++        r.connected(0);
++        assertFalse(r.broke(MoonBridge.ML_ERROR_GRACEFUL_TERMINATION, 60_000));
++        assertFalse(r.trying());
++    }
++
++    @Test
++    public void errorsThatWouldComeBackAreNotRetried() {
++        for (int error : new int[] {MoonBridge.ML_ERROR_PROTECTED_CONTENT, MoonBridge.ML_ERROR_FRAME_CONVERSION}) {
++            Reconnect r = new Reconnect();
++            r.connected(0);
++            assertFalse(r.broke(error, 60_000));
++        }
++    }
++
++    @Test
++    public void waitsGrowThenLevelOff() {
++        Reconnect r = streamingFor(60_000);
++        long[] expected = {500, 1_000, 2_000, 4_000, 5_000, 5_000};
++        for (long wait : expected) {
++            assertEquals(wait, r.nextWait());
++        }
++        for (int i = 0; i < 100; i++) {
++            assertEquals(5_000, r.nextWait());
++        }
++    }
++
++    @Test
++    public void itGivesUpEvenWhenEachTryConnectsBriefly() {
++        long now = 0;
++        Reconnect r = new Reconnect();
++        r.connected(now);
++        now += 60_000;
++        assertTrue(r.broke(LOST, now));
++        long end = now + Reconnect.GIVE_UP_MS;
++        while (now < end - 1_000) {
++            r = new Reconnect(r.brokeAt(), r.tries());
++            r.connected(now);
++            now += 1_000;
++            assertEquals(now < end, r.broke(LOST, now));
++        }
++        r.connected(now);
++        assertFalse(r.broke(LOST, now + 1_000));
++    }
++
++    @Test
++    public void aStreamThatHoldsAgainStartsAfresh() {
++        Reconnect r = new Reconnect(100_000, 9);
++        r.connected(200_000);
++        assertTrue(r.broke(LOST, 5_000_000));
++        assertEquals(5_000_000, r.brokeAt());
++        assertEquals(500, r.nextWait());
++    }
++}
+-- 
+2.56.1.windows.2
+

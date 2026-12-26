@@ -1,0 +1,365 @@
+From 4eb6c01c61e1ce0910162a61bf247567b902c608 Mon Sep 17 00:00:00 2001
+From: EOSIA Hesper <hesper@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 06:00:38 +0100
+Subject: [PATCH] Never contact outside servers: no connection tests, no STUN
+
+---
+ app/src/main/java/com/limelight/Game.java     | 77 +++++++-----------
+ app/src/main/java/com/limelight/PcView.java   |  6 --
+ .../computers/ComputerManagerService.java     | 81 -------------------
+ .../preferences/AddComputerManually.java      | 19 +----
+ .../com/limelight/utils/ServerHelper.java     | 33 --------
+ 5 files changed, 31 insertions(+), 185 deletions(-)
+
+diff --git a/app/src/main/java/com/limelight/Game.java b/app/src/main/java/com/limelight/Game.java
+index 8d369b3eabf662c67f047311cad8b6337e1d68af..d721067e1bdb6d436f30ef73dfdff338546d71a2 100644
+--- a/app/src/main/java/com/limelight/Game.java
++++ b/app/src/main/java/com/limelight/Game.java
+@@ -2250,10 +2250,6 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+ 
+     @Override
+     public void stageFailed(final String stage, final int portFlags, final int errorCode) {
+-        // Perform a connection test if the failure could be due to a blocked port
+-        // This does network I/O, so don't do it on the main thread.
+-        final int portTestResult = MoonBridge.testClientConnectivity(ServerHelper.CONNECTION_TEST_SERVER, 443, portFlags);
+-
+         runOnUiThread(new Runnable() {
+             @Override
+             public void run() {
+@@ -2278,10 +2274,6 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+                                 MoonBridge.stringifyPortFlags(portFlags, "\n");
+                     }
+ 
+-                    if (portTestResult != MoonBridge.ML_TEST_RESULT_INCONCLUSIVE && portTestResult != 0)  {
+-                        dialogText += "\n\n" + getResources().getString(R.string.nettest_text_blocked);
+-                    }
+-
+                     Dialog.displayDialog(Game.this, getResources().getString(R.string.conn_error_title), dialogText, true);
+                 }
+             }
+@@ -2290,10 +2282,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+ 
+     @Override
+     public void connectionTerminated(final int errorCode) {
+-        // Perform a connection test if the failure could be due to a blocked port
+-        // This does network I/O, so don't do it on the main thread.
+         final int portFlags = MoonBridge.getPortFlagsFromTerminationErrorCode(errorCode);
+-        final int portTestResult = MoonBridge.testClientConnectivity(ServerHelper.CONNECTION_TEST_SERVER,443, portFlags);
+ 
+         runOnUiThread(new Runnable() {
+             @Override
+@@ -2317,42 +2306,36 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+                     if (errorCode != MoonBridge.ML_ERROR_GRACEFUL_TERMINATION) {
+                         String message;
+ 
+-                        if (portTestResult != MoonBridge.ML_TEST_RESULT_INCONCLUSIVE && portTestResult != 0) {
+-                            // If we got a blocked result, that supersedes any other error message
+-                            message = getResources().getString(R.string.nettest_text_blocked);
+-                        }
+-                        else {
+-                            switch (errorCode) {
+-                                case MoonBridge.ML_ERROR_NO_VIDEO_TRAFFIC:
+-                                    message = getResources().getString(R.string.no_video_received_error);
+-                                    break;
+-
+-                                case MoonBridge.ML_ERROR_NO_VIDEO_FRAME:
+-                                    message = getResources().getString(R.string.no_frame_received_error);
+-                                    break;
+-
+-                                case MoonBridge.ML_ERROR_UNEXPECTED_EARLY_TERMINATION:
+-                                case MoonBridge.ML_ERROR_PROTECTED_CONTENT:
+-                                    message = getResources().getString(R.string.early_termination_error);
+-                                    break;
+-
+-                                case MoonBridge.ML_ERROR_FRAME_CONVERSION:
+-                                    message = getResources().getString(R.string.frame_conversion_error);
+-                                    break;
+-
+-                                default:
+-                                    String errorCodeString;
+-                                    // We'll assume large errors are hex values
+-                                    if (Math.abs(errorCode) > 1000) {
+-                                        errorCodeString = Integer.toHexString(errorCode);
+-                                    }
+-                                    else {
+-                                        errorCodeString = Integer.toString(errorCode);
+-                                    }
+-                                    message = getResources().getString(R.string.conn_terminated_msg) + "\n\n" +
+-                                            getResources().getString(R.string.error_code_prefix) + " " + errorCodeString;
+-                                    break;
+-                            }
++                        switch (errorCode) {
++                            case MoonBridge.ML_ERROR_NO_VIDEO_TRAFFIC:
++                                message = getResources().getString(R.string.no_video_received_error);
++                                break;
++
++                            case MoonBridge.ML_ERROR_NO_VIDEO_FRAME:
++                                message = getResources().getString(R.string.no_frame_received_error);
++                                break;
++
++                            case MoonBridge.ML_ERROR_UNEXPECTED_EARLY_TERMINATION:
++                            case MoonBridge.ML_ERROR_PROTECTED_CONTENT:
++                                message = getResources().getString(R.string.early_termination_error);
++                                break;
++
++                            case MoonBridge.ML_ERROR_FRAME_CONVERSION:
++                                message = getResources().getString(R.string.frame_conversion_error);
++                                break;
++
++                            default:
++                                String errorCodeString;
++                                // We'll assume large errors are hex values
++                                if (Math.abs(errorCode) > 1000) {
++                                    errorCodeString = Integer.toHexString(errorCode);
++                                }
++                                else {
++                                    errorCodeString = Integer.toString(errorCode);
++                                }
++                                message = getResources().getString(R.string.conn_terminated_msg) + "\n\n" +
++                                        getResources().getString(R.string.error_code_prefix) + " " + errorCodeString;
++                                break;
+                         }
+ 
+                         if (portFlags != 0) {
+diff --git a/app/src/main/java/com/limelight/PcView.java b/app/src/main/java/com/limelight/PcView.java
+index 4ec6094f6ef59a7f096e335a615df2743c00e815..02dce261adbef0f5058a229b73ee787fcd762975 100644
+--- a/app/src/main/java/com/limelight/PcView.java
++++ b/app/src/main/java/com/limelight/PcView.java
+@@ -117,7 +117,6 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
+     private final static int QUIT_ID = 7;
+     private final static int VIEW_DETAILS_ID = 8;
+     private final static int FULL_APP_LIST_ID = 9;
+-    private final static int TEST_NETWORK_ID = 10;
+     private final static int GAMESTREAM_EOL_ID = 11;
+ 
+     private void initializeViews() {
+@@ -379,7 +378,6 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
+             menu.add(Menu.NONE, FULL_APP_LIST_ID, 4, getResources().getString(R.string.pcview_menu_app_list));
+         }
+ 
+-        menu.add(Menu.NONE, TEST_NETWORK_ID, 5, getResources().getString(R.string.pcview_menu_test_network));
+         menu.add(Menu.NONE, DELETE_ID, 6, getResources().getString(R.string.pcview_menu_delete_pc));
+         menu.add(Menu.NONE, VIEW_DETAILS_ID, 7,  getResources().getString(R.string.pcview_menu_details));
+     }
+@@ -667,10 +665,6 @@ public class PcView extends Activity implements AdapterFragmentCallbacks {
+                 Dialog.displayDialog(PcView.this, getResources().getString(R.string.title_details), computer.details.toString(), false);
+                 return true;
+ 
+-            case TEST_NETWORK_ID:
+-                ServerHelper.doNetworkTest(PcView.this);
+-                return true;
+-
+             case GAMESTREAM_EOL_ID:
+                 HelpLauncher.launchGameStreamEolFaq(PcView.this);
+                 return true;
+diff --git a/app/src/main/java/com/limelight/computers/ComputerManagerService.java b/app/src/main/java/com/limelight/computers/ComputerManagerService.java
+index 990a8953f2f75a4a64434a7e618788ed1b3b6875..1a7633043283ea6c0cc479cae24cc23b2d5faece 100644
+--- a/app/src/main/java/com/limelight/computers/ComputerManagerService.java
++++ b/app/src/main/java/com/limelight/computers/ComputerManagerService.java
+@@ -62,7 +62,6 @@ public class ComputerManagerService extends Service {
+     private ComputerManagerListener listener = null;
+     private final AtomicInteger activePolls = new AtomicInteger(0);
+     private boolean pollingActive = false;
+-    private final Lock defaultNetworkLock = new ReentrantLock();
+ 
+     private ConnectivityManager.NetworkCallback networkCallback;
+ 
+@@ -136,18 +135,6 @@ public class ComputerManagerService extends Service {
+                 dbManager.updateComputer(existingComputer);
+             }
+             else {
+-                try {
+-                    // If the active address is a site-local address (RFC 1918),
+-                    // then use STUN to populate the external address field if
+-                    // it's not set already.
+-                    if (details.remoteAddress == null) {
+-                        InetAddress addr = InetAddress.getByName(details.activeAddress.address);
+-                        if (addr.isSiteLocalAddress()) {
+-                            populateExternalAddress(details);
+-                        }
+-                    }
+-                } catch (UnknownHostException ignored) {}
+-
+                 dbManager.updateComputer(details);
+             }
+         }
+@@ -330,67 +317,6 @@ public class ComputerManagerService extends Service {
+         return false;
+     }
+ 
+-    private void populateExternalAddress(ComputerDetails details) {
+-        boolean boundToNetwork = false;
+-        boolean activeNetworkIsVpn = NetHelper.isActiveNetworkVpn(this);
+-        ConnectivityManager connMgr = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+-
+-        // Check if we're currently connected to a VPN which may send our
+-        // STUN request from an unexpected interface
+-        if (activeNetworkIsVpn) {
+-            // Acquire the default network lock since we could be changing global process state
+-            defaultNetworkLock.lock();
+-
+-            // On Lollipop or later, we can bind our process to the underlying interface
+-            // to ensure our STUN request goes out on that interface or not at all (which is
+-            // preferable to getting a VPN endpoint address back).
+-            Network[] networks = connMgr.getAllNetworks();
+-            for (Network net : networks) {
+-                NetworkCapabilities netCaps = connMgr.getNetworkCapabilities(net);
+-                if (netCaps != null) {
+-                    if (!netCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+-                            !netCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+-                        // This network looks like an underlying multicast-capable transport,
+-                        // so let's guess that it's probably where our mDNS response came from.
+-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+-                            if (connMgr.bindProcessToNetwork(net)) {
+-                                boundToNetwork = true;
+-                                break;
+-                            }
+-                        } else if (ConnectivityManager.setProcessDefaultNetwork(net)) {
+-                            boundToNetwork = true;
+-                            break;
+-                        }
+-                    }
+-                }
+-            }
+-
+-            // Perform the STUN request if we're not on a VPN or if we bound to a network
+-            if (!activeNetworkIsVpn || boundToNetwork) {
+-                String stunResolvedAddress = NvConnection.findExternalAddressForMdns("stun.moonlight-stream.org", 3478);
+-                if (stunResolvedAddress != null) {
+-                    // We don't know for sure what the external port is, so we will have to guess.
+-                    // When we contact the PC (if we haven't already), it will update the port.
+-                    details.remoteAddress = new ComputerDetails.AddressTuple(stunResolvedAddress, details.guessExternalPort());
+-                }
+-            }
+-
+-            // Unbind from the network
+-            if (boundToNetwork) {
+-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+-                    connMgr.bindProcessToNetwork(null);
+-                } else {
+-                    ConnectivityManager.setProcessDefaultNetwork(null);
+-                }
+-            }
+-
+-            // Unlock the network state
+-            if (activeNetworkIsVpn) {
+-                defaultNetworkLock.unlock();
+-            }
+-        }
+-    }
+-
+     private MdnsDiscoveryListener createDiscoveryListener() {
+         return new MdnsDiscoveryListener() {
+             @Override
+@@ -400,13 +326,6 @@ public class ComputerManagerService extends Service {
+                 // Populate the computer template with mDNS info
+                 if (computer.getLocalAddress() != null) {
+                     details.localAddress = new ComputerDetails.AddressTuple(computer.getLocalAddress().getHostAddress(), computer.getPort());
+-
+-                    // Since we're on the same network, we can use STUN to find
+-                    // our WAN address, which is also very likely the WAN address
+-                    // of the PC. We can use this later to connect remotely.
+-                    if (computer.getLocalAddress() instanceof Inet4Address) {
+-                        populateExternalAddress(details);
+-                    }
+                 }
+                 if (computer.getIpv6Address() != null) {
+                     details.ipv6Address = new ComputerDetails.AddressTuple(computer.getIpv6Address().getHostAddress(), computer.getPort());
+diff --git a/app/src/main/java/com/limelight/preferences/AddComputerManually.java b/app/src/main/java/com/limelight/preferences/AddComputerManually.java
+index febb6558929bc39dde286e347de0710b7bd54094..5e3e05b71bcb8d9f55a0f5675318e329ee0f5343 100644
+--- a/app/src/main/java/com/limelight/preferences/AddComputerManually.java
++++ b/app/src/main/java/com/limelight/preferences/AddComputerManually.java
+@@ -124,7 +124,6 @@ public class AddComputerManually extends Activity {
+         boolean wrongSiteLocal = false;
+         boolean invalidInput = false;
+         boolean success;
+-        int portTestResult;
+ 
+         SpinnerDialog dialog = SpinnerDialog.displayDialog(this, getResources().getString(R.string.title_add_pc),
+             getResources().getString(R.string.msg_add_pc), false);
+@@ -165,16 +164,6 @@ public class AddComputerManually extends Activity {
+             invalidInput = true;
+         }
+ 
+-        // Keep the SpinnerDialog open while testing connectivity
+-        if (!success && !wrongSiteLocal && !invalidInput) {
+-            // Run the test before dismissing the spinner because it can take a few seconds.
+-            portTestResult = MoonBridge.testClientConnectivity(ServerHelper.CONNECTION_TEST_SERVER, 443,
+-                    MoonBridge.ML_PORT_FLAG_TCP_47984 | MoonBridge.ML_PORT_FLAG_TCP_47989);
+-        } else {
+-            // Don't bother with the test if we succeeded or the IP address was bogus
+-            portTestResult = MoonBridge.ML_TEST_RESULT_INCONCLUSIVE;
+-        }
+-
+         dialog.dismiss();
+ 
+         if (invalidInput) {
+@@ -184,13 +173,7 @@ public class AddComputerManually extends Activity {
+             Dialog.displayDialog(this, getResources().getString(R.string.conn_error_title), getResources().getString(R.string.addpc_wrong_sitelocal), false);
+         }
+         else if (!success) {
+-            String dialogText;
+-            if (portTestResult != MoonBridge.ML_TEST_RESULT_INCONCLUSIVE && portTestResult != 0)  {
+-                dialogText = getResources().getString(R.string.nettest_text_blocked);
+-            }
+-            else {
+-                dialogText = getResources().getString(R.string.addpc_fail);
+-            }
++            String dialogText = getResources().getString(R.string.addpc_fail);
+             Dialog.displayDialog(this, getResources().getString(R.string.conn_error_title), dialogText, false);
+         }
+         else {
+diff --git a/app/src/main/java/com/limelight/utils/ServerHelper.java b/app/src/main/java/com/limelight/utils/ServerHelper.java
+index ef5a7902970e08038be048f9394f27278751a798..9722d261f8f096eaaf2216f45c3bb4c22a15457c 100644
+--- a/app/src/main/java/com/limelight/utils/ServerHelper.java
++++ b/app/src/main/java/com/limelight/utils/ServerHelper.java
+@@ -24,7 +24,6 @@ import java.net.UnknownHostException;
+ import java.security.cert.CertificateEncodingException;
+ 
+ public class ServerHelper {
+-    public static final String CONNECTION_TEST_SERVER = "android.conntest.moonlight-stream.org";
+ 
+     public static ComputerDetails.AddressTuple getCurrentAddressFromComputer(ComputerDetails computer) throws IOException {
+         if (computer.activeAddress == null) {
+@@ -83,38 +82,6 @@ public class ServerHelper {
+         parent.startActivity(createStartIntent(parent, app, computer, managerBinder));
+     }
+ 
+-    public static void doNetworkTest(final Activity parent) {
+-        new Thread(new Runnable() {
+-            @Override
+-            public void run() {
+-                SpinnerDialog spinnerDialog = SpinnerDialog.displayDialog(parent,
+-                        parent.getResources().getString(R.string.nettest_title_waiting),
+-                        parent.getResources().getString(R.string.nettest_text_waiting),
+-                        false);
+-
+-                int ret = MoonBridge.testClientConnectivity(CONNECTION_TEST_SERVER, 443, MoonBridge.ML_PORT_FLAG_ALL);
+-                spinnerDialog.dismiss();
+-
+-                String dialogSummary;
+-                if (ret == MoonBridge.ML_TEST_RESULT_INCONCLUSIVE) {
+-                    dialogSummary = parent.getResources().getString(R.string.nettest_text_inconclusive);
+-                }
+-                else if (ret == 0) {
+-                    dialogSummary = parent.getResources().getString(R.string.nettest_text_success);
+-                }
+-                else {
+-                    dialogSummary = parent.getResources().getString(R.string.nettest_text_failure);
+-                    dialogSummary += MoonBridge.stringifyPortFlags(ret, "\n");
+-                }
+-
+-                Dialog.displayDialog(parent,
+-                        parent.getResources().getString(R.string.nettest_title_done),
+-                        dialogSummary,
+-                        false);
+-            }
+-        }).start();
+-    }
+-
+     public static void doQuit(final Activity parent,
+                               final ComputerDetails computer,
+                               final NvApp app,
+-- 
+2.56.1.windows.2
+

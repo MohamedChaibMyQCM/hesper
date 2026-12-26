@@ -98,3 +98,21 @@ From this PC, Sunshine answered on its Tailscale address: its four TCP ports ope
 | Installer | Built, not installed |
 
 **Found on the way:** without a real screen, Windows still lists a placeholder of 2560 x 1600, so the Host said everything was fine. It now recognises the placeholder and says that no screen is on.
+
+## The Hesper Android app, 26 December 2026, 06:45
+
+Tested on an emulated Android 15 phone with 16 KB memory pages, streaming a moving picture from plain Sunshine on a small Linux PC with a virtual screen. This tests the app, not our Host, our engine or a real network.
+
+| Check | Result |
+| --- | --- |
+| Finds a PC on the network, pairs, streams | Yes |
+| Link cut for 4 seconds | The stream continued, with no message |
+| Link cut for 26 seconds | "Connection lost" after 10 seconds. The picture came back about 7 seconds after the link did, with nobody touching the phone |
+| Link stays cut | Stops after two minutes and says so |
+| Back pressed, or app left, while it is looking | Ends, and does not come back by itself |
+| Release version, optimised | Pairs, streams and reconnects |
+| Unit tests | 10 passed, including choosing another address when the first is gone |
+
+**Not tested:** a real phone, a real change from Wi-Fi to mobile data, sound quality, touch and controllers.
+
+**Emulator flaw:** its network loses the last byte when a waiting connection closes, which breaks pairing and the start of a stream. The same request from Windows arrived whole. `tests/android/link.py` avoids this for streams; for pairing, use `adb reverse`.

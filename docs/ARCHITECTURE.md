@@ -7,7 +7,7 @@ flowchart LR
     Host["Hesper Host<br>decides and explains"] <-->|"figures, bitrate"| Engine["Engine<br>patched Sunshine"]
     Host -->|asks| TS1["Tailscale"]
   end
-  Engine <-->|"video, sound, control"| Client["Moonlight<br>on your device"]
+  Engine <-->|"video, sound, control"| Client["Hesper for Android<br>or Moonlight"]
 ```
 
 **The engine measures and obeys. The Host decides and explains.** If the Host stops, the stream goes on at its last bitrate. If the engine is plain Sunshine, streaming works, but quality doesn't adapt.
