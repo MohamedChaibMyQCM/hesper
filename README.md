@@ -20,6 +20,10 @@ The picture keeps moving when the connection gets worse. Hesper watches **both d
 | **Client** | Our apps for Android (`client/android/`) and Windows (`client/windows/`), built from [Moonlight](https://moonlight-stream.org). On other devices, Moonlight itself works |
 | **Private network** | [Tailscale](https://tailscale.com): encrypted, with no open ports on your router |
 
+## Install
+
+Unpack the zip in your own Downloads folder and double-click `Install Hesper.cmd`. On the PC you want to reach, Windows asks for permission. There is no public release yet.
+
 ## Build and test
 
 ```powershell
