@@ -668,3 +668,28 @@ While the connection was weak, the new rules tried more: 18% of pictures were mi
 * Sometimes the picture froze for about 4 seconds when a steady connection suddenly got much slower: 2 of 11 runs with the new rules, none of 14 with the old ones, but the replays above show no difference in the rules. Nothing arrives whole then, so nobody reports a loss, and Hesper braked too gently. If the delay does not fall after a first cut, the second one now goes to 40%, once, and only on steady routes. In a simulation the target fits again after 1.6 seconds. Three usual streams, a very weak and a jumpy one ran as before, but the freeze did not come up in them, so this is not proven in a real stream. A route that only gets longer now drops to about a quarter for a moment and is back after 9 seconds.
 * On the phone Hesper often sent more than its target: about 1.3 times at 1080p, almost 2 times at 540p. Partly explained: our live target goes to the encoder whole, and repair data comes on top (20%, at least 2 packets a picture) with padding. By calculation that gives about 1.3 times at 1.4 Mbps, not 2. The RTX encoder, tried alone through ffmpeg with one-picture buffers at 540p and 720p, stays between 0.86 and 1.14 times what it is told, so it does not explain the rest; the engine's own live changes were not part of that try. The next recording should count picture data and repair data apart.
 * The new rules on the real phone.
+
+## The new look, the widget and controllers, 26 December 2026, 21:45
+
+One design for the Android app, the Windows app, Hesper's page and the installer: [the direction](../design/direction.html).
+
+**Android, on an emulated phone (Android 15), with our Linux engine as the PC.** Real streams, about 57 pictures a second. Nothing was tried on the real phone.
+
+| Checked | Result |
+| --- | --- |
+| Adding a PC, pairing, app list, stream, a PC that vanishes, continuing | Works |
+| Light and dark, English, French and Arabic, phone and tablet size, controller only | Looked at, not every combination |
+| Connection panel in the stream | Shows delay, data, pictures and losses as measured by the phone |
+| Widget | Named the right PC and the time. One tap opened its desktop |
+| A pretend Xbox Series controller through a real stream | Every button with Share and the Xbox button, arrows, half-pulled triggers and both sticks arrived in Linux. Unplugged and plugged in again during the stream: works. View + Menu + LB + RB leaves |
+| Buttons drawn on the screen | A stick and the arrows arrived in Linux |
+| Tests | All 40 pass, 11 of them new. The release version builds and starts |
+| All 12 patches on a clean copy | Give exactly the tested source |
+
+The very first press after connecting makes the controller appear on the PC, so a game can miss that one press.
+
+**Found on the way:** cards on the home screen could change places just as a finger came down, and the tap hit another PC. Taps are now ignored for 0.7 seconds after that.
+
+**The installer window:** all 21 cases pass, with a pretend installation.
+
+**Not tried:** a real controller, rumble in a hand, a controller on a cable, battery level, and a stream with the new app to Windows. [The steps for a real controller](CONTROLLER.md).
