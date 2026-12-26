@@ -98,9 +98,17 @@ const USELESS_CUTS: u32 = 3;
 /// A cut needs time to empty the queue, so it is judged by whether the delay
 /// falls. This long without falling means that it did not help.
 const STILL_HIGH_MS: u64 = 1_000;
-/// The engine repeats the last delay until it has measured again. The same
-/// number only counts as news after this time.
+/// Mobile networks answer now early, now late. A full connection makes every
+/// reply late, so there the quickest of the last few replies tells the truth.
+const JUMPY_LOOK: usize = 3;
+/// A route is jumpy if one in four replies comes so much earlier than the last.
+const JUMPY_MS: u32 = 20;
+const JUMPY_REPLIES: usize = 16;
+/// The engine measures about every 500 ms and repeats the last delay until then.
+/// The same number only counts as news after this time.
 const SAME_RTT_MS: u64 = 400;
+/// On a jumpy route one late reply must not count twice.
+const SAME_RTT_JUMPY_MS: u64 = 800;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
@@ -132,6 +140,8 @@ pub struct Controller {
     high_rtt_samples: u32,
     /// The last delay that was measured, and when.
     last_rtt: (u32, u64),
+    /// The last few delays, for how much they jump.
+    replies: VecDeque<u32>,
     /// The last delay that was not high, and when.
     normal_rtt: Option<(u32, u64)>,
     /// The delay we wait to see fall, since when, and cuts that did not help.
@@ -170,6 +180,7 @@ impl Controller {
             rtt_floor: VecDeque::new(),
             high_rtt_samples: 0,
             last_rtt: (0, 0),
+            replies: VecDeque::new(),
             normal_rtt: None,
             waiting: None,
             settle_until: 0,
@@ -208,6 +219,8 @@ impl Controller {
         self.high_rtt_samples = 0;
         self.waiting = None;
         self.normal_rtt = None;
+        self.last_rtt = (0, 0);
+        self.replies.clear();
         self.ceiling = None;
         self.useless_cuts = 0;
         self.ignore_loss_until = 0;
@@ -247,6 +260,10 @@ impl Controller {
         }
 
         let rtt_high = self.rtt_is_high(s);
+        let s = Sample {
+            rtt_ms: self.honest_rtt(s),
+            ..s
+        };
         let (loss, sent_kbps) = self.measure();
 
         if s.at_ms < self.settle_until {
@@ -321,7 +338,13 @@ impl Controller {
         if s.rtt_ms == 0 {
             return false;
         }
-        let news = s.rtt_ms != self.last_rtt.0 || s.at_ms >= self.last_rtt.1 + SAME_RTT_MS;
+        let same = s.rtt_ms == self.last_rtt.0;
+        let wait = if self.is_jumpy() {
+            SAME_RTT_JUMPY_MS
+        } else {
+            SAME_RTT_MS
+        };
+        let news = !same || s.at_ms >= self.last_rtt.1 + wait;
         if news {
             self.shortest = match self.shortest {
                 0 => s.rtt_ms,
@@ -334,8 +357,18 @@ impl Controller {
             } else {
                 s.rtt_ms >= JAMMED_MS.max(longer.saturating_mul(2))
             };
+            if !same {
+                self.replies.push_back(s.rtt_ms);
+            }
+            if self.replies.len() > JUMPY_REPLIES {
+                self.replies.pop_front();
+            }
             // Two measurements must agree on a new low. One can be wrong, and
-            // everything after it would look slow.
+            // everything after it would look slow. That includes the first.
+            if self.last_rtt.0 == 0 {
+                self.last_rtt = (s.rtt_ms, s.at_ms);
+                return false;
+            }
             let sure = s.rtt_ms.max(self.last_rtt.0);
             match self.rtt_floor.back_mut() {
                 Some((t, low)) if s.at_ms < *t + 10_000 => *low = (*low).min(sure),
@@ -348,10 +381,11 @@ impl Controller {
         let floor = self.rtt_floor.iter().map(|(_, r)| *r).min().unwrap_or(0);
         // At least 30 ms of queue, or half as much again on a slow route.
         let limit = floor.saturating_add((floor / 2).max(30));
-        if s.rtt_ms <= limit {
+        let honest = self.honest_rtt(s);
+        if honest <= limit {
             self.high_rtt_samples = 0;
             self.waiting = None;
-            self.normal_rtt = Some((s.rtt_ms, s.at_ms));
+            self.normal_rtt = Some((honest, s.at_ms));
         } else if news {
             self.high_rtt_samples += 1;
         }
@@ -383,15 +417,40 @@ impl Controller {
         }
         if useless + 1 >= USELESS_CUTS {
             // The delay does not care what we send: the route got longer.
-            self.rtt_floor.clear();
-            self.rtt_floor.push_back((s.at_ms, s.rtt_ms));
-            self.high_rtt_samples = 0;
-            self.waiting = None;
-            self.ceiling = None;
+            self.accept_delay(s.at_ms, s.rtt_ms);
             return false;
         }
         self.waiting = Some((s.rtt_ms, s.at_ms, useless + 1));
         true
+    }
+
+    fn accept_delay(&mut self, now: u64, rtt_ms: u32) {
+        self.rtt_floor.clear();
+        self.rtt_floor.push_back((now, rtt_ms));
+        self.high_rtt_samples = 0;
+        self.waiting = None;
+        self.ceiling = None;
+    }
+
+    fn is_jumpy(&self) -> bool {
+        let mut falls: Vec<u32> = self
+            .replies
+            .iter()
+            .zip(self.replies.iter().skip(1))
+            .map(|(a, b)| a.saturating_sub(*b))
+            .collect();
+        falls.sort_unstable();
+        falls.len() >= JUMPY_REPLIES / 4 && falls[falls.len() * 3 / 4] > JUMPY_MS
+    }
+
+    /// The delay to judge by: the last one, or on a jumpy route the quickest of
+    /// the last few.
+    fn honest_rtt(&self, s: Sample) -> u32 {
+        if !self.is_jumpy() {
+            return s.rtt_ms;
+        }
+        let recent = self.replies.iter().rev().take(JUMPY_LOOK);
+        recent.copied().min().unwrap_or(s.rtt_ms).min(s.rtt_ms)
     }
 
     /// How fast delay grew since it was last normal: ms of new queue per ms.
@@ -647,6 +706,84 @@ mod tests {
             c.on_sample(sample(i * 100, 70 + (i as u32 - 100) * 20, 0, 860));
         }
         assert!(c.target_kbps() < 800, "{}", c.target_kbps());
+    }
+
+    /// The delays of a real stream on mobile data, 26 December 2026, 20:21. The
+    /// first one was a lucky 69 ms, and the picture stayed poor for a minute.
+    #[test]
+    fn a_slow_and_jumpy_route_is_not_a_full_one() {
+        #[rustfmt::skip]
+        let seconds: [u32; 100] = [
+            69, 263, 221, 207, 251, 233, 372, 192, 251, 200, 190, 289, 229, 219, 222, 217, 237, 215, 465, 231,
+            207, 251, 219, 223, 250, 247, 247, 188, 206, 356, 236, 269, 446, 280, 223, 317, 204, 575, 202, 218,
+            204, 267, 203, 220, 325, 218, 222, 221, 216, 231, 237, 251, 219, 216, 217, 220, 231, 238, 205, 189,
+            235, 220, 309, 236, 250, 179, 223, 222, 206, 219, 283, 221, 527, 296, 344, 300, 299, 222, 207, 439,
+            204, 252, 222, 278, 207, 295, 359, 234, 207, 204, 186, 424, 190, 202, 218, 188, 189, 280, 207, 251,
+        ];
+        let mut c = Controller::new(Limits::for_session(15_000));
+        let (mut at, mut sum) = (0, 0);
+        for (n, rtt) in seconds.iter().enumerate() {
+            let next = seconds.get(n + 1).unwrap_or(rtt) + 37;
+            for i in 0..10 {
+                at += 100;
+                let rtt = if i < 5 { *rtt } else { next };
+                c.on_sample(sample(at, rtt, 0, u64::from(c.target_kbps())));
+            }
+            if n >= 15 {
+                sum += c.target_kbps();
+            }
+        }
+        let average = sum / 85;
+        assert!(average >= 3_000, "{average} kbps");
+    }
+
+    /// The same kind of route, but now it is full and queues the rest.
+    #[test]
+    fn a_jumpy_route_that_is_full_is_still_seen() {
+        let calm = [0, 3, 1, 5, 2, 0, 4];
+        let jumpy = [0, 40, 15, 160, 5, 60, 25, 0, 230, 30, 10, 90];
+        let wild = [20, 0, 180, 170, 10, 80, 0, 300, 45, 5, 120, 60, 0, 35, 210];
+        for (name, jumps) in [("calm", &calm[..]), ("jumpy", &jumpy[..]), ("wild", &wild[..])] {
+            for room in [1_000.0, 2_000.0, 6_000.0] {
+                let mut c = Controller::new(Limits::for_session(15_000));
+                let (mut queue_ms, mut worst, mut sum) = (0.0f64, 0.0f64, 0.0);
+                for i in 1..=1_800u64 {
+                    let kbps = f64::from(c.target_kbps());
+                    queue_ms = (queue_ms + 100.0 * kbps / room - 100.0).max(0.0);
+                    // A new reply each half second.
+                    let jump = jumps[(i / 5) as usize % jumps.len()];
+                    c.on_sample(sample(i * 100, 200 + jump + queue_ms as u32, 0, kbps as u64));
+                    if i > 300 {
+                        worst = worst.max(queue_ms);
+                        sum += kbps;
+                    }
+                }
+                let used = sum / 1_500.0 / room;
+                println!("{name} {room}: {used:.2} used, {worst:.0} ms of queue");
+                assert!(worst < 700.0, "{name} {room}: {worst} ms of queue");
+                assert!((0.6..1.05).contains(&used), "{name} {room}: {used} used");
+            }
+        }
+    }
+
+    /// A full connection can hold the delay at one steady number, while nothing
+    /// gets through and so nobody reports a loss. Waiting costs seconds of picture.
+    #[test]
+    fn a_steady_high_delay_is_seen_quickly() {
+        let mut c = Controller::new(Limits::for_session(15_000));
+        for i in 1..=200u64 {
+            c.on_sample(sample(
+                i * 100,
+                58 + (i / 5 % 3) as u32 * 3,
+                0,
+                u64::from(c.target_kbps()),
+            ));
+        }
+        assert_eq!(c.target_kbps(), 15_000);
+        for i in 201..=210u64 {
+            c.on_sample(sample(i * 100, 95, 0, u64::from(c.target_kbps())));
+        }
+        assert!(c.target_kbps() < 15_000, "no reaction after a second");
     }
 
     #[test]

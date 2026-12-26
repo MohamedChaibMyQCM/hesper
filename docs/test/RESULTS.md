@@ -639,4 +639,32 @@ About 48 MB were sent in about 3 minutes. The phone was not filmed, and why the 
 
 Pictures lost in the first queue stay lost: about a third while weak, before almost half. The usual test at 5 Mbps is practically unchanged: 4.1, 4.1 and 4.2% missing before, 4.5, 4.8 and 6.6% now.
 
-A Host built with `HESPER_TEST_PLACE=1` has its own ports and pipe, so this test runs next to an installed Hesper. **Not tried yet:** both fixes on the real phone.
+A Host built with `HESPER_TEST_PLACE=1` has its own ports and pipe, so this test runs next to an installed Hesper. The real phone tried both, see below.
+
+## The second real stream on mobile data, 26 December 2026, 20:21
+
+The same phone and relay, 128 seconds, about 19 MB, with both fixes above. The user: "Better, not good yet". The delay never grew past 0.6 seconds, but the picture stayed at 540p and 15 pictures a second for most of the time, with a target near 0.5 Mbps.
+
+**Cause.** Replies on this route jump between 0.19 and 0.58 seconds, and one early reply took 69 ms. Hesper took that for a full connection. The engine also measures only about every 500 ms and repeats the number in between, and Hesper counted a repeat after 400 ms as a second late reply.
+
+**Now.** A full connection makes every reply late; a jumpy one still has quick replies in between. If one reply in four comes more than 20 ms earlier than the one before, Hesper judges by the quickest of the last three, and a repeat counts only after 800 ms. That mark fits 85% of this stream.
+
+| Controller alone, simulated full connection, share of it used | Before | Now |
+| --- | --- | --- |
+| Steady replies, 1, 2 and 6 Mbps | 97% | 97% |
+| Jumpy replies, 1 Mbps | 50% | 68 to 75% |
+| Jumpy replies, 6 Mbps | 8% | 64 to 74% |
+
+| Real engine and Host, test client, jumpy replies (`run.py --jumpy --slow 3000 --queue 1000`), one run each | Before | Now |
+| --- | --- | --- |
+| 40 Mbps, second 20 | 1080p, 30 pictures, 3.5 Mbps | 1080p, 60 pictures, 15 Mbps |
+| 40 Mbps again, 30 seconds after the weak part | 540p, 15 pictures, 0.5 Mbps | 1080p, 60 pictures, 15 Mbps |
+
+While the connection was weak, the new rules tried more: 18% of pictures were missing, before none.
+
+**Steady connections are untouched.** Twelve recorded streams, with and without their loss reports, give exactly the same decisions with the old and the new rules.
+
+**Still open**
+* Sometimes the picture freezes for about 4 seconds when a steady connection suddenly gets much slower: 2 of 11 runs with the new rules, none of 14 with the old ones, but the replays above show no difference in the rules. Nothing arrives then, so nobody reports a loss, and Hesper brakes too gently.
+* On the phone Hesper often sent up to twice its target. The Linux test does not show this. Cause unknown.
+* The new rules on the real phone.

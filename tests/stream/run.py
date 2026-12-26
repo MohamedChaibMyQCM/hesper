@@ -17,6 +17,8 @@ part, and reads the received video to see that the picture really changed.
 --queue 300 (with --wsl) lets the narrow point keep up to 300 ms of data
 waiting, like a home router, before it drops anything.
 
+--jumpy (with --wsl) makes replies come now early, now late, like mobile data.
+
 --pad (with --wsl) plays with a controller all the time, also while the
 connection is weak, and reads it in Linux like a game does.
 """
@@ -232,13 +234,14 @@ def main():
     ask.add_argument("--window", action="store_true", help="show the moving picture in a corner, not over the whole screen")
     ask.add_argument("--pad", action="store_true")
     ask.add_argument("--queue", type=int, default=8)
+    ask.add_argument("--jumpy", action="store_true")
     ask.add_argument("--alone", action="store_true", help="no Hesper Host, as before anyone signs in")
     a = ask.parse_args()
     with socket.socket() as probe:
         if not a.alone and probe.connect_ex(("127.0.0.1", HOST_PORT)) == 0:
             sys.exit("Hesper is running on this PC. Quit it and stop its engine first: the test needs their places.")
-    if (a.two_screens or a.pad or a.alone or a.queue != 8) and not a.wsl:
-        sys.exit("--two-screens, --pad, --alone and --queue need --wsl.")
+    if (a.two_screens or a.pad or a.alone or a.jumpy or a.queue != 8) and not a.wsl:
+        sys.exit("--two-screens, --pad, --alone, --jumpy and --queue need --wsl.")
     if a.alone and (a.two_screens or a.fixed or a.smooth):
         sys.exit("--two-screens, --fixed and --smooth need the Host.")
     global SLOW
@@ -277,7 +280,7 @@ def main():
             script = f"/mnt/{script[0].lower()}{script[2:]}"
             linux = ["wsl.exe", "-d", a.wsl, "-u", "root", "--"]
             running.append(subprocess.Popen(
-                [*linux, "bash", script, a.engine, f"{w}/engine.conf", LINK, str(BASE), "two" if a.two_screens else "one", str(a.fps)],
+                [*linux, "bash", script, a.engine, f"{w}/engine.conf", LINK, str(BASE), "two" if a.two_screens else "one", str(a.fps), "jumpy" if a.jumpy else "steady"],
                 stdin=subprocess.PIPE, stdout=engine_out, stderr=engine_out))
         else:
             running.append(subprocess.Popen([Path(a.engine) / "sunshine.exe", work / "engine.conf"], cwd=a.engine,
