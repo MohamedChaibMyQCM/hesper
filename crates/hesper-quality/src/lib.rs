@@ -59,6 +59,12 @@ const WINDOW_MS: u64 = 500;
 const LOSS_LIMIT: f64 = 0.03;
 /// Above this share the measured delivery rate is trusted more than the target.
 const HEAVY_LOSS: f64 = 0.10;
+/// So many frames lost in the last moments mean that most of what we send does
+/// not fit. A Client waits for a fresh picture after a loss and stays silent
+/// about the frames in between, so the real loss is far higher.
+const FLOOD: f64 = 0.25;
+const FLOOD_WINDOW_MS: u64 = 300;
+const FLOOD_CUT: f64 = 0.5;
 /// Smallest cut, and the headroom left under a measured limit.
 const CUT: f64 = 0.80;
 /// Clean time needed before the first raise after a cut.
@@ -237,6 +243,16 @@ impl Controller {
         (loss, bytes as f64 * 8.0 / span)
     }
 
+    /// Whether the connection suddenly carries far less than before. The usual
+    /// window still holds good moments then, which hide how bad it is.
+    fn is_flooded(&self, now: u64) -> bool {
+        let recent = self.window.iter().filter(|s| s.at_ms + FLOOD_WINDOW_MS > now);
+        let (sent, lost) = recent.fold((0u64, 0u64), |(sent, lost), s| {
+            (sent + u64::from(s.frames_sent), lost + u64::from(s.frames_lost))
+        });
+        lost >= 3 && lost as f64 >= sent as f64 * FLOOD
+    }
+
     fn rtt_is_high(&mut self, s: Sample) -> bool {
         if s.rtt_ms == 0 {
             return false;
@@ -346,7 +362,12 @@ impl Controller {
         // A queue that grows by 40 ms every 100 ms means that 40% of what we
         // send does not fit. Never cut to less than 40% in one step.
         let keep = 1.0 - lost.max(self.rtt_growth(s));
-        let next = real * keep.clamp(0.4, CUT);
+        let most = if losing && self.is_flooded(s.at_ms) {
+            FLOOD_CUT
+        } else {
+            CUT
+        };
+        let next = real * keep.clamp(0.4, most);
         self.ceiling = Some((real, s.at_ms));
         self.high_rtt_samples = 0;
         // Wait until the effect of this cut can be seen.

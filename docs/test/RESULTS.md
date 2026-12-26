@@ -414,3 +414,17 @@ The tests also got a router that keeps data waiting instead of dropping it, as m
 **The Arabic phone app also streamed** from the Linux test PC, through 1.5 Mbps: the notice was in Arabic, the picture was not mirrored, it shrank to 640 x 360, and was full again about 25 seconds after the connection returned.
 
 After the changes: 164 Rust tests pass. With the screen on, the Windows engine passes all 1063 tests, also the 3 that failed until now. The pairing and apps test passes, and all patches rebuild the same source. **Not tried:** a real controller, a controller through a stream to Windows, a PlayStation 5 controller, and a real phone.
+
+## Sudden drops and blocked ports, 26 December 2026, 14:30
+
+**Sudden drops.** An app that loses a picture waits for a fresh one and says nothing about those in between. So about 2 of 6 lost pictures are reported even when nearly all are lost, and Hesper lowered the bitrate in small steps. When a quarter of the latest pictures is lost, it now halves the bitrate at once. From 40 to 5 Mbps, with real video from the Linux engine:
+
+| | Before | After |
+| --- | --- | --- |
+| Excess dropped at once: missing in the first 3 s | 62 to 73% (5 runs) | 52 to 62% (3 runs) |
+| Router that keeps 400 ms: missing in the first 3 s | 37 to 64% (4 runs) | 53 to 58% (2 runs), no gain |
+| Dropped at once: pictures a second in the 30 s after | 34 to 47 | 28 to 47 |
+
+This is a small gain, not a solution. The engine kept sending 7 to 17 Mbps during the second after the target had fallen. Why is not known yet; that is the next thing to look at. A trace of it failed, because other work used the whole processor.
+
+**Blocked ports.** On this PC, WSL with mirrored networking held ports 43255 to 47350, which `netstat` does not show. If that happens to a port of the engine, streams can't start and only the engine's log says so. Hesper's page and `hesper-host doctor` now name the port and say what to do. Tested with ports held by a test, not with the engine's own ports held by WSL.

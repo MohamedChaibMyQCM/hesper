@@ -17,6 +17,7 @@ cargo test --workspace
 | Updates: installed, undone, forged, damaged, old, two at once | `crates/hesper-update/tests/updates.rs`, `apps/host/src/updates.rs` |
 | The Windows clipboard and private marks | `crates/hesper-device/src/clipboard.rs`, in a hidden session with its own clipboard |
 | Virtual screen: when it goes on and off, its settings, which chip draws it | `apps/host/src/screens.rs`, `crates/hesper-device/src/{screens,virtual_driver}.rs` |
+| Ports that another program holds | `apps/host/src/ports.rs` |
 | Approved apps | `apps/host/src/apps.rs`, `crates/hesper-device/src/programs.rs`, and the pairing test below with the real engine |
 | Arabic: every sentence on both pages and from the Host has one | `python tools/arabic.py` |
 | Messages, including broken ones | `crates/hesper-engine/src/lib.rs` |

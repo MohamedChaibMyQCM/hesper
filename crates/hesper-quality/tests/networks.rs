@@ -161,6 +161,9 @@ fn run(net: &Net, motion: &Motion, policy: &mut dyn Policy, secs: u64) -> Run {
             while reports.front().is_some_and(|(t, _)| *t <= ms) {
                 lost += reports.pop_front().unwrap().1;
             }
+            // After a loss a real Client waits for a fresh picture, and says
+            // nothing about the frames in between.
+            lost = lost.min(2);
             policy.sample(Sample {
                 at_ms: ms + 1,
                 rtt_ms: known,
@@ -345,4 +348,18 @@ fn a_longer_route_is_not_a_weak_connection() {
     show("longer route", &r);
     assert!(r.kbps(30, 40) > 4_000.0, "used {}", r.kbps(30, 40));
     assert!(r.kbps(45, 60) > 12_000.0, "used {}", r.kbps(45, 60));
+}
+
+/// Leaving home Wi-Fi: suddenly an eighth of the room, and the excess is dropped.
+#[test]
+fn a_sudden_drop_is_followed_within_a_second() {
+    let mut net = steady(40_000.0, 0.0, 60);
+    net.kbps = Box::new(|ms| if ms < 30_000 { 40_000.0 } else { 5_000.0 });
+    let r = run(&net, &video(), &mut hesper(15_000), 60);
+    show("sudden drop", &r);
+    let t = r.time_under(30_000, 4_200.0);
+    println!("under the new limit after {t} ms");
+    assert!(t <= 1_100, "took {t} ms");
+    assert!(r.lost(32, 60) < 0.02, "lost {}", r.lost(32, 60));
+    assert!(r.kbps(40, 60) > 2_700.0, "used {}", r.kbps(40, 60));
 }

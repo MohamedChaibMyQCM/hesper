@@ -7,6 +7,7 @@ mod devices;
 #[cfg(windows)]
 mod files;
 mod http;
+mod ports;
 #[cfg(windows)]
 mod power;
 mod report;
@@ -43,6 +44,7 @@ const HELP: &str = "Hesper Host
 /// Everything the threads share.
 pub struct Shared {
     brain: Mutex<Brain>,
+    ports: Mutex<ports::Ports>,
     pc: Mutex<Option<Pc>>,
     #[cfg(windows)]
     files: files::Files,
@@ -63,12 +65,17 @@ impl Shared {
             power: Mutex::default(),
             brain: Mutex::new(Brain::new(store)),
             pc: Mutex::new(None),
+            ports: Mutex::default(),
         }
     }
 
     pub fn brain(&self) -> MutexGuard<'_, Brain> {
         // After a panic elsewhere the figures may be old, but still usable.
         self.brain.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn ports(&self) -> MutexGuard<'_, ports::Ports> {
+        self.ports.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn pc(&self) -> MutexGuard<'_, Option<Pc>> {
@@ -83,13 +90,15 @@ impl Shared {
     /// What stands in the way on this PC, most urgent first.
     pub fn advice(&self) -> Vec<hesper_telemetry::Advice> {
         let Some(pc) = self.pc().clone() else { return Vec::new() };
+        let ports = self.ports().advice();
         #[cfg(windows)]
         let power = self.power().clone();
         let brain = self.brain();
         #[cfg(windows)]
-        return power::all_advice(&pc, &power, brain.settings(), brain.network().status);
+        let others = power::all_advice(&pc, &power, brain.settings(), brain.network().status);
         #[cfg(not(windows))]
-        pc.advice(brain.settings().keep_awake)
+        let others = pc.advice(brain.settings().keep_awake);
+        ports.into_iter().chain(others).collect()
     }
 
     /// Write something down for later. Don't call it while the brain is locked.
@@ -232,7 +241,7 @@ fn doctor() -> Result<ExitCode, String> {
         Err(_) => println!("Engine link: in use, so Hesper is already running"),
     }
     #[cfg(windows)]
-    let advice = power::all_advice(
+    let mut advice = power::all_advice(
         &pc,
         &power::Power::look(&Tailscale::find()),
         &hesper_config::Settings {
@@ -242,7 +251,12 @@ fn doctor() -> Result<ExitCode, String> {
         network.status,
     );
     #[cfg(not(windows))]
-    let advice = pc.advice(false);
+    let mut advice = pc.advice(false);
+    let mut ports = ports::Ports::default();
+    ports.look(true);
+    std::thread::sleep(Duration::from_secs(1));
+    ports.look(true);
+    advice.splice(0..0, ports.advice());
     println!();
     for a in &advice {
         let mark = match a.level {
@@ -292,8 +306,8 @@ fn serve(open_page: bool, look: Look) -> Result<ExitCode, String> {
                     show(&address);
                     Ok(ExitCode::SUCCESS)
                 }
-                Some(_) => Err("Hesper is already running.".into()),
-                None => Err(format!(
+                Some(_) if ports::answers(PORT) => Err("Hesper is already running.".into()),
+                _ => Err(format!(
                     "Hesper can't start, because another program uses port {PORT}. ({e})"
                 )),
             };
@@ -451,6 +465,9 @@ fn follow_pc(shared: &Shared) {
         if round.is_multiple_of(10) {
             let pc = Pc::look();
             *shared.pc() = Some(pc);
+            // Another streaming program uses the same ports while it streams.
+            let engine = shared.brain().engine().is_some();
+            shared.ports().look(busy || !engine);
         }
         round += 1;
         std::thread::sleep(Duration::from_secs(3));

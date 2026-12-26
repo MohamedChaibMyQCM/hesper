@@ -269,6 +269,8 @@ const ARABIC = {
   "Plug it in before you leave. On battery it may go to sleep, and games are slower.": "وصّله بالكهرباء قبل أن تغادر. على البطارية قد يدخل في السكون، وتكون الألعاب أبطأ.",
   "The {} draws the screen, so it also encodes the stream. The {} still runs your games.": "ترسم {1} الشاشة، لذلك هي التي ترمّز البث أيضًا. وتبقى الألعاب على {2}.",
   "Nothing to do. To encode on the NVIDIA chip, choose its display mode in the laptop's own settings.": "لا يلزمك شيء. للترميز على بطاقة NVIDIA، اختر وضع العرض الخاص بها في إعدادات الحاسوب نفسه.",
+  "Another program holds port {n}, so streams can't start.": "يحجز برنامج آخر المنفذ {1}، لذلك لا يمكن بدء البث.",
+  "Restart this PC. If you use WSL with mirrored networking and this comes back, set WSL to its normal networking.": "أعد تشغيل هذا الحاسوب. إذا كنت تستخدم WSL بوضع الشبكة mirrored وتكرّر ذلك، فأعد WSL إلى وضع الشبكة العادي.",
   "After a restart, you can't reach this PC from away until someone signs in.": "بعد إعادة التشغيل، لا يمكنك الوصول إلى هذا الحاسوب من بعيد حتى يسجّل أحد الدخول.",
   "Turn on Connect before sign-in, under While you're away.": "شغّل الاتصال قبل تسجيل الدخول، في قسم أثناء غيابك.",
   "This PC can't wake itself up.": "لا يستطيع هذا الحاسوب إيقاظ نفسه.",

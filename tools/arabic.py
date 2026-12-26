@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "apps/host/web"
-RUST = ["apps/host/src/" + f for f in ("apps.rs", "brain.rs", "devices.rs", "files.rs", "power.rs", "updates.rs", "web.rs")] + [
+RUST = ["apps/host/src/" + f for f in ("apps.rs", "brain.rs", "devices.rs", "files.rs", "ports.rs", "power.rs", "updates.rs", "web.rs")] + [
     "crates/hesper-device/src/lib.rs", "crates/hesper-device/src/power.rs", "crates/hesper-telemetry/src/lib.rs",
     "crates/hesper-network/src/lib.rs", "crates/hesper-update/src/feed.rs", "crates/hesper-update/src/lib.rs",
     "crates/hesper-config/src/lib.rs", "crates/hesper-files/src/access.rs"]
