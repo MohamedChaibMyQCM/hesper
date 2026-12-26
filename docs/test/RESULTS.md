@@ -472,4 +472,16 @@ Patch 0013 spreads out pictures that are too large for the bitrate, and sends on
 - Hesper opens from the Start menu, its page answers on this PC only, and it is connected to the engine. The firewall rules are there.
 - `doctor` finds both graphics chips, the screen and Tailscale, and nothing that stops a stream.
 
-**Not tried yet:** a stream from the installed engine, starting after a restart, removing, and repairing.
+**Not tried yet:** starting after a restart, removing, and repairing.
+
+**First stream to a real phone,** a Galaxy S23 Ultra with plain Moonlight, over the home Wi-Fi, 16:19 to 16:23. The phone did not have to pair again.
+
+| | |
+| --- | --- |
+| Length | 3 min 22 s |
+| Picture | 1080p, 60 pictures a second, HEVC from the Intel chip |
+| Bitrate | 6.0 to 15.0 Mbps, 10.6 on average, changed 60 times. 15.0 was the most this phone's setting allowed |
+| Delay | 13 ms on average |
+| Pictures lost | 0.01% |
+
+The user said it worked well. These are Hesper's own figures; the phone was not filmed.
