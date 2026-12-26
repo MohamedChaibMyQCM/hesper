@@ -462,3 +462,14 @@ The whole screen was a moving picture, encoded by the Intel chip in HEVC. One ru
 Patch 0013 spreads out pictures that are too large for the bitrate, and sends one fresh picture at a time. With the Linux engine, 4 streams needed 5 to 8 fresh pictures after the drop instead of 8 to 16 (6 streams without this part). The share missing in the first 3 seconds hardly changed: 36 to 48%. In one stream with only the first part, no complete picture arrived for about 2.5 seconds; it is not known whether that can still happen. All engine tests pass.
 
 **Not tried yet:** the Windows engine with patch 0013, full screen. That is where it should matter most, because its full pictures are larger.
+
+## First real installation, 26 December 2026, 16:18
+
+`install.ps1` (package of commit 6d6e3e2) ran on the Legion as administrator, over an original Sunshine 2026.914.233613. It took under a minute and needed no restart.
+
+- The engine is version 0.1.0 and runs as a Windows service that starts by itself.
+- The paired device is still listed. `apps.json` and `sunshine.conf` are unchanged.
+- Hesper opens from the Start menu, its page answers on this PC only, and it is connected to the engine. The firewall rules are there.
+- `doctor` finds both graphics chips, the screen and Tailscale, and nothing that stops a stream.
+
+**Not tried yet:** a stream from the installed engine, starting after a restart, removing, and repairing.

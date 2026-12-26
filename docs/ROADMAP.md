@@ -6,7 +6,7 @@ Updated 26 December 2026. "Tested" says exactly what was tested.
 
 | # | Alpha 0.1 needs | Status |
 | --- | --- | --- |
-| 1 | Install the Host on the Legion | **Ready, not installed.** The package is built. Installing it needs administrator approval |
+| 1 | Install the Host on the Legion | **Installed** over plain Sunshine, which kept its paired device and settings ([results](test/RESULTS.md#first-real-installation-26-december-2026-1618)) |
 | 2 | Detect the RTX 5070 and its codecs | **Works.** The page and `doctor` show each chip, what it can encode, and which one draws the screen |
 | 3 | A Client on another device | **Works** with Moonlight on a real phone. Our own Android app is tested on an emulated phone only. Our Windows app is tested on the Legion against a Linux test PC, not yet from a second computer |
 | 4 | Pair securely | **Works** from Hesper's own page, without Sunshine's page or password. Tested with the real engine and both our apps (the phone emulated), not yet with the installed service ([results](test/RESULTS.md#pairing-from-hespers-page-26-december-2026-0700)) |
@@ -17,14 +17,14 @@ Updated 26 December 2026. "Tested" says exactly what was tested.
 | 9 | Recover after an interruption | **Works in our apps.** They reopen the stream by themselves, tested against plain Sunshine, on an emulated phone and on Windows ([Windows results](test/RESULTS.md#the-hesper-windows-app-26-december-2026-0730), [Android results](test/RESULTS.md#the-hesper-android-app-26-december-2026-0645)). Not tested on a real phone, or when the phone changes network |
 | 10 | Keep moving on mobile data | **Works in the lab.** Real video from our engine on a Linux test PC, through a connection cut from 40 to 5 Mbps: moving again after about 1.5 seconds, then about 29 fps. On 1.5 Mbps Hesper also sends a smaller picture, and both apps follow it ([results](test/RESULTS.md#a-smaller-picture-on-a-very-weak-connection-26-december-2026-0900)). A fixed bitrate froze until the connection returned ([results](test/RESULTS.md#real-video-through-a-weak-connection-26-december-2026-0830)). Not tested on real mobile data, or with the Windows engine |
 
-**Next step:** open the laptop lid and run the [stream test](TESTING.md#stream-this-pc-to-itself). Then install the package on the Legion and repeat the mobile data test.
+**Next step:** open the laptop lid and run the [stream test](TESTING.md#stream-this-pc-to-itself). Then repeat the mobile data test with a real phone.
 
 ## After that
 
 | Phase | What | Status |
 | --- | --- | --- |
 | 0. Research | Prototype, measurements, decisions | Done. Bitrate changes are tested on the real Intel and NVIDIA encoders |
-| 1. Host | Host app, page, diagnostics, history | Built, with pairing, a list of what happened, a tray icon, keeping the PC awake while plugged in, a problem report, and an install script that also starts it with Windows. The script has not been run |
+| 1. Host | Host app, page, diagnostics, history | Built, with pairing, a list of what happened, a tray icon, keeping the PC awake while plugged in, a problem report, and an install script that also starts it with Windows. The script was run once, on the Legion |
 | 2. Remote and adaptive | Path detection, real-time bitrate, frame rate, picture size and sound | Works in the lab, also from the Windows engine with the Intel chip ([results](test/RESULTS.md#controllers-a-wrong-delay-and-arabic-apps-26-december-2026-1400)), waiting for the real test between two devices. Both apps choose HEVC by themselves if the device can play it. Hesper says so when H.264 is used on a slow connection, but does not change the codec during a stream |
 | 3. Client | Our own app, from Moonlight | [Android](../client/android/README.md): built and tested on an emulated phone. No signed release. [Windows](../client/windows/README.md): built and tested on one PC, with an installer that needs no administrator rights ([results](test/RESULTS.md#installer-checked-without-installing-26-december-2026)). Not signed |
 | 4. Games | RTX encoding, 120 fps, controllers | **RTX encoding is prepared** through the virtual screen (see 5), not tried yet. While the laptop's own screen is used, Intel draws it and Intel encodes. The RTX encoder obeys our bitrate control. **120 fps works in the lab** ([results](test/RESULTS.md#approved-apps-and-120-frames-a-second-26-december-2026-1115)), not yet with the Windows engine. **Controllers work in the lab** ([results](test/RESULTS.md#controllers-a-wrong-delay-and-arabic-apps-26-december-2026-1400)): every button and rumble, through a real stream to Linux, and separately through the real Windows driver. Not yet with a real controller or a stream to Windows. Windows gets Xbox 360 and PlayStation 4 types only. The RTX reached 86 fps at 2560 x 1600 in a separate test |
