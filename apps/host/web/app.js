@@ -59,7 +59,7 @@ function drawFlow(stream) {
 function headline(state, stream) {
   if (stream?.state === 'streaming') {
     const over = PATH[stream.path][0];
-    return ['Connected', `${stream.width} x ${stream.height}${over && `, over ${over}`}.`];
+    return ['Connected', `${stream.now_width} x ${stream.now_height}${over && `, over ${over}`}.`];
   }
   if (stream?.state === 'reconnecting') return ['Reconnecting', 'The connection paused. Hesper is waiting for it to come back.'];
   if (stream) return ['Connecting', 'Your device was accepted. The picture is about to start.'];

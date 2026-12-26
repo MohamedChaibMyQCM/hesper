@@ -1,0 +1,74 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EOSIA Hesper <hesper@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 08:51:32 +0100
+Subject: [PATCH] Follow a change of picture size while streaming
+
+---
+ app/backend/nvhttp.cpp         |  2 ++
+ app/streaming/video/ffmpeg.cpp | 23 +++++++++++++++++++++++
+ app/streaming/video/ffmpeg.h   |  2 ++
+ 3 files changed, 27 insertions(+)
+
+diff --git a/app/backend/nvhttp.cpp b/app/backend/nvhttp.cpp
+index f447b4f..2267fe3 100644
+--- a/app/backend/nvhttp.cpp
++++ b/app/backend/nvhttp.cpp
+@@ -234,6 +234,8 @@ NvHTTP::startApp(QString verb,
+                                    "&remoteControllersBitmap="+QString::number(gamepadMask)+
+                                    "&gcmap="+QString::number(gamepadMask)+
+                                    "&gcpersist="+QString::number(persistGameControllersOnDisconnect ? 1 : 0)+
++                                   // The Hesper engine may send a smaller picture on a weak connection
++                                   "&hesperResize=1"+
+                                    LiGetLaunchUrlQueryParameters(),
+                                    LAUNCH_TIMEOUT_MS);
+ 
+diff --git a/app/streaming/video/ffmpeg.cpp b/app/streaming/video/ffmpeg.cpp
+index c20d312..fe5ff54 100644
+--- a/app/streaming/video/ffmpeg.cpp
++++ b/app/streaming/video/ffmpeg.cpp
+@@ -183,6 +183,29 @@ enum AVPixelFormat FFmpegVideoDecoder::ffGetFormat(AVCodecContext* context,
+     const AVPixelFormat *p;
+     AVPixelFormat desiredFmt;
+ 
++    // On a weak connection Hesper sends a smaller picture. Hardware renderers
++    // keep textures for one size, and may be drawing an older frame right now,
++    // so make a new decoder instead of changing this one.
++    if (decoder->m_HwDecodeCfg) {
++        // The test frame and the first real one may differ, but nothing is on screen yet
++        if (decoder->m_FramesIn > 0 &&
++                (decoder->m_DecodedWidth != context->width || decoder->m_DecodedHeight != context->height)) {
++            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
++                        "The picture is now %dx%d. Making a new decoder",
++                        context->width, context->height);
++
++            SDL_Event event;
++            event.type = SDL_RENDER_DEVICE_RESET;
++            SDL_PushEvent(&event);
++
++            // Don't consume any additional data
++            SDL_AtomicSet(&decoder->m_DecoderThreadShouldQuit, 1);
++            return AV_PIX_FMT_NONE;
++        }
++        decoder->m_DecodedWidth = context->width;
++        decoder->m_DecodedHeight = context->height;
++    }
++
+     if (decoder->m_HwDecodeCfg) {
+         desiredFmt = decoder->m_HwDecodeCfg->pix_fmt;
+     }
+diff --git a/app/streaming/video/ffmpeg.h b/app/streaming/video/ffmpeg.h
+index 1e9e9d1..14037c4 100644
+--- a/app/streaming/video/ffmpeg.h
++++ b/app/streaming/video/ffmpeg.h
+@@ -126,6 +126,8 @@ private:
+     int m_StreamFps;
+     int m_OriginalVideoWidth;
+     int m_OriginalVideoHeight;
++    int m_DecodedWidth = 0;
++    int m_DecodedHeight = 0;
+     int m_VideoFormat;
+     bool m_NeedsSpsFixup;
+     bool m_TestOnly;
+-- 
+2.56.1.windows.2
+

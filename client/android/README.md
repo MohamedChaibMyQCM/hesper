@@ -8,6 +8,8 @@ The app is [Moonlight for Android](https://github.com/moonlight-stream/moonlight
 | 0002 | Contacts only your PC. Moonlight also asks its own servers for your public address and for blocked ports |
 | 0003 | Hesper home screen, icons and wording in English and French |
 | 0004 | Reopens a broken stream by itself |
+| 0005 | Sends this device's name when pairing, so Hesper's page can show it |
+| 0006 | Follows a change of picture size while streaming, if the phone's decoders can |
 
 ## When the connection breaks
 

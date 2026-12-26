@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EOSIA Hesper <hesper@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 08:51:32 +0100
+Subject: [PATCH] Follow a change of picture size while streaming
+
+---
+ app/src/main/java/com/limelight/Game.java             |  1 +
+ .../binding/video/MediaCodecDecoderRenderer.java      |  7 +++++++
+ .../com/limelight/nvstream/StreamConfiguration.java   | 11 +++++++++++
+ .../main/java/com/limelight/nvstream/http/NvHTTP.java |  2 ++
+ 4 files changed, 21 insertions(+)
+
+diff --git a/app/src/main/java/com/limelight/Game.java b/app/src/main/java/com/limelight/Game.java
+index 91d8430..2a282ac 100644
+--- a/app/src/main/java/com/limelight/Game.java
++++ b/app/src/main/java/com/limelight/Game.java
+@@ -501,6 +501,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+                 .setColorSpace(decoderRenderer.getPreferredColorSpace())
+                 .setColorRange(decoderRenderer.getPreferredColorRange())
+                 .setPersistGamepadsAfterDisconnect(!prefConfig.multiController)
++                .setResizable(decoderRenderer.canResize())
+                 .build();
+ 
+         // Initialize the connection
+diff --git a/app/src/main/java/com/limelight/binding/video/MediaCodecDecoderRenderer.java b/app/src/main/java/com/limelight/binding/video/MediaCodecDecoderRenderer.java
+index 5d4e44e..92abebf 100644
+--- a/app/src/main/java/com/limelight/binding/video/MediaCodecDecoderRenderer.java
++++ b/app/src/main/java/com/limelight/binding/video/MediaCodecDecoderRenderer.java
+@@ -371,6 +371,13 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
+         return avcDecoder != null;
+     }
+ 
++    // We don't know yet which format the stream will use, so all decoders must be able to do it
++    public boolean canResize() {
++        return (avcDecoder == null || MediaCodecHelper.decoderSupportsAdaptivePlayback(avcDecoder, "video/avc")) &&
++                (hevcDecoder == null || MediaCodecHelper.decoderSupportsAdaptivePlayback(hevcDecoder, "video/hevc")) &&
++                (av1Decoder == null || MediaCodecHelper.decoderSupportsAdaptivePlayback(av1Decoder, "video/av01"));
++    }
++
+     public boolean isHevcMain10Hdr10Supported() {
+         if (hevcDecoder == null) {
+             return false;
+diff --git a/app/src/main/java/com/limelight/nvstream/StreamConfiguration.java b/app/src/main/java/com/limelight/nvstream/StreamConfiguration.java
+index 317f938..d4e601b 100644
+--- a/app/src/main/java/com/limelight/nvstream/StreamConfiguration.java
++++ b/app/src/main/java/com/limelight/nvstream/StreamConfiguration.java
+@@ -28,6 +28,7 @@ public class StreamConfiguration {
+     private int colorRange;
+     private int colorSpace;
+     private boolean persistGamepadsAfterDisconnect;
++    private boolean resizable;
+ 
+     public static class Builder {
+         private StreamConfiguration config = new StreamConfiguration();
+@@ -103,6 +104,11 @@ public class StreamConfiguration {
+             return this;
+         }
+ 
++        public StreamConfiguration.Builder setResizable(boolean value) {
++            config.resizable = value;
++            return this;
++        }
++
+         public StreamConfiguration.Builder setClientRefreshRateX100(int refreshRateX100) {
+             config.clientRefreshRateX100 = refreshRateX100;
+             return this;
+@@ -210,6 +216,11 @@ public class StreamConfiguration {
+         return persistGamepadsAfterDisconnect;
+     }
+ 
++    // True if the decoders can follow a change of picture size
++    public boolean getResizable() {
++        return resizable;
++    }
++
+     public int getClientRefreshRateX100() {
+         return clientRefreshRateX100;
+     }
+diff --git a/app/src/main/java/com/limelight/nvstream/http/NvHTTP.java b/app/src/main/java/com/limelight/nvstream/http/NvHTTP.java
+index 64ed39e..74d874c 100644
+--- a/app/src/main/java/com/limelight/nvstream/http/NvHTTP.java
++++ b/app/src/main/java/com/limelight/nvstream/http/NvHTTP.java
+@@ -790,6 +790,8 @@ public class NvHTTP {
+             "&remoteControllersBitmap=" + context.streamConfig.getAttachedGamepadMask() +
+             "&gcmap=" + context.streamConfig.getAttachedGamepadMask() +
+             "&gcpersist="+(context.streamConfig.getPersistGamepadsAfterDisconnect() ? 1 : 0) +
++            // The Hesper engine may send a smaller picture on a weak connection
++            (context.streamConfig.getResizable() ? "&hesperResize=1" : "") +
+             MoonBridge.getLaunchUrlQueryParameters());
+         if ((verb.equals("launch") && !getXmlString(xmlStr, "gamesession", true).equals("0") ||
+                 (verb.equals("resume") && !getXmlString(xmlStr, "resume", true).equals("0")))) {
+-- 
+2.56.1.windows.2
+

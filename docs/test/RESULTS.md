@@ -173,3 +173,33 @@ With 30 frames a second, 30 is all of them. The first seconds still contain fram
 - **A simple moving picture stayed at 30 fps for good,** even on a perfect connection, because it never used enough bitrate to prove there was room.
 
 **Limits of this test.** One run per line. Not the Windows engine or its encoders, not a real mobile connection. Nobody looked at the picture: whether 30 clearer frames really look better than 60 is not measured. Losses still happen when Hesper tests for more room, 4% of frames at 5 Mbps. At 2 Mbps they were 24% in total, mostly in the first seconds.
+
+## A smaller picture on a very weak connection, 26 December 2026, 09:00
+
+The same test PC and method as above, with the connection cut to 1.5 Mbps. By our rule that is too little for a clear 1080p picture even at 30 frames a second, so Hesper now also makes the picture smaller. The bitrate can go down to 500 kbps.
+
+**Measured with the test Client, without sound**
+
+| Moment | What happened |
+| --- | --- |
+| First 5 seconds after the cut | Almost no pictures. 242 frames missing |
+| Seconds 6 to 10 | 1080 to 720 to 540 lines, then 15 frames a second |
+| Rest of the weak period, 25 seconds | 540 lines at 15 frames a second, nothing lost, except 3 seconds in which Hesper tried 30 frames and lost 32 of them |
+| Connection returned | 1080 lines after 20 seconds, 60 frames a second after 26 seconds |
+
+**In the real apps, with sound**
+
+| App | Sizes it followed | Pictures in the weak period |
+| --- | --- | --- |
+| Windows, decoding on the processor | 1080, 720, 540 and back | Moving and complete |
+| Windows, decoding on the graphics card | 1080, 720, 540, 720. Stopped before 1080 returned | Moving and complete |
+| Android, on an emulated phone | 720, 360, 720 | Moving and complete |
+
+**Four faults found by using the real apps. All are fixed.**
+
+- **Sound took most of the connection.** It used about 0.9 of the 1.5 Mbps, so 30 to 50% of the frames were lost and the Windows app froze. The engine now lowers the sound too, and after the first seconds the loss was 0% in the same test.
+- **The lowest bitrate was too high.** 1,000 kbps really sent up to 1,700 with repair data.
+- **30 small frames a second still cost too much,** because each frame needs a few whole packets. There is now a last step of 15.
+- **The Windows app made new decoders in an endless loop** when it used the graphics card, because it compared the first picture with its own test picture.
+
+**Limits of this test.** One or two runs each. Not the Windows engine streaming, not a real phone or a real mobile connection. Nobody listened to the lower sound. The return to full quality is slow, 20 to 26 seconds, because Hesper remembers the old limit. A cut from 40 to 1.5 Mbps still means about 5 seconds almost without pictures.

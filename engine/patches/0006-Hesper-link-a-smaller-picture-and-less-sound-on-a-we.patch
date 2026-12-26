@@ -1,0 +1,435 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hesper build <build@localhost>
+Date: Sat, 26 Dec 2026 08:53:59 +0100
+Subject: [PATCH] Hesper link: a smaller picture and less sound on a weak
+ connection
+
+---
+ src/audio.cpp                   | 19 ++++++++++++-
+ src/hesper_link.cpp             | 47 ++++++++++++++++++++++++++++++-
+ src/hesper_link.h               | 48 ++++++++++++++++++++++++++++++++
+ src/nvhttp.cpp                  |  1 +
+ src/rtsp.h                      |  1 +
+ src/stream.cpp                  |  1 +
+ src/video.cpp                   | 49 +++++++++++++++++++++++++++++++--
+ tests/unit/test_hesper_link.cpp | 37 +++++++++++++++++++++++++
+ 8 files changed, 198 insertions(+), 5 deletions(-)
+
+diff --git a/src/audio.cpp b/src/audio.cpp
+index d657c41..1738c3e 100644
+--- a/src/audio.cpp
++++ b/src/audio.cpp
+@@ -14,8 +14,11 @@
+ #include "audio.h"
+ #include "config.h"
+ #include "globals.h"
++#include "hesper_link.h"
+ #include "logging.h"
+ #include "platform/common.h"
++#include "rtsp.h"
++#include "stream.h"
+ #include "thread_safe.h"
+ #include "utility.h"
+ 
+@@ -139,7 +142,19 @@ namespace audio {
+     auto frame_size = config.packetDuration * stream.sampleRate / 1000;
+     std::chrono::steady_clock::time_point last_drop_report {};
+     double pending_dropped_ms = 0;
++    const auto link = channel_data ? stream::session::link(*channel_data) : std::make_shared<hesper::session_link_t>();
++    int bitrate = stream.bitrate;
++    constexpr std::uint64_t REPAIR_GROUP = 4;  // RTPA_DATA_SHARDS in moonlight-common-c
++    std::uint64_t sent = 0;
+     while (auto sample = samples->pop()) {
++      // The Client repairs lost sound in groups of packets, which must have the same size
++      if (sent % REPAIR_GROUP == 0) {
++        const int wanted = hesper::audio_bitrate(stream.bitrate, stream.channelCount, link->wanted_kbps, bitrate);
++        if (wanted != bitrate && opus_multistream_encoder_ctl(opus.get(), OPUS_SET_BITRATE(wanted)) == OPUS_OK) {
++          BOOST_LOG(debug) << "Sound changed to "sv << wanted / 1000 << " kbps"sv;
++          bitrate = wanted;
++        }
++      }
+       buffer_t packet {1400};
+ 
+       int bytes = opus_multistream_encode_float(opus.get(), sample->data(), frame_size, std::begin(packet), (opus_int32) packet.size());
+@@ -153,7 +168,9 @@ namespace audio {
+       packet.fake_resize(bytes);
+       packets->raise(channel_data, std::move(packet));
+ 
+-      if (auto report = lost_audio_report(packets->take_dropped() * config.packetDuration, "the sender fell behind and its queue filled"sv, std::chrono::steady_clock::now(), last_drop_report, pending_dropped_ms)) {
++      const auto dropped = packets->take_dropped();
++      sent += 1 + REPAIR_GROUP - dropped % REPAIR_GROUP;
++      if (auto report = lost_audio_report(dropped * config.packetDuration, "the sender fell behind and its queue filled"sv, std::chrono::steady_clock::now(), last_drop_report, pending_dropped_ms)) {
+         BOOST_LOG(warning) << *report;
+       }
+     }
+diff --git a/src/hesper_link.cpp b/src/hesper_link.cpp
+index 781337b..57081ef 100644
+--- a/src/hesper_link.cpp
++++ b/src/hesper_link.cpp
+@@ -112,7 +112,7 @@ namespace hesper {
+      * @brief Describe a stream as it is now.
+      */
+     nlohmann::json sample(const session_link_t &s, std::int64_t at_ms) {
+-      return {
++      nlohmann::json message {
+         {"type", "sample"},
+         {"id", s.id},
+         {"at_ms", at_ms},
+@@ -130,6 +130,24 @@ namespace hesper {
+         {"bytes_sent", s.bytes_sent.load()},
+         {"peer", s.peer()},
+       };
++      if (s.resizable) {
++        const auto active = s.active_size.load();
++        const auto size = active > 0 ? active : s.wanted_size.load();  // 0 while the encoder restarts
++        message["now_width"] = picture_width(size);
++        message["now_height"] = picture_height(size);
++      }
++      return message;
++    }
++
++    /**
++     * @brief Check a picture size from the Host: even, not larger than agreed, not below a quarter.
++     */
++    bool good_size(const nlohmann::json &wanted, int full) {
++      if (!wanted.is_number_unsigned()) {
++        return false;
++      }
++      const auto pixels = wanted.get<std::uint64_t>();
++      return pixels % 2 == 0 && pixels <= static_cast<std::uint64_t>(full) && pixels * 4 >= static_cast<std::uint64_t>(full) && pixels >= 128;
+     }
+ 
+     std::uint16_t read_be16(const std::string_view &data, std::size_t at) {
+@@ -144,6 +162,21 @@ namespace hesper {
+     return static_cast<int>(std::min<std::uint64_t>(static_cast<std::uint64_t>(kbps) * static_cast<std::uint64_t>(fps) / static_cast<std::uint64_t>(frames), 4'000'000));
+   }
+ 
++  int audio_bitrate(int full, int channels, std::uint32_t video_kbps, int now) {
++    if (video_kbps == 0) {
++      return full;
++    }
++    const auto level = [&](std::uint32_t kbps) {
++      if (kbps >= 4'000) {
++        return full;
++      }
++      return std::min(full, (kbps >= 1'500 ? 48'000 : 24'000) * std::max(channels, 1));
++    };
++    const int wanted = level(video_kbps);
++    // Better sound only once there is clearly room for it
++    return wanted > now ? std::max(now, level(video_kbps * 4 / 5)) : wanted;
++  }
++
+   frame_pacer_t::clock::duration frame_pacer_t::wait(clock::time_point now) const {
+     return std::clamp<clock::duration>(due - now, 0ms, 100ms);
+   }
+@@ -219,6 +252,7 @@ namespace hesper {
+     session->max_kbps = max_kbps;
+     session->active_kbps = max_kbps;
+     session->active_fps = fps;
++    session->active_size = pack_size(width, height);
+ 
+     std::scoped_lock lock {sessions_mutex};
+     session->id = next_id++;
+@@ -241,8 +275,19 @@ namespace hesper {
+     if (frames != message.end() && !frames->is_number_unsigned()) {
+       return false;
+     }
++    const auto width = message.find("width");
++    const auto height = message.find("height");
++    if ((width == message.end()) != (height == message.end())) {
++      return false;
++    }
+     for (const auto &session : live_sessions()) {
+       if (session->id == id->get<std::uint64_t>()) {
++        if (width != message.end()) {
++          if (!good_size(*width, session->width) || !good_size(*height, session->height)) {
++            return false;
++          }
++          session->wanted_size = pack_size(width->get<int>(), height->get<int>());
++        }
+         const auto highest = std::max(session->max_kbps, MIN_KBPS);
+         session->wanted_kbps = static_cast<std::uint32_t>(std::clamp<std::uint64_t>(wanted, MIN_KBPS, highest));
+         if (frames != message.end()) {
+diff --git a/src/hesper_link.h b/src/hesper_link.h
+index 7344edb..70376c5 100644
+--- a/src/hesper_link.h
++++ b/src/hesper_link.h
+@@ -38,6 +38,9 @@ namespace hesper {
+     std::atomic<std::uint32_t> wanted_kbps {0};  ///< Bitrate asked for by the Host; 0 when none.
+     std::atomic<int> active_fps {0};  ///< Most frames per second sent now.
+     std::atomic<int> wanted_fps {0};  ///< Frame rate asked for by the Host; 0 when none.
++    std::atomic<bool> resizable {false};  ///< True while the Client and the encoder accept another picture size.
++    std::atomic<std::uint32_t> active_size {0};  ///< Picture size sent now, from pack_size().
++    std::atomic<std::uint32_t> wanted_size {0};  ///< Picture size asked for by the Host; 0 when none.
+     std::atomic<bool> adjustable {true};  ///< False once the encoder refused a change.
+ 
+     /**
+@@ -100,6 +103,51 @@ namespace hesper {
+     std::string peer_address;
+   };
+ 
++  /**
++   * @brief Store a picture size in one number, so that both sides always change together.
++   *
++   * @param width Width in pixels, below 65536.
++   * @param height Height in pixels, below 65536.
++   * @return Both, for picture_width() and picture_height().
++   */
++  constexpr std::uint32_t pack_size(int width, int height) {
++    return (static_cast<std::uint32_t>(width) << 16) | (static_cast<std::uint32_t>(height) & 0xFFFF);
++  }
++
++  /**
++   * @brief Return the width from pack_size().
++   *
++   * @param size Packed size.
++   * @return Width in pixels.
++   */
++  constexpr int picture_width(std::uint32_t size) {
++    return static_cast<int>(size >> 16);
++  }
++
++  /**
++   * @brief Return the height from pack_size().
++   *
++   * @param size Packed size.
++   * @return Height in pixels.
++   */
++  constexpr int picture_height(std::uint32_t size) {
++    return static_cast<int>(size & 0xFFFF);
++  }
++
++  /**
++   * @brief Choose the sound bitrate that leaves room for the picture.
++   *
++   * High quality sound takes about 0.9 Mbps with its repair data. That is nothing on a good
++   * connection and most of a very weak one.
++   *
++   * @param full Agreed sound bitrate in bits per second.
++   * @param channels Number of channels.
++   * @param video_kbps Video bitrate the Host asked for; 0 when none.
++   * @param now Sound bitrate used now, so that it does not flicker between two levels.
++   * @return Sound bitrate in bits per second.
++   */
++  int audio_bitrate(int full, int channels, std::uint32_t video_kbps, int now);
++
+   /**
+    * @brief Spaces out frames when the Host asks for fewer than the capture delivers.
+    */
+diff --git a/src/nvhttp.cpp b/src/nvhttp.cpp
+index 6847e70..3e20a16 100644
+--- a/src/nvhttp.cpp
++++ b/src/nvhttp.cpp
+@@ -522,6 +522,7 @@ namespace nvhttp {
+     launch_session->continuous_audio = util::from_view(get_arg(args, "continuousAudio", "0"));
+     launch_session->gcmap = (int) util::from_view(get_arg(args, "gcmap", "0"));
+     launch_session->enable_hdr = util::from_view(get_arg(args, "hdrMode", "0"));
++    launch_session->resizable = util::from_view(get_arg(args, "hesperResize", "0"));
+ 
+     // Encrypted RTSP is enabled with client reported corever >= 1
+     auto corever = util::from_view(get_arg(args, "corever", "0"));
+diff --git a/src/rtsp.h b/src/rtsp.h
+index bfbd7be..b2d3bbc 100644
+--- a/src/rtsp.h
++++ b/src/rtsp.h
+@@ -101,6 +101,7 @@ namespace rtsp_stream {
+     std::string surround_params;  ///< Client-provided surround-sound layout parameters.
+     bool continuous_audio;  ///< Whether audio packets continue during silence.
+     bool enable_hdr;  ///< Whether HDR streaming is requested.
++    bool resizable = false;  ///< Whether the client shows a picture whose size changes during the stream.
+     bool enable_sops;  ///< Whether sequence output protection is requested.
+     std::string client_name;  ///< Friendly client name from initial pairing.
+ 
+diff --git a/src/stream.cpp b/src/stream.cpp
+index 001232a..d55e40a 100644
+--- a/src/stream.cpp
++++ b/src/stream.cpp
+@@ -2491,6 +2491,7 @@ namespace stream {
+       session->config = config;
+       const auto highest_kbps = config::video.max_bitrate > 0 ? std::min(config.monitor.bitrate, config::video.max_bitrate) : config.monitor.bitrate;
+       session->link = hesper::open_session(config.monitor.width, config.monitor.height, config.monitor.framerate, config.monitor.videoFormat, static_cast<std::uint32_t>(std::max(highest_kbps, 0)));
++      session->link->resizable = launch_session.resizable;
+ 
+       session->control.connect_data = launch_session.control_connect_data;
+       session->control.feedback_queue = mail->queue<platf::gamepad_feedback_msg_t>(mail::gamepad_feedback);
+diff --git a/src/video.cpp b/src/video.cpp
+index d58f27a..035694f 100644
+--- a/src/video.cpp
++++ b/src/video.cpp
+@@ -2775,6 +2775,7 @@ namespace video {
+    * @param config Video configuration.
+    * @param disp Display being encoded.
+    * @param encode_device Platform encode device.
++   * @param last_image Newest captured image. Carries the picture over a change of size.
+    * @param reinit_event Signal raised while the encoder/display is reinitializing.
+    * @param encoder Selected encoder.
+    * @param channel_data Stream session carried with each encoded packet.
+@@ -2786,6 +2787,7 @@ namespace video {
+     config_t config,
+     std::shared_ptr<platf::display_t> disp,
+     std::unique_ptr<platf::encode_device_t> encode_device,
++    std::shared_ptr<platf::img_t> &last_image,
+     safe::signal_t &reinit_event,
+     const encoder_t &encoder,
+     stream::session_t *channel_data
+@@ -2806,6 +2808,7 @@ namespace video {
+       return;
+     }
+     link->adjustable = true;
++    link->active_size = hesper::pack_size(config.width, config.height);
+     hesper::frame_pacer_t pacer;
+     const auto pacing_timer = platf::create_high_precision_timer();
+ 
+@@ -2836,7 +2839,12 @@ namespace video {
+     auto idr_events = mail->event<bool>(mail::idr);
+     auto invalidate_ref_frames_events = mail->event<std::pair<int64_t, int64_t>>(mail::invalidate_ref_frames);
+ 
+-    {
++    if (last_image) {
++      // Only the size changed. A still screen gives no new image, so start with the one we have.
++      if (session->convert(*last_image)) {
++        return;
++      }
++    } else {
+       // Load a dummy image into the AVFrame to ensure we have something to encode
+       // even if we timeout waiting on the first frame. This is a relatively large
+       // allocation which can be freed immediately after convert(), so we do this
+@@ -2884,6 +2892,9 @@ namespace video {
+             BOOST_LOG(error) << "Could not convert image"sv;
+             return;
+           }
++          if (link->resizable) {
++            last_image = std::move(img);
++          }
+         } else if (!images->running()) {
+           break;
+         }
+@@ -2903,6 +2914,11 @@ namespace video {
+         break;
+       }
+ 
++      // Another size needs a new encoder. The caller makes one, and it begins with a full picture.
++      if (const auto size = link->wanted_size.load(); link->resizable && size > 0 && size != link->active_size) {
++        return;
++      }
++
+       const auto wanted = link->wanted_kbps.load();
+       const int frames = link->wanted_fps > 0 ? link->wanted_fps.load() : link->active_fps.load();
+       if (wanted > 0 && (wanted != link->active_kbps || frames != link->active_fps) && link->adjustable) {
+@@ -3310,6 +3326,8 @@ namespace video {
+     }
+ 
+     int frame_nr = 1;
++    const auto link = channel_data ? stream::session::link(*channel_data) : std::make_shared<hesper::session_link_t>();
++    std::shared_ptr<platf::img_t> last_image;
+ 
+     auto touch_port_event = mail->event<input::touch_port_t>(mail::touch_port);
+     auto hdr_event = mail->event<hdr_info_t>(mail::hdr);
+@@ -3320,6 +3338,7 @@ namespace video {
+     while (!shutdown_event->peek() && images->running()) {
+       // Wait for the main capture event when the display is being reinitialized
+       if (ref->reinit_event.peek()) {
++        last_image.reset();  // It belongs to the old display
+         std::this_thread::sleep_for(20ms);
+         continue;
+       }
+@@ -3334,8 +3353,27 @@ namespace video {
+         display = ref->display_wp->lock();
+       }
+ 
+-      auto encode_device = make_encode_device(*display, encoder, config);
++      // The Hesper Host may ask for a smaller picture. The Client scales it, and its mouse and touch
++      // positions still refer to the size it asked for.
++      auto sent_config = config;
++      if (const auto size = link->wanted_size.load(); link->resizable && size > 0) {
++        sent_config.width = hesper::picture_width(size);
++        sent_config.height = hesper::picture_height(size);
++      }
++      const auto sent_size = hesper::pack_size(sent_config.width, sent_config.height);
++      const bool resized = sent_size != hesper::pack_size(config.width, config.height);
++      if (link->active_size != sent_size) {
++        BOOST_LOG(info) << "Changing the picture to "sv << sent_config.width << 'x' << sent_config.height;
++      }
++      link->active_size = 0;  // Set again by an encoder that works
++
++      auto encode_device = make_encode_device(*display, encoder, sent_config);
+       if (!encode_device) {
++        if (resized) {
++          BOOST_LOG(warning) << "This encoder can't use another picture size"sv;
++          link->resizable = false;
++          continue;
++        }
+         return;
+       }
+ 
+@@ -3357,13 +3395,18 @@ namespace video {
+         frame_nr,
+         mail,
+         images,
+-        config,
++        sent_config,
+         display,
+         std::move(encode_device),
++        last_image,
+         ref->reinit_event,
+         encoder,
+         channel_data
+       );
++      if (link->active_size == 0 && resized) {
++        BOOST_LOG(warning) << "This encoder can't use another picture size"sv;
++        link->resizable = false;
++      }
+     }
+   }
+ 
+diff --git a/tests/unit/test_hesper_link.cpp b/tests/unit/test_hesper_link.cpp
+index 42d2c2e..c4b210e 100644
+--- a/tests/unit/test_hesper_link.cpp
++++ b/tests/unit/test_hesper_link.cpp
+@@ -145,6 +145,43 @@ TEST(HesperLinkTest, CountsRequestsForAFreshPicture) {
+   EXPECT_GE(silent.frames_lost, 126u);
+ }
+ 
++TEST(HesperLinkTest, SoundLeavesRoomForThePicture) {
++  EXPECT_EQ(hesper::audio_bitrate(512000, 2, 0, 512000), 512000);  // No Host: as agreed.
++  EXPECT_EQ(hesper::audio_bitrate(512000, 2, 15000, 512000), 512000);
++  EXPECT_EQ(hesper::audio_bitrate(512000, 2, 3000, 512000), 96000);
++  EXPECT_EQ(hesper::audio_bitrate(512000, 2, 500, 512000), 48000);
++  EXPECT_EQ(hesper::audio_bitrate(1536000, 6, 500, 1536000), 144000);
++  EXPECT_EQ(hesper::audio_bitrate(96000, 2, 3000, 96000), 96000);
++  // Coming back needs clear room.
++  EXPECT_EQ(hesper::audio_bitrate(512000, 2, 1600, 48000), 48000);
++  EXPECT_EQ(hesper::audio_bitrate(512000, 2, 2000, 48000), 96000);
++  EXPECT_EQ(hesper::audio_bitrate(512000, 2, 4100, 96000), 96000);
++  EXPECT_EQ(hesper::audio_bitrate(512000, 2, 5000, 96000), 512000);
++}
++
++TEST(HesperLinkTest, AcceptsOnlySensiblePictureSizes) {
++  const auto link = hesper::open_session(1920, 1080, 60, 0, 20000);
++  EXPECT_EQ(link->active_size, hesper::pack_size(1920, 1080));
++  const auto ask = [&](const std::string &size) {
++    return hesper::apply_command(R"({"type":"bitrate","id":)" + std::to_string(link->id) + R"(,"kbps":3000,)" + size + "}");
++  };
++  EXPECT_TRUE(ask(R"("width":1280,"height":720)"));
++  EXPECT_EQ(hesper::picture_width(link->wanted_size), 1280);
++  EXPECT_EQ(hesper::picture_height(link->wanted_size), 720);
++  for (const auto &size : {
++         R"("width":1280)",
++         R"("width":1281,"height":720)",
++         R"("width":3840,"height":720)",
++         R"("width":200,"height":720)",
++         R"("width":1280,"height":0)",
++         R"("width":-1280,"height":720)",
++         R"("width":"1280","height":720)",
++       }) {
++    EXPECT_FALSE(ask(size)) << size;
++  }
++  EXPECT_EQ(link->wanted_size, hesper::pack_size(1280, 720));
++}
++
+ TEST(HesperLinkTest, RejectsUnknownCommandsAndSessions) {
+   const auto link = hesper::open_session(1280, 720, 60, 0, 10000);
+   EXPECT_FALSE(hesper::apply_command(""));
+-- 
+2.56.1.windows.2
+

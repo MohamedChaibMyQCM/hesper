@@ -16,7 +16,7 @@ flowchart LR
 
 | Part | What it does | Touches the system? |
 | --- | --- | --- |
-| `hesper-quality` | Chooses the bitrate from delay and lost frames, and the frame rate from the bitrate | No |
+| `hesper-quality` | Chooses the bitrate from delay and lost frames, and the frame rate and picture size from the bitrate | No |
 | `hesper-session` | The states of a session, and which steps are allowed | No |
 | `hesper-telemetry` | Live figures, session summary, advice in plain words | No |
 | `hesper-engine` | Messages to and from the engine | Opens the local pipe |
@@ -32,9 +32,9 @@ The first three have no clock, files or network, so their tests replay minutes o
 
 1. The engine counts frames sent, frames the Client could not rebuild, and bytes. It reads the delay from the control connection.
 2. Ten times a second it sends the totals to the Host.
-3. The Host keeps half a second of history and chooses a bitrate. If that is too little for clear frames, it asks for fewer of them.
+3. The Host keeps half a second of history and chooses a bitrate. If that is too little for clear frames, it asks for fewer of them, then for a smaller picture.
 4. If the encoder uses another bitrate, the Host sends the new one. A lost command is simply sent again with the next sample.
-5. The encoder uses it from the next frame. The stream does not restart.
+5. The encoder uses it from the next frame. The stream does not restart. For a new picture size, only the encoder starts again.
 
 ## Specification parts covered by Sunshine and Moonlight
 

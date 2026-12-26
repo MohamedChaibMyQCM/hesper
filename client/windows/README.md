@@ -8,6 +8,7 @@ The app is [Moonlight for PC](https://github.com/moonlight-stream/moonlight-qt) 
 | 0002 | Contacts only your PCs. Moonlight also asks outside servers for updates, controller lists, your public address and blocked ports, and talks to Discord |
 | 0003 | Hesper colours and wording, and sends this computer's name when pairing, so Hesper's page can show it |
 | 0004 | Reopens a broken stream by itself |
+| 0005 | Follows a change of picture size while streaming |
 
 This app is for the computer you hold. The PC you connect to runs the Hesper Host.
 

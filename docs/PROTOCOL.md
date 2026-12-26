@@ -17,6 +17,7 @@ For each stream, about every 100 ms:
 | `max_kbps` | Highest bitrate the Client allows |
 | `kbps` | Bitrate the encoder uses now |
 | `now_fps` | Most frames a second sent now. Missing in older engines, and then the Host never sends `fps` |
+| `now_width`, `now_height` | Picture size sent now. Missing if this Client cannot follow a change of size, and then the Host never sends `width` and `height` |
 | `adjustable` | `false` if this encoder refused a change |
 | `rtt_ms` | Round-trip time, 0 until measured |
 | `frames_sent`, `frames_lost`, `bytes_sent` | Totals since the stream started. Bytes include repair data |
@@ -37,6 +38,7 @@ After `pair`, `refuse` or `forget`: `{"type":"answer","id":"...","ok":false,"why
 | --- | --- |
 | `{"type":"bitrate","id":1,"kbps":8000}` | Use this bitrate. The engine keeps it between 500 and `max_kbps` |
 | `{"type":"bitrate","id":1,"kbps":3000,"fps":30}` | The same, and send at most this many frames a second. The engine keeps it between 10 and the agreed `fps`. Each frame may then be larger, so the connection still carries `kbps` |
+| `{"type":"bitrate","id":1,"kbps":900,"fps":30,"width":960,"height":540}` | The same, with a smaller picture. The engine accepts even sizes from a quarter of the agreed size up to the agreed size, and ignores others. It starts only the encoder again: the stream, the mouse and touch go on as before |
 | `{"type":"pair","id":"...","pin":"0412","name":"My phone"}` | Accept a waiting device. One at a time; the answer can take 10 seconds |
 | `{"type":"refuse","id":"..."}` | Turn a waiting device away |
 | `{"type":"forget","id":"..."}` | Remove a paired device and end its stream |
@@ -54,6 +56,14 @@ The last three work only if the person running the Host is an administrator of t
 Moonlight already reports them on the control connection, so no Client change is needed: a report for each frame with missing packets (`0x5502`), and a request for a new reference when a frame could not be shown. A frame counts once, and only if the repair data was not enough.
 
 A request for a completely fresh picture names no frame, so it counts as one, unless a report already covers it. On a very weak connection it can be the only sign: large frames arrive in pieces, and Moonlight reports the piece that came through, not the one that is missing.
+
+## Which Clients can follow a change of size
+
+A Client that can do it adds `hesperResize=1` when it starts or resumes a stream. The Hesper apps do; on Android, only if the phone's decoders support it. Plain Moonlight does not, so it always gets the agreed size, with bitrate and frame rate still adapting.
+
+## Sound
+
+High quality stereo sound takes about 0.9 Mbps with its repair data, which is most of a very weak connection. The engine lowers it by itself: to 96 kbps when the video gets less than 4 Mbps, and to 48 kbps below 1.5 Mbps. It returns when there is clearly room. The Host is not involved.
 
 ## On Linux, for tests
 

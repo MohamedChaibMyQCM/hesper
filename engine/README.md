@@ -9,6 +9,7 @@ The Hesper engine is [Sunshine](https://github.com/SunshineStream/Sunshine) (GPL
 | 0003 | Only a test: changes the bitrate on a real NVIDIA encoder, and is skipped on a PC without one |
 | 0004 | Adds pairing to the link: which devices wait and which are paired, and accept, refuse or remove one |
 | 0005 | Sends fewer, clearer frames when the Host asks. Counts a request for a fresh picture as a lost frame. On Linux, an optional link for tests |
+| 0006 | Changes the picture size inside a running stream, for Clients that can follow it. Uses less for sound on a weak connection |
 
 **Encoders that can change bitrate while streaming:** Intel Quick Sync, NVIDIA NVENC and x264. Others keep a fixed bitrate, and the engine says so.
 

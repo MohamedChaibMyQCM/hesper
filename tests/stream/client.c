@@ -1,6 +1,6 @@
 // A Moonlight client without a window: it receives a stream, throws the
 // picture away, and prints what arrived each second. Started by run.py.
-// Usage: client address rtsp-url app-version codec-support key-hex key-id kbps seconds
+// Usage: client address rtsp-url app-version codec-support key-hex key-id kbps seconds [file for the video]
 #include <Limelight.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -10,12 +10,15 @@
 
 static atomic_int frames, bytes, missing, ended;
 static int last_frame;
+static FILE *video_file;
 
 static int on_frame(PDECODE_UNIT unit) {
   if (last_frame && unit->frameNumber > last_frame + 1) missing += unit->frameNumber - last_frame - 1;
   last_frame = unit->frameNumber;
   frames++;
   bytes += unit->fullLength;
+  if (video_file)
+    for (PLENTRY part = unit->bufferList; part; part = part->next) fwrite(part->data, 1, part->length, video_file);
   return DR_OK;
 }
 static void on_end(int code) {
@@ -27,7 +30,8 @@ static void on_failed(int stage, int code) {
 }
 
 int main(int argc, char **argv) {
-  if (argc != 9) return 2;
+  if (argc != 9 && argc != 10) return 2;
+  if (argc == 10 && !(video_file = fopen(argv[9], "wb"))) return 2;
   setvbuf(stdout, NULL, _IONBF, 0);
   SERVER_INFORMATION server;
   LiInitializeServerInformation(&server);
@@ -71,5 +75,6 @@ int main(int argc, char **argv) {
     printf("%d %d %d %d %u\n", s, atomic_exchange(&frames, 0), atomic_exchange(&missing, 0), atomic_exchange(&bytes, 0) / 125, delay);
   }
   LiStopConnection();
+  if (video_file) fclose(video_file);
   return 0;
 }

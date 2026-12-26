@@ -9,7 +9,7 @@
 
 ## What makes it different
 
-The picture keeps moving when the connection gets worse. Hesper watches **both delay and lost frames**, and changes the video bitrate while you stream. When there is very little room, it sends fewer frames so that each one stays clear. You never choose a number.
+The picture keeps moving when the connection gets worse. Hesper watches **both delay and lost frames**, and changes the video bitrate while you stream. When there is very little room, it sends fewer frames, and then a smaller picture, so that it stays clear and keeps moving. You never choose a number.
 
 ## How it is made
 

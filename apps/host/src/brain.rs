@@ -6,7 +6,7 @@ use crate::devices::Desk;
 use hesper_config::{Settings, Store};
 use hesper_engine::{codec_name, Command, Message, Sample};
 use hesper_network::{Network, Path, Status};
-use hesper_quality::{Controller, FrameRate, Limits};
+use hesper_quality::{Allowed, Controller, Limits, Picture, PictureControl};
 use hesper_session::{Session, State};
 use hesper_telemetry::{advise, Advice, Live, Meter, Totals};
 use serde::Serialize;
@@ -32,7 +32,7 @@ pub struct Point {
 struct Stream {
     last: Sample,
     controller: Controller,
-    frames: FrameRate,
+    picture: PictureControl,
     meter: Meter,
     session: Session,
     path: Path,
@@ -49,8 +49,10 @@ pub struct StreamView {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
-    /// Most frames a second sent now.
+    /// Most frames a second sent now, and their size.
     pub now_fps: u32,
+    pub now_width: u32,
+    pub now_height: u32,
     pub codec: &'static str,
     pub max_kbps: u32,
     pub adjustable: bool,
@@ -228,21 +230,33 @@ impl Brain {
         } else {
             cap
         };
+        let full = stream.picture.full();
+        let picture = if self.settings.adaptive {
+            stream.picture.allow(Allowed {
+                fewer_frames: self.settings.adapt_frames && stream.last.now_fps.is_some(),
+                smaller: stream.last.now_width.is_some(),
+            });
+            stream
+                .picture
+                .follow(stream.last.at_ms, wanted, stream.meter.live().sent_kbps)
+        } else {
+            full
+        };
+        let last = &stream.last;
+        let fps = last.now_fps.map(|_| picture.fps);
+        let (width, height) = match last.now_width {
+            Some(_) => (Some(picture.width), Some(picture.height)),
+            None => (None, None),
+        };
         // Compared with what the encoder really uses, so a lost or late
         // command is simply sent again.
-        let fps = stream.last.now_fps.map(|_| {
-            if self.settings.adaptive && self.settings.adapt_frames {
-                stream
-                    .frames
-                    .follow(stream.last.at_ms, wanted, stream.meter.live().sent_kbps)
-            } else {
-                stream.last.fps
-            }
-        });
-        (wanted != stream.last.kbps || fps != stream.last.now_fps).then_some(Command::Bitrate {
-            id: stream.last.id,
+        let same = wanted == last.kbps && fps == last.now_fps && (width, height) == (last.now_width, last.now_height);
+        (!same).then_some(Command::Bitrate {
+            id: last.id,
             kbps: wanted,
             fps,
+            width,
+            height,
         })
     }
 
@@ -257,7 +271,9 @@ impl Brain {
                     width: s.last.width,
                     height: s.last.height,
                     fps: s.last.fps,
-                    now_fps: now_fps(&s.last),
+                    now_fps: now(&s.last).fps,
+                    now_width: now(&s.last).width,
+                    now_height: now(&s.last).height,
                     codec: codec_name(s.last.codec),
                     max_kbps: cap(&self.settings, s.last.max_kbps),
                     adjustable: s.last.adjustable,
@@ -277,7 +293,8 @@ impl Brain {
                         s.path,
                         s.last.adjustable,
                         s.last.max_kbps,
-                        (now_fps(&s.last) < s.last.fps).then(|| now_fps(&s.last)),
+                        (now(&s.last).fps < s.last.fps).then(|| now(&s.last).fps),
+                        (now(&s.last).height < s.last.height).then(|| (now(&s.last).width, now(&s.last).height)),
                     ),
                 }
             })
@@ -292,8 +309,12 @@ fn cap(settings: &Settings, max_kbps: u32) -> u32 {
     }
 }
 
-fn now_fps(s: &Sample) -> u32 {
-    s.now_fps.unwrap_or(s.fps)
+fn now(s: &Sample) -> Picture {
+    Picture {
+        width: s.now_width.unwrap_or(s.width),
+        height: s.now_height.unwrap_or(s.height),
+        fps: s.now_fps.unwrap_or(s.fps),
+    }
 }
 
 fn find_path(network: &Network, sample: &Sample) -> Path {
@@ -328,7 +349,7 @@ impl Stream {
         }
         Self {
             controller: Controller::new(Limits::for_session(cap)),
-            frames: FrameRate::new(first.width, first.height, first.fps, first.codec),
+            picture: PictureControl::new(first.width, first.height, first.fps, first.codec),
             meter: Meter::new(totals(&first)),
             session,
             path,
@@ -423,8 +444,17 @@ mod tests {
                 self.s.frames_lost += 4;
             }
             let c = b.on_message(Message::Sample(self.s.clone()), 1_000);
-            if let Some(Command::Bitrate { kbps, fps, .. }) = c {
+            if let Some(Command::Bitrate {
+                kbps,
+                fps,
+                width,
+                height,
+                ..
+            }) = c
+            {
                 self.s.kbps = kbps;
+                self.s.now_width = width.or(self.s.now_width);
+                self.s.now_height = height.or(self.s.now_height);
                 self.s.now_fps = fps.or(self.s.now_fps);
             }
             c
@@ -459,7 +489,9 @@ mod tests {
             Some(Command::Bitrate {
                 id: 1,
                 kbps: 6_000,
-                fps: None
+                fps: None,
+                width: None,
+                height: None
             })
         );
     }
@@ -515,6 +547,27 @@ mod tests {
         .unwrap();
         f.run(&mut b, 1);
         assert_eq!(f.s.now_fps, Some(60));
+    }
+
+    #[test]
+    fn a_very_weak_connection_gets_a_smaller_picture_if_the_device_can_show_it() {
+        let (mut b, mut f) = (brain(), Fake::new(1, 1_300.0));
+        f.s.now_fps = Some(60);
+        f.run(&mut b, 30);
+        assert_eq!((f.s.now_width, f.s.now_fps), (None, Some(30)));
+
+        let (mut b, mut f) = (brain(), Fake::new(1, 1_300.0));
+        (f.s.now_fps, f.s.now_width, f.s.now_height) = (Some(60), Some(1920), Some(1080));
+        f.run(&mut b, 30);
+        assert_eq!((f.s.now_width, f.s.now_height), (Some(1280), Some(720)));
+        assert_eq!((b.streams()[0].height, b.streams()[0].now_height), (1080, 720));
+        assert!(b.streams()[0].advice.iter().any(|a| a.what.contains("1280 x 720")));
+        f.room = 50_000.0;
+        f.run(&mut b, 60);
+        assert_eq!(
+            (f.s.now_width, f.s.now_height, f.s.now_fps),
+            (Some(1920), Some(1080), Some(60))
+        );
     }
 
     #[test]

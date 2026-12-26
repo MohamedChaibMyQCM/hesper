@@ -162,6 +162,8 @@ def main():
     ask.add_argument("--fixed", action="store_true")
     ask.add_argument("--smooth", action="store_true")
     ask.add_argument("--wsl")
+    ask.add_argument("--plain", action="store_true", help="act like a Client that can't show another size")
+    ask.add_argument("--save", type=Path, help="write the video as it arrived")
     ask.add_argument("--slow", type=int, default=5_000, help="kbps while the connection is slow")
     ask.add_argument("--kbps", type=int, default=20_000)
     ask.add_argument("--keep", type=Path, help="copy the engine log here")
@@ -259,7 +261,7 @@ def main():
 
         secret, number = secrets.token_hex(16), secrets.randbelow(2**31)
         launched = engine(f"/launch?{who}&appid={app}&mode=1920x1080x60&additionalStates=1&sops=0&rikey={secret}"
-                          f"&rikeyid={number}&localAudioPlayMode=1&surroundAudioInfo=196610&corever=1")
+                          f"&rikeyid={number}&localAudioPlayMode=1&surroundAudioInfo=196610&corever=1{"" if a.plain else "&hesperResize=1"}")
         url = tag(launched, "sessionUrl0")
         if a.wsl:
             link, front = LinuxLink(linux, script), ENGINE
@@ -267,10 +269,10 @@ def main():
             link, front = Link([BASE + 9, BASE + 10, BASE + 11]), PROXY
             threading.Thread(target=forward_tcp, args=(BASE + 21,), daemon=True).start()
         client = subprocess.Popen([a.client, front, re.sub(r"//[^:/]+", f"//{front}", url), tag(info, "appversion"),
-                                   tag(info, "ServerCodecModeSupport"), secret, str(number), str(a.kbps), str(SECONDS)],
+                                   tag(info, "ServerCodecModeSupport"), secret, str(number), str(a.kbps), str(SECONDS), *([a.save] if a.save else [])],
                                   stdout=subprocess.PIPE, text=True)
         running.append(client)
-        print("second  room  target  sent  fps | frames  missing  arrived  delay | path, state")
+        print("second  room  target  sent  lines  fps | frames  missing  arrived  delay | path, state")
         rows = []
         for line in client.stdout:
             s, frames, missing, kbps, delay = map(int, line.split())
@@ -280,7 +282,7 @@ def main():
             seen = streams[-1] if streams else None
             live = seen["live"] if seen else {"target_kbps": 0, "sent_kbps": 0}
             rows.append((s, frames, missing))
-            print(f"{s:6} {room(s):5} {live['target_kbps']:7} {live['sent_kbps']:5} {seen['now_fps'] if seen else 0:4} | {frames:6} {missing:8} {kbps:8} {delay:6} | "
+            print(f"{s:6} {room(s):5} {live['target_kbps']:7} {live['sent_kbps']:5} {seen['now_height'] if seen else 0:5} {seen['now_fps'] if seen else 0:4} | {frames:6} {missing:8} {kbps:8} {delay:6} | "
                   + (f"{seen['path']}, {seen['state']}, {seen['codec']}, adjustable={seen['adjustable']}" if seen else "not seen by the Host"), flush=True)
         for name, first, last in (("good", 5, 25), ("slow, first 3 s", 26, 28), ("slow, after that", 29, 60), ("good again", 63, SECONDS)):
             part = [r for r in rows if first <= r[0] <= last]

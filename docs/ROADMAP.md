@@ -15,7 +15,7 @@ Updated 26 December 2026. "Tested" says exactly what was tested.
 | 7 | Mouse, keyboard and sound | Part of Sunshine and Moonlight. Not measured |
 | 8 | Live figures and connection type | **Works** with real streams from our engine on a Linux test PC. Not yet with the Windows engine |
 | 9 | Recover after an interruption | **Works in our apps.** They reopen the stream by themselves, tested against plain Sunshine, on an emulated phone and on Windows ([Windows results](test/RESULTS.md#the-hesper-windows-app-26-december-2026-0730), [Android results](test/RESULTS.md#the-hesper-android-app-26-december-2026-0645)). Not tested on a real phone, or when the phone changes network |
-| 10 | Keep moving on mobile data | **Works in the lab.** Real video from our engine on a Linux test PC, through a connection cut from 40 to 5 Mbps: moving again after about 1.5 seconds, then about 29 fps. A fixed bitrate froze until the connection returned ([results](test/RESULTS.md#real-video-through-a-weak-connection-26-december-2026-0830)). Not tested on real mobile data, or with the Windows engine |
+| 10 | Keep moving on mobile data | **Works in the lab.** Real video from our engine on a Linux test PC, through a connection cut from 40 to 5 Mbps: moving again after about 1.5 seconds, then about 29 fps. On 1.5 Mbps Hesper also sends a smaller picture, and both apps follow it ([results](test/RESULTS.md#a-smaller-picture-on-a-very-weak-connection-26-december-2026-0900)). A fixed bitrate froze until the connection returned ([results](test/RESULTS.md#real-video-through-a-weak-connection-26-december-2026-0830)). Not tested on real mobile data, or with the Windows engine |
 
 **Next step:** open the laptop lid and run the [stream test](TESTING.md#stream-this-pc-to-itself). Then install the package on the Legion and repeat the mobile data test.
 
@@ -25,7 +25,7 @@ Updated 26 December 2026. "Tested" says exactly what was tested.
 | --- | --- | --- |
 | 0. Research | Prototype, measurements, decisions | Done. Bitrate changes are tested on the real Intel and NVIDIA encoders |
 | 1. Host | Host app, page, diagnostics, history | Built, with pairing, a tray icon, keeping the PC awake while plugged in, a problem report, and an install script that also starts it with Windows. The script has not been run |
-| 2. Remote and adaptive | Path detection, real-time bitrate and frame rate | Works in the lab, waiting for the real test. Resolution and codec do not adapt yet |
+| 2. Remote and adaptive | Path detection, real-time bitrate, frame rate, picture size and sound | Works in the lab, waiting for the real test. The codec does not adapt yet |
 | 3. Client | Our own app, from Moonlight | [Android](../client/android/README.md): built and tested on an emulated phone. No signed release. [Windows](../client/windows/README.md): built and tested on one PC. No installer |
 | 4. Games | RTX encoding when Intel draws the screen, 120 fps, controllers | Not started, but the RTX encoder already obeys our bitrate control. The RTX reached 86 fps at 2560 x 1600 in a separate test |
 | 5. Work | Virtual display (also needed to stream with the lid closed), clipboard, files, several screens | Not started |

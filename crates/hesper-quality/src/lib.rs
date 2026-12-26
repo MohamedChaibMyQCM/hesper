@@ -9,9 +9,9 @@
 //!   network that simply drops the excess);
 //! * **delay is rising** above its usual level (a router that queues it).
 
-mod frames;
+mod picture;
 
-pub use frames::FrameRate;
+pub use picture::{Allowed, Picture, PictureControl};
 
 use std::collections::VecDeque;
 
@@ -48,7 +48,9 @@ impl Limits {
     }
 }
 
-const MIN_KBPS: u32 = 1_000;
+/// Small frames travel in padded packets with repair data, so this low target
+/// still sends about 1.2 Mbps at 30 frames a second.
+const MIN_KBPS: u32 = 500;
 const START_KBPS: u32 = 6_000;
 
 /// How far back the controller looks.
@@ -346,7 +348,7 @@ mod tests {
         for i in 1..3_000u64 {
             let lost = if i % 400 > 200 { 6 } else { 0 };
             c.on_sample(sample(i * 100, 50, lost, u64::from(c.target_kbps())));
-            assert!((1_000..=12_000).contains(&c.target_kbps()));
+            assert!((MIN_KBPS..=12_000).contains(&c.target_kbps()));
         }
     }
 

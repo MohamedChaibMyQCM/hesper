@@ -192,7 +192,15 @@ impl Advice {
 
 /// Advice about a running stream.
 /// `fewer`: the frame rate used instead of the full one, when it was lowered.
-pub fn advise(live: &Live, path: Path, adjustable: bool, max_kbps: u32, fewer: Option<u32>) -> Vec<Advice> {
+/// `smaller`: the same for the size of the picture.
+pub fn advise(
+    live: &Live,
+    path: Path,
+    adjustable: bool,
+    max_kbps: u32,
+    fewer: Option<u32>,
+    smaller: Option<(u32, u32)>,
+) -> Vec<Advice> {
     let mut out = Vec::new();
     if !adjustable {
         out.push(Advice::new(
@@ -226,14 +234,20 @@ pub fn advise(live: &Live, path: Path, adjustable: bool, max_kbps: u32, fewer: O
             "Work and films are fine. Fast games will feel slow.",
         ));
     }
-    if let Some(fps) = fewer {
+    if let Some((width, height)) = smaller {
+        out.push(Advice::new(
+            Level::Note,
+            format!("Hesper is sending a smaller picture, {width} x {height}, to keep it moving."),
+            "This connection is very slow. The full size comes back by itself.",
+        ));
+    } else if let Some(fps) = fewer {
         out.push(Advice::new(
             Level::Note,
             format!("Hesper is sending {fps} frames a second to keep the picture clear."),
             "The connection has little room now. The frames come back by themselves.",
         ));
     }
-    if live.fps > 20.0 && max_kbps >= 4_000 && live.target_kbps < 2_500 {
+    if smaller.is_none() && live.fps > 20.0 && max_kbps >= 4_000 && live.target_kbps < 2_500 {
         out.push(Advice::new(
             Level::Improve,
             "This connection is very slow, so the picture is soft.",
@@ -302,7 +316,7 @@ mod tests {
             target_kbps: 20_000,
             sent_kbps: 20_000,
         };
-        assert_eq!(advise(&live, Path::Home, true, 20_000, None), vec![]);
+        assert_eq!(advise(&live, Path::Home, true, 20_000, None, None), vec![]);
     }
 
     #[test]
@@ -314,7 +328,7 @@ mod tests {
             target_kbps: 1_500,
             sent_kbps: 2_000,
         };
-        let a = advise(&live, Path::Relay, true, 20_000, None);
+        let a = advise(&live, Path::Relay, true, 20_000, None, None);
         assert_eq!(a.len(), 4);
         assert_eq!(a[0].what, "50% of frames are getting lost.");
         assert!(a.iter().all(|a| !a.action.is_empty()));

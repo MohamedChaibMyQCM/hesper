@@ -61,6 +61,12 @@ pub struct Sample {
     /// Most frames a second sent now. Missing from engines that can't change it.
     #[serde(default)]
     pub now_fps: Option<u32>,
+    /// Picture size sent now. Missing when the Client or the encoder can't
+    /// change it.
+    #[serde(default)]
+    pub now_width: Option<u32>,
+    #[serde(default)]
+    pub now_height: Option<u32>,
     pub codec: u32,
     pub max_kbps: u32,
     pub kbps: u32,
@@ -85,6 +91,10 @@ pub enum Command {
         kbps: u32,
         #[serde(skip_serializing_if = "Option::is_none")]
         fps: Option<u32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        width: Option<u32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        height: Option<u32>,
     },
     Pair {
         id: String,
@@ -168,6 +178,8 @@ mod tests {
                 id: 3,
                 kbps: 5000,
                 fps: None,
+                width: None,
+                height: None,
             });
             seen.push(m);
             reply
