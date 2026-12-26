@@ -73,6 +73,7 @@ impl Run {
         let s = &self.seconds[from..to];
         s.iter().map(|x| x.lost).sum::<f64>() / s.len() as f64
     }
+    /// Picture sent, without repair data.
     fn kbps(&self, from: usize, to: usize) -> f64 {
         let s = &self.seconds[from..to];
         s.iter().map(|x| x.kbps).sum::<f64>() / s.len() as f64
@@ -120,8 +121,8 @@ fn run(net: &Net, motion: &Motion, policy: &mut dyn Policy, secs: u64) -> Run {
         backlog = (backlog - rate).max(0.0);
 
         if ms * FPS / 1000 != (ms + 1) * FPS / 1000 {
-            // Real frames vary in size.
-            let size = policy.kbps() * 125.0 / FPS as f64 * motion(ms) * (0.85 + 0.3 * rng.next());
+            // Real frames vary in size. The engine keeps room for repair data.
+            let size = policy.kbps() * (1.0 - FEC) * 125.0 / FPS as f64 * motion(ms) * (0.85 + 0.3 * rng.next());
             let data = ((size / PACKET as f64).ceil() as u64).max(1);
             let repair = ((data as f64 * FEC).ceil() as u64).max(1);
             let mut missing = 0;
@@ -266,8 +267,8 @@ fn bandwidth_halves_then_returns() {
     for (name, queue) in [("halving, drops", 0.0), ("halving, queues", 200.0)] {
         let r = run(&halving(queue), &video(), &mut hesper(20_000), 80);
         show(name, &r);
-        // 10 Mbps on the wire leaves about 8.3 for the picture after repair data.
-        let t = r.time_under(20_000, 8_300.0);
+        // The target includes repair data.
+        let t = r.time_under(20_000, 10_000.0);
         assert!(t <= 1_000, "{name}: took {t} ms");
         assert!(r.lost(23, 40) < 0.01, "{name}: lost {}", r.lost(23, 40));
         let before = r.kbps(15, 20);
@@ -293,7 +294,7 @@ fn still_page_then_video() {
 fn good_connection_reaches_full_quality() {
     let r = run(&steady(200_000.0, 50.0, 7), &video(), &mut hesper(20_000), 40);
     show("home wi-fi", &r);
-    assert!(r.kbps(20, 40) > 19_000.0, "used {}", r.kbps(20, 40));
+    assert!(r.kbps(20, 40) > 19_000.0 * (1.0 - FEC), "used {}", r.kbps(20, 40));
     assert!(r.lost(0, 40) < 0.001);
 }
 
@@ -337,7 +338,7 @@ fn one_wrong_low_delay_changes_nothing() {
     };
     let r = run(&net, &video(), &mut hesper(15_000), 60);
     show("one wrong low delay", &r);
-    assert!(r.kbps(30, 60) > 14_000.0, "used {}", r.kbps(30, 60));
+    assert!(r.kbps(30, 60) > 14_000.0 * (1.0 - FEC), "used {}", r.kbps(30, 60));
 }
 
 /// A phone that changes masts gets a longer route for good.

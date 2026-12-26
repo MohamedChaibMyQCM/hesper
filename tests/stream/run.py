@@ -363,7 +363,7 @@ def main():
         if a.pad:
             game = subprocess.Popen([*linux, "python3", script.replace("linux-engine.sh", "pad.py")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
             running.append(game)
-        print("second  room  target  sent  lines  fps | frames  missing  arrived  delay | delay at the Host, path, state")
+        print("second  room  target  sent picture lines  fps | frames  missing  arrived  delay | delay at the Host, path, state")
         rows = []
         for line in client.stdout:
             s, frames, missing, kbps, delay = map(int, line.split())
@@ -377,7 +377,7 @@ def main():
             seen = streams[-1] if streams else None
             live = seen["live"] if seen else {"target_kbps": 0, "sent_kbps": 0, "rtt_ms": 0}
             rows.append((s, frames, missing))
-            print(f"{s:6} {room(s):5} {live['target_kbps']:7} {live['sent_kbps']:5} {seen['now_height'] if seen else 0:5} {seen['now_fps'] if seen else 0:4} | {frames:6} {missing:8} {kbps:8} {delay:6} | "
+            print(f"{s:6} {room(s):5} {live['target_kbps']:7} {live['sent_kbps']:5} {live.get('picture_kbps', 0):6} {seen['now_height'] if seen else 0:5} {seen['now_fps'] if seen else 0:4} | {frames:6} {missing:8} {kbps:8} {delay:6} | "
                   + (f"{live['rtt_ms']} ms, {seen['path']}, {seen['state']}, {seen['codec']}, adjustable={seen['adjustable']}" if seen else "not seen by the Host"), flush=True)
         for name, first, last in (("good", 5, 25), ("slow, first 3 s", 26, 28), ("slow, after that", 29, 60), ("good again", 63, SECONDS)):
             part = [r for r in rows if first <= r[0] <= last]

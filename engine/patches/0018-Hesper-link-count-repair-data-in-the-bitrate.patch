@@ -1,0 +1,177 @@
+From e7eba0dd7b112cbfb7758fc8c413e676d2fc686c Mon Sep 17 00:00:00 2001
+From: EOSIA Hesper <hesper@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 00:16:34 +0100
+Subject: [PATCH] Hesper link: count repair data in the bitrate
+
+Sunshine keeps room for repair data when a stream starts. Live changes did
+not, so a stream sent more than its target. Also report picture data apart.
+---
+ src/hesper_link.cpp             | 17 +++++++++++++++++
+ src/hesper_link.h               | 15 ++++++++++++---
+ src/stream.cpp                  |  4 +++-
+ src/video.cpp                   |  2 +-
+ tests/unit/test_hesper_link.cpp | 24 ++++++++++++++++++++----
+ 5 files changed, 53 insertions(+), 9 deletions(-)
+
+diff --git a/src/hesper_link.cpp b/src/hesper_link.cpp
+index a8c13d1..b9e1dba 100644
+--- a/src/hesper_link.cpp
++++ b/src/hesper_link.cpp
+@@ -214,6 +214,7 @@ namespace hesper {
+         {"frames_sent", s.frames_sent.load()},
+         {"frames_lost", s.frames_lost.load()},
+         {"bytes_sent", s.bytes_sent.load()},
++        {"picture_bytes", s.picture_bytes.load()},
+         {"peer", s.peer()},
+       };
+       if (s.resizable) {
+@@ -271,7 +272,23 @@ namespace hesper {
+     parts.clear();
+   }
+ 
++  namespace {
++    /**
++     * @brief Percentage of the sent data left for the picture, by the rule Sunshine starts a stream with.
++     */
++    std::uint32_t picture_share() {
++      const int repair = config::stream.fec_percentage;
++      return repair > 0 && repair <= 80 ? static_cast<std::uint32_t>(100 - repair) : 100;
++    }
++  }  // namespace
++
++  std::uint32_t with_repair(std::uint32_t picture_kbps) {
++    return static_cast<std::uint32_t>(std::uint64_t {picture_kbps} * 100 / picture_share());
++  }
++
+   int session_link_t::encoder_kbps(std::uint32_t kbps, int frames) const {
++    // Rounded up, so that the highest bitrate comes back from with_repair() unchanged.
++    kbps = static_cast<std::uint32_t>((std::uint64_t {kbps} * picture_share() + 99) / 100);
+     if (frames <= 0 || frames >= fps) {
+       return static_cast<int>(kbps);
+     }
+diff --git a/src/hesper_link.h b/src/hesper_link.h
+index 67fe9f2..eb22a2b 100644
+--- a/src/hesper_link.h
++++ b/src/hesper_link.h
+@@ -167,6 +167,13 @@ namespace hesper {
+     bool fewer = false;  ///< True while sending fewer frames.
+   };
+ 
++  /**
++   * @brief What the connection carries when repair data is added to a picture bitrate.
++   * @param picture_kbps Bitrate of the encoder.
++   * @return Bitrate including repair data.
++   */
++  std::uint32_t with_repair(std::uint32_t picture_kbps);
++
+   /**
+    * @brief Counters and requests shared by the stream threads and the link thread.
+    */
+@@ -176,14 +183,15 @@ namespace hesper {
+     int height = 0;  ///< Stream height in pixels.
+     int fps = 0;  ///< Requested frames per second.
+     int codec = 0;  ///< Sunshine video format: 0 H.264, 1 HEVC, 2 AV1.
+-    std::uint32_t max_kbps = 0;  ///< Highest video bitrate the Client allows.
++    std::uint32_t max_kbps = 0;  ///< Highest video bitrate the Client allows, including repair data.
+ 
+     std::atomic<std::uint32_t> rtt_ms {0};  ///< Latest round-trip time; 0 until measured.
+     std::atomic<std::int64_t> heard_ms {0};  ///< When the Client last sent anything, on the steady clock; 0 until it did.
+     std::atomic<std::uint64_t> frames_sent {0};  ///< Video frames sent since the session started.
+     std::atomic<std::uint64_t> frames_lost {0};  ///< Video frames the Client could not rebuild.
+     std::atomic<std::uint64_t> bytes_sent {0};  ///< Video bytes sent, including repair data.
+-    std::atomic<std::uint32_t> active_kbps {0};  ///< Bitrate the encoder uses now.
++    std::atomic<std::uint64_t> picture_bytes {0};  ///< The part of them that came from the encoder.
++    std::atomic<std::uint32_t> active_kbps {0};  ///< Bitrate sent now, including repair data.
+     std::atomic<std::uint32_t> wanted_kbps {0};  ///< Bitrate asked for by the Host; 0 when none.
+     std::atomic<int> active_fps {0};  ///< Most frames per second sent now.
+     std::atomic<int> wanted_fps {0};  ///< Frame rate asked for by the Host; 0 when none.
+@@ -258,7 +266,8 @@ namespace hesper {
+      * @brief Bitrate to ask from an encoder that still counts on the full frame rate.
+      *
+      * Encoders share the bitrate between the frames they were promised. With fewer frames, each
+-     * one may be larger, and the connection still carries `kbps`.
++     * one may be larger, and the connection still carries `kbps`. Repair data travels too, so
++     * the encoder gets less.
+      *
+      * @param kbps Bitrate the connection should carry.
+      * @param frames Frames per second sent.
+diff --git a/src/stream.cpp b/src/stream.cpp
+index 2076184..58e2e78 100644
+--- a/src/stream.cpp
++++ b/src/stream.cpp
+@@ -1813,6 +1813,8 @@ namespace stream {
+         }
+       }
+ 
++      session->link->picture_bytes += payload.size();
++
+       video_short_frame_header_t frame_header = {};
+       frame_header.headerType = 0x01;  // Short header type
+       frame_header.frameType = packet->is_idr()                     ? 2 :
+@@ -2565,7 +2567,7 @@ namespace stream {
+ 
+       session->config = config;
+       const auto highest_kbps = config::video.max_bitrate > 0 ? std::min(config.monitor.bitrate, config::video.max_bitrate) : config.monitor.bitrate;
+-      session->link = hesper::open_session(config.monitor.width, config.monitor.height, config.monitor.framerate, config.monitor.videoFormat, static_cast<std::uint32_t>(std::max(highest_kbps, 0)));
++      session->link = hesper::open_session(config.monitor.width, config.monitor.height, config.monitor.framerate, config.monitor.videoFormat, hesper::with_repair(static_cast<std::uint32_t>(std::max(highest_kbps, 0))));
+       session->link->resizable = launch_session.resizable;
+       // Copied text only travels on an encrypted control stream
+       session->link->can_share_clipboard = launch_session.can_share_clipboard && config.controlProtocolType == 13;
+diff --git a/src/video.cpp b/src/video.cpp
+index c4140e3..81d8478 100644
+--- a/src/video.cpp
++++ b/src/video.cpp
+@@ -2802,7 +2802,7 @@ namespace video {
+       link->active_kbps = static_cast<std::uint32_t>(wanted);
+       link->active_fps = frames;
+     } else if (config.bitrate > 0) {
+-      link->active_kbps = static_cast<std::uint32_t>(config.bitrate);
++      link->active_kbps = hesper::with_repair(static_cast<std::uint32_t>(config.bitrate));
+     }
+ 
+     auto session = make_encode_session(disp.get(), encoder, config, disp->width, disp->height, std::move(encode_device));
+diff --git a/tests/unit/test_hesper_link.cpp b/tests/unit/test_hesper_link.cpp
+index a3513e2..a275fd6 100644
+--- a/tests/unit/test_hesper_link.cpp
++++ b/tests/unit/test_hesper_link.cpp
+@@ -13,6 +13,7 @@
+ 
+ // local includes
+ #include <nlohmann/json.hpp>
++#include <src/config.h>
+ #include <src/globals.h>
+ #include <src/hesper_link.h>
+ 
+@@ -111,10 +112,25 @@ TEST(HesperLinkTest, TakesAFrameRateWithTheBitrate) {
+   EXPECT_FALSE(command("-30"));
+   EXPECT_FALSE(command("\"30\""));
+   EXPECT_EQ(link->wanted_fps, 60);
+-  // Half the frames, each twice as large.
+-  EXPECT_EQ(link->encoder_kbps(3000, 30), 6000);
+-  EXPECT_EQ(link->encoder_kbps(3000, 60), 3000);
+-  EXPECT_EQ(link->encoder_kbps(3000, 0), 3000);
++  // A fifth is left for repair data. Half the frames, each twice as large.
++  EXPECT_EQ(link->encoder_kbps(3000, 30), 4800);
++  EXPECT_EQ(link->encoder_kbps(3000, 60), 2400);
++  EXPECT_EQ(link->encoder_kbps(3000, 0), 2400);
++}
++
++TEST(HesperLinkTest, LeavesRoomForRepairData) {
++  const auto before = config::stream.fec_percentage;
++  for (const int repair : {0, 1, 20, 33, 80, 200}) {
++    config::stream.fec_percentage = repair;
++    // The highest bitrate gives the encoder exactly what Sunshine gave it at the start.
++    for (const std::uint32_t kbps : {0u, 1u, 7u, 501u, 15703u, 150000u}) {
++      const auto link = hesper::open_session(1920, 1080, 60, 1, hesper::with_repair(kbps));
++      EXPECT_EQ(link->encoder_kbps(link->max_kbps, 60), static_cast<int>(kbps)) << repair;
++    }
++  }
++  config::stream.fec_percentage = 20;
++  EXPECT_EQ(hesper::with_repair(8000), 10000u);
++  config::stream.fec_percentage = before;
+ }
+ 
+ TEST(HesperLinkTest, SpacesOutFrames) {
+-- 
+2.56.1.windows.2
+

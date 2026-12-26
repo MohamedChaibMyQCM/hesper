@@ -512,6 +512,7 @@ fn totals(s: &Sample) -> Totals {
         frames_sent: s.frames_sent,
         frames_lost: s.frames_lost,
         bytes_sent: s.bytes_sent,
+        picture_bytes: s.picture_bytes,
     }
 }
 

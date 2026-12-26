@@ -13,6 +13,7 @@ pub struct Totals {
     pub frames_sent: u64,
     pub frames_lost: u64,
     pub bytes_sent: u64,
+    pub picture_bytes: u64,
 }
 
 /// Figures for about the last second.
@@ -21,10 +22,12 @@ pub struct Live {
     pub fps: f64,
     pub loss: f64,
     pub rtt_ms: u32,
-    /// What the encoder is allowed to use.
+    /// What may go out, including repair data.
     pub target_kbps: u32,
     /// What really went out, including repair data.
     pub sent_kbps: u32,
+    /// The part of it that is picture. 0 with an older engine.
+    pub picture_kbps: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -112,6 +115,7 @@ impl Meter {
             live.fps = sent as f64 * 1000.0 / ms as f64;
             live.loss = share(b.frames_lost.saturating_sub(a.frames_lost), sent);
             live.sent_kbps = (b.bytes_sent.saturating_sub(a.bytes_sent) * 8 / ms) as u32;
+            live.picture_kbps = (b.picture_bytes.saturating_sub(a.picture_bytes) * 8 / ms) as u32;
         }
         live
     }
@@ -285,6 +289,7 @@ mod tests {
             frames_sent: ms * 60 / 1000,
             frames_lost: lost,
             bytes_sent: ms * 1000, // 8,000 kbps
+            picture_bytes: ms * 800,
         }
     }
 
@@ -297,6 +302,7 @@ mod tests {
         let live = m.live();
         assert!((live.fps - 60.0).abs() < 1.0, "{live:?}");
         assert_eq!((live.loss, live.sent_kbps, live.rtt_ms), (0.0, 8000, 70));
+        assert_eq!(live.picture_kbps, 6400);
     }
 
     #[test]
@@ -330,6 +336,7 @@ mod tests {
             rtt_ms: 8,
             target_kbps: 20_000,
             sent_kbps: 20_000,
+            picture_kbps: 0,
         };
         assert_eq!(advise(&live, Path::Home, true, 20_000, None, None, false), vec![]);
     }
@@ -342,6 +349,7 @@ mod tests {
             rtt_ms: 200,
             target_kbps: 1_500,
             sent_kbps: 2_000,
+            picture_kbps: 0,
         };
         let a = advise(&live, Path::Relay, true, 20_000, None, None, false);
         assert_eq!(a.len(), 4);

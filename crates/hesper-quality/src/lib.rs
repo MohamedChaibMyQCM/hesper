@@ -51,7 +51,7 @@ impl Limits {
 }
 
 /// Small frames travel in padded packets with repair data, so this low target
-/// still sends about 1.2 Mbps at 30 frames a second.
+/// still sends about 1 Mbps at 30 frames a second.
 const MIN_KBPS: u32 = 500;
 /// For a connection where everything waits in a long queue.
 pub const JAMMED_KBPS: u32 = 100;

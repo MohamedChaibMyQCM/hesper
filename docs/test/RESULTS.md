@@ -668,3 +668,23 @@ While the connection was weak, the new rules tried more: 18% of pictures were mi
 * Sometimes the picture froze for about 4 seconds when a steady connection suddenly got much slower: 2 of 11 runs with the new rules, none of 14 with the old ones, but the replays above show no difference in the rules. Nothing arrives whole then, so nobody reports a loss, and Hesper braked too gently. If the delay does not fall after a first cut, the second one now goes to 40%, once, and only on steady routes. In a simulation the target fits again after 1.6 seconds. Three usual streams, a very weak and a jumpy one ran as before, but the freeze did not come up in them, so this is not proven in a real stream. A route that only gets longer now drops to about a quarter for a moment and is back after 9 seconds.
 * On the phone Hesper often sent more than its target: about 1.3 times at 1080p, almost 2 times at 540p. Partly explained: our live target goes to the encoder whole, and repair data comes on top (20%, at least 2 packets a picture) with padding. By calculation that gives about 1.3 times at 1.4 Mbps, not 2. The RTX encoder, tried alone through ffmpeg with one-picture buffers at 540p and 720p, stays between 0.86 and 1.14 times what it is told, so it does not explain the rest; the engine's own live changes were not part of that try. The next recording should count picture data and repair data apart.
 * The new rules on the real phone.
+
+## Sending no more than the target, 26 and 27 December 2026
+
+On the phone Hesper sent 1.3 to 2 times its target. **Found:** Sunshine keeps 20% free for repair data when a stream starts, but our live changes gave the encoder the whole target, and repair data came on top. The highest bitrate was not affected, so home streams stayed within the limit set in the app. Very small pictures also cost more than 20%: each one travels in whole packets, with at least 2 repair packets.
+
+**Changed** (engine patch 0018): the target now includes repair data. The highest bitrate still gives the encoder exactly what it had. The engine also reports picture data apart, for the next recording.
+
+Real streams from our engine on the Linux test PC, H.264 made by the processor, seconds 35 to 59 of the weak part. Old and new rules of the Host are the same; only the engine differs.
+
+| Weak part | Sent, as a share of the target: before | Now | Longest delay before | Now |
+| --- | --- | --- | --- | --- |
+| 1.5 Mbps, 2 runs each | 1.20, 1.18 | 0.97, 1.00 | 116, 174 ms | 167, 169 ms |
+| 0.8 Mbps with a 10 s queue, 2 runs each | 1.31, 1.32 | 1.07, 1.00 | 2,954, 2,956 ms | 338, 372 ms |
+| 1.5 Mbps, jumpy, 2 runs each | 1.18, 1.07 | 0.72, 1.11 | 438, 371 ms | 433, 425 ms |
+
+**Care with these numbers:** another program (Blender) used the whole processor during part of the runs, which lowered the frame rate of both versions. Pictures a second can't be compared there. In the one pair without it (1.5 Mbps, seconds 30 to 60) the new version showed 26.1 pictures a second instead of 20.0 and 704 instead of 633 kbps arrived. One pair proves little. On the 40 Mbps part both sent about 14.7 Mbps.
+
+1,074 engine tests pass on Windows and 30 link tests on Linux.
+
+**Not done:** it is not installed on the Legion, and not tried on a phone. The almost 2 times seen at 540p should become smaller, not disappear, because of the small packets.

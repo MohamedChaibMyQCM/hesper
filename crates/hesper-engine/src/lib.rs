@@ -111,6 +111,9 @@ pub struct Sample {
     pub frames_sent: u64,
     pub frames_lost: u64,
     pub bytes_sent: u64,
+    /// The part of `bytes_sent` that is picture. Missing in older engines.
+    #[serde(default)]
+    pub picture_bytes: u64,
     #[serde(default, deserialize_with = "lenient_address")]
     pub peer: Option<IpAddr>,
 }
