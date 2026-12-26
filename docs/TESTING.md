@@ -10,6 +10,8 @@ cargo test --workspace
 | Host decisions, several streams, limits, history | `apps/host/src/brain.rs` |
 | Page protection: key, address, bad settings | `apps/host/src/web.rs` |
 | Pairing answers, device names | `apps/host/src/devices.rs` |
+| Copied text: cut, joined, replaced, broken | `apps/host/src/clips.rs` |
+| The Windows clipboard and private marks | `crates/hesper-device/src/clipboard.rs`, in a hidden session with its own clipboard |
 | Messages, including broken ones | `crates/hesper-engine/src/lib.rs` |
 | Real encoders changing bitrate | Intel: `engine/tests/`. NVIDIA: `test_hesper_nvenc.cpp` in patch 0003. [Results](test/ENCODERS.md) |
 | The engine patch | `tests/unit/test_hesper_link.cpp` in the patch, run by the engine build |
@@ -87,3 +89,16 @@ In Git Bash, first run `export MSYS_NO_PATHCONV=1`, or it changes the Ubuntu pat
 4. Stream with `HesperClient.exe stream 127.0.0.1:42989 Desktop --720 --fps 30 --display-mode windowed`, wait more than 10 seconds, and cut the link as above.
 
 To pair with the real engine and Hesper's page, use `tests/pairing/run.py --serve` and port 41989.
+
+## Test copy and paste
+
+`tests/clipboard/station.py` starts a program in a hidden part of Windows with its own clipboard, so a test never reads or changes what you copied.
+
+**The Host with the Android app.** Start `tests/android/pc.sh` with `ENGINE` and `HESPER_LINK`, then `link_to_wsl`, then `python tests/clipboard/station.py run <full path of hesper-host.exe> --no-open`. Copy and look with `station.py set` and `station.py get`. On the phone, build `PhoneClipboard.java` against `android.jar`, turn it into `clip.jar` with `d8`, push it to `/data/local/tmp`, and run:
+
+```sh
+adb shell CLASSPATH=/data/local/tmp/clip.jar app_process / PhoneClipboard get        # answers in base64
+adb shell CLASSPATH=/data/local/tmp/clip.jar app_process / PhoneClipboard set <base64>
+```
+
+**The Windows app.** Run it with `station.py run`. In Ubuntu, run `tests/clipboard/engine.py <link>` in place of the Host, and type `on`, `off`, `text something` or `size 60000`.

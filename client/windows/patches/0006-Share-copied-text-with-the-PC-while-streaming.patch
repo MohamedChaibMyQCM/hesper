@@ -1,0 +1,462 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EOSIA Hesper <hesper@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 09:22:17 +0100
+Subject: [PATCH] Share copied text with the PC while streaming
+
+---
+ app/app.pro                           |   2 +
+ app/backend/nvhttp.cpp                |   2 +
+ app/backend/nvhttp.h                  |   1 +
+ app/gui/SettingsView.qml              |  16 +++
+ app/settings/streamingpreferences.cpp |   3 +
+ app/settings/streamingpreferences.h   |   3 +
+ app/streaming/session.cpp             |  14 +++
+ app/streaming/session.h               |   2 +
+ app/streaming/sharedclipboard.cpp     | 163 ++++++++++++++++++++++++++
+ app/streaming/sharedclipboard.h       |  40 +++++++
+ 10 files changed, 246 insertions(+)
+ create mode 100644 app/streaming/sharedclipboard.cpp
+ create mode 100644 app/streaming/sharedclipboard.h
+
+diff --git a/app/app.pro b/app/app.pro
+index c6ce220..e2b52a1 100644
+--- a/app/app.pro
++++ b/app/app.pro
+@@ -190,6 +190,7 @@ SOURCES += \
+     streaming/input/mouse.cpp \
+     streaming/input/reltouch.cpp \
+     streaming/session.cpp \
++    streaming/sharedclipboard.cpp \
+     streaming/audio/audio.cpp \
+     streaming/audio/renderers/sdlaud.cpp \
+     gui/computermodel.cpp \
+@@ -227,6 +228,7 @@ HEADERS += \
+     settings/streamingpreferences.h \
+     streaming/input/input.h \
+     streaming/session.h \
++    streaming/sharedclipboard.h \
+     streaming/audio/renderers/renderer.h \
+     streaming/audio/renderers/sdl.h \
+     gui/computermodel.h \
+diff --git a/app/backend/nvhttp.cpp b/app/backend/nvhttp.cpp
+index 2267fe3..bfe2979 100644
+--- a/app/backend/nvhttp.cpp
++++ b/app/backend/nvhttp.cpp
+@@ -205,6 +205,7 @@ NvHTTP::startApp(QString verb,
+                  bool localAudio,
+                  int gamepadMask,
+                  bool persistGameControllersOnDisconnect,
++                 bool shareClipboard,
+                  QString& rtspSessionUrl)
+ {
+     int riKeyId;
+@@ -236,6 +237,7 @@ NvHTTP::startApp(QString verb,
+                                    "&gcpersist="+QString::number(persistGameControllersOnDisconnect ? 1 : 0)+
+                                    // The Hesper engine may send a smaller picture on a weak connection
+                                    "&hesperResize=1"+
++                                   (shareClipboard ? "&hesperClipboard=1" : "")+
+                                    LiGetLaunchUrlQueryParameters(),
+                                    LAUNCH_TIMEOUT_MS);
+ 
+diff --git a/app/backend/nvhttp.h b/app/backend/nvhttp.h
+index ea70780..e22c186 100644
+--- a/app/backend/nvhttp.h
++++ b/app/backend/nvhttp.h
+@@ -170,6 +170,7 @@ public:
+              bool localAudio,
+              int gamepadMask,
+              bool persistGameControllersOnDisconnect,
++             bool shareClipboard,
+              QString& rtspSessionUrl);
+ 
+     QVector<NvApp>
+diff --git a/app/gui/SettingsView.qml b/app/gui/SettingsView.qml
+index 3ca8cb0..82da66e 100644
+--- a/app/gui/SettingsView.qml
++++ b/app/gui/SettingsView.qml
+@@ -990,6 +990,22 @@ Flickable {
+                     }
+                 }
+ 
++                CheckBox {
++                    id: shareClipboard
++                    width: parent.width
++                    text: qsTr("Share copied text with the PC while streaming")
++                    font.pointSize: 12
++                    checked: StreamingPreferences.shareClipboard
++                    onCheckedChanged: {
++                        StreamingPreferences.shareClipboard = checked
++                    }
++
++                    ToolTip.delay: 1000
++                    ToolTip.timeout: 5000
++                    ToolTip.visible: hovered
++                    ToolTip.text: qsTr("Copy on one computer and paste on the other. Works when the PC runs the Hesper Host.")
++                }
++
+                 CheckBox {
+                     id: quitAppAfter
+                     width: parent.width
+diff --git a/app/settings/streamingpreferences.cpp b/app/settings/streamingpreferences.cpp
+index 6d143af..4565f3b 100644
+--- a/app/settings/streamingpreferences.cpp
++++ b/app/settings/streamingpreferences.cpp
+@@ -30,6 +30,7 @@
+ #define SER_WINDOWMODE "windowmode"
+ #define SER_MDNS "mdns"
+ #define SER_QUITAPPAFTER "quitAppAfter"
++#define SER_SHARECLIPBOARD "shareClipboard"
+ #define SER_ABSMOUSEMODE "mouseacceleration"
+ #define SER_ABSTOUCHMODE "abstouchmode"
+ #define SER_STARTWINDOWED "startwindowed"
+@@ -135,6 +136,7 @@ void StreamingPreferences::reload()
+     multiController = settings.value(SER_MULTICONT, true).toBool();
+     enableMdns = settings.value(SER_MDNS, true).toBool();
+     quitAppAfter = settings.value(SER_QUITAPPAFTER, false).toBool();
++    shareClipboard = settings.value(SER_SHARECLIPBOARD, true).toBool();
+     absoluteMouseMode = settings.value(SER_ABSMOUSEMODE, false).toBool();
+     absoluteTouchMode = settings.value(SER_ABSTOUCHMODE, true).toBool();
+     framePacing = settings.value(SER_FRAMEPACING, false).toBool();
+@@ -335,6 +337,7 @@ void StreamingPreferences::save()
+     settings.setValue(SER_MULTICONT, multiController);
+     settings.setValue(SER_MDNS, enableMdns);
+     settings.setValue(SER_QUITAPPAFTER, quitAppAfter);
++    settings.setValue(SER_SHARECLIPBOARD, shareClipboard);
+     settings.setValue(SER_ABSMOUSEMODE, absoluteMouseMode);
+     settings.setValue(SER_ABSTOUCHMODE, absoluteTouchMode);
+     settings.setValue(SER_FRAMEPACING, framePacing);
+diff --git a/app/settings/streamingpreferences.h b/app/settings/streamingpreferences.h
+index ad611f6..20e903e 100644
+--- a/app/settings/streamingpreferences.h
++++ b/app/settings/streamingpreferences.h
+@@ -131,6 +131,7 @@ public:
+     Q_PROPERTY(bool multiController MEMBER multiController NOTIFY multiControllerChanged)
+     Q_PROPERTY(bool enableMdns MEMBER enableMdns NOTIFY enableMdnsChanged)
+     Q_PROPERTY(bool quitAppAfter MEMBER quitAppAfter NOTIFY quitAppAfterChanged)
++    Q_PROPERTY(bool shareClipboard MEMBER shareClipboard NOTIFY shareClipboardChanged)
+     Q_PROPERTY(bool absoluteMouseMode MEMBER absoluteMouseMode NOTIFY absoluteMouseModeChanged)
+     Q_PROPERTY(bool absoluteTouchMode MEMBER absoluteTouchMode NOTIFY absoluteTouchModeChanged)
+     Q_PROPERTY(bool framePacing MEMBER framePacing NOTIFY framePacingChanged)
+@@ -173,6 +174,7 @@ public:
+     bool multiController;
+     bool enableMdns;
+     bool quitAppAfter;
++    bool shareClipboard;
+     bool absoluteMouseMode;
+     bool absoluteTouchMode;
+     bool framePacing;
+@@ -213,6 +215,7 @@ signals:
+     void unsupportedFpsChanged();
+     void enableMdnsChanged();
+     void quitAppAfterChanged();
++    void shareClipboardChanged();
+     void absoluteMouseModeChanged();
+     void absoluteTouchModeChanged();
+     void audioConfigChanged();
+diff --git a/app/streaming/session.cpp b/app/streaming/session.cpp
+index 9586672..d349f08 100644
+--- a/app/streaming/session.cpp
++++ b/app/streaming/session.cpp
+@@ -28,6 +28,7 @@
+ #define SDL_CODE_GAMECONTROLLER_SET_MOTION_EVENT_STATE 103
+ #define SDL_CODE_GAMECONTROLLER_SET_CONTROLLER_LED 104
+ #define SDL_CODE_GAMECONTROLLER_SET_ADAPTIVE_TRIGGERS 105
++#define SDL_CODE_CLIPBOARD 106
+ 
+ #include <openssl/rand.h>
+ 
+@@ -1620,6 +1621,7 @@ bool Session::startConnectionAsync()
+                       m_Preferences->playAudioOnHost,
+                       m_InputHandler->getAttachedGamepadMask(),
+                       !m_Preferences->multiController,
++                      m_Preferences->shareClipboard,
+                       rtspSessionUrl);
+     } catch (const GfeHttpResponseException& e) {
+         emit displayLaunchError(tr("Host returned error: %1").arg(e.toQString()));
+@@ -1705,6 +1707,8 @@ bool Session::startConnectionAsync()
+                                                                          false);
+     }
+ 
++    SharedClipboard::listen(SDL_CODE_CLIPBOARD);
++
+     int err = LiStartConnection(&hostInfo, &m_StreamConfig, &k_ConnCallbacks,
+                                 &m_VideoCallbacks, &m_AudioCallbacks,
+                                 NULL, 0, NULL, 0);
+@@ -2006,6 +2010,7 @@ void Session::exec()
+         // issues that could cause indefinite timeouts, delayed joystick detection,
+         // and other problems.
+         if (!SDL_WaitEventTimeout(&event, 1000)) {
++            m_Clipboard.check();
+             presence.runCallbacks();
+             continue;
+         }
+@@ -2022,10 +2027,12 @@ void Session::exec()
+             // ARM core in the Steam Link, so we will wait 10 ms instead.
+             SDL_Delay(10);
+ #endif
++            m_Clipboard.check();
+             presence.runCallbacks();
+             continue;
+         }
+ #endif
++        m_Clipboard.check();
+         switch (event.type) {
+         case SDL_QUIT:
+             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+@@ -2067,11 +2074,18 @@ void Session::exec()
+                 m_InputHandler->setAdaptiveTriggers((uint16_t)(uintptr_t)event.user.data1,
+                                                     (DualSenseOutputReport *)event.user.data2);
+                 break;
++            case SDL_CODE_CLIPBOARD:
++                m_Clipboard.handleEvent(event.user.data1, event.user.data2);
++                break;
+             default:
+                 SDL_assert(false);
+             }
+             break;
+ 
++        case SDL_CLIPBOARDUPDATE:
++            m_Clipboard.clipboardChanged();
++            break;
++
+         case SDL_WINDOWEVENT:
+             // Early handling of some events
+             switch (event.window.event) {
+diff --git a/app/streaming/session.h b/app/streaming/session.h
+index 2502ca6..6f7d930 100644
+--- a/app/streaming/session.h
++++ b/app/streaming/session.h
+@@ -10,6 +10,7 @@
+ #include <opus_multistream.h>
+ #include "settings/streamingpreferences.h"
+ #include "input/input.h"
++#include "sharedclipboard.h"
+ #include "video/decoder.h"
+ #include "audio/renderers/renderer.h"
+ #include "video/overlaymanager.h"
+@@ -271,6 +272,7 @@ private:
+     QQuickWindow* m_QtWindow;
+     bool m_UnexpectedTermination;
+     SdlInputHandler* m_InputHandler;
++    SharedClipboard m_Clipboard;
+     int m_MouseEmulationRefCount;
+     int m_FlushingWindowEventsRef;
+     QStringList m_LaunchWarnings;
+diff --git a/app/streaming/sharedclipboard.cpp b/app/streaming/sharedclipboard.cpp
+new file mode 100644
+index 0000000..75f7c59
+--- /dev/null
++++ b/app/streaming/sharedclipboard.cpp
+@@ -0,0 +1,163 @@
++#include "sharedclipboard.h"
++
++#include <Limelight.h>
++#include "SDL_compat.h"
++
++#ifdef Q_OS_WIN32
++#define WIN32_LEAN_AND_MEAN
++#include <Windows.h>
++#endif
++
++int SharedClipboard::s_EventCode;
++QByteArray SharedClipboard::s_LastText;
++
++#ifdef Q_OS_WIN32
++// Password managers mark what must not be passed on
++static bool isPrivate()
++{
++    if (IsClipboardFormatAvailable(RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"))) {
++        return true;
++    }
++
++    for (const wchar_t* name : { L"CanUploadToCloudClipboard", L"CanIncludeInClipboardHistory" }) {
++        UINT format = RegisterClipboardFormatW(name);
++        if (!IsClipboardFormatAvailable(format)) {
++            continue;
++        }
++
++        // Without a clear yes, don't pass it on
++        bool allowed = false;
++        if (OpenClipboard(nullptr)) {
++            HANDLE data = GetClipboardData(format);
++            const DWORD* value = data != nullptr && GlobalSize(data) >= sizeof(DWORD) ?
++                        static_cast<const DWORD*>(GlobalLock(data)) : nullptr;
++            if (value != nullptr) {
++                allowed = *value != 0;
++                GlobalUnlock(data);
++            }
++            CloseClipboard();
++        }
++        if (!allowed) {
++            return true;
++        }
++    }
++
++    return false;
++}
++#else
++static bool isPrivate()
++{
++    return false;
++}
++#endif
++
++void SharedClipboard::listen(int eventCode)
++{
++    s_EventCode = eventCode;
++    LiSetClipboardCallback(callback);
++}
++
++void SharedClipboard::callback(const char* text, int length)
++{
++    SDL_Event event = {};
++    event.type = SDL_USEREVENT;
++    event.user.code = s_EventCode;
++    if (text != nullptr) {
++        event.user.data1 = new QByteArray(text, length);
++    }
++    else {
++        event.user.data2 = (void*)(uintptr_t)length;
++    }
++
++    if (SDL_PushEvent(&event) <= 0) {
++        delete static_cast<QByteArray*>(event.user.data1);
++    }
++}
++
++void SharedClipboard::handleEvent(void* data1, void* data2)
++{
++    if (data1 == nullptr) {
++        m_Shared = data2 != nullptr;
++        if (m_Shared && !m_WasShared) {
++            // What was copied just before the stream is often what it was started for.
++            // Switched on again later, only share what is copied from then on.
++            m_WasShared = true;
++            send();
++        }
++        return;
++    }
++
++    QByteArray* text = static_cast<QByteArray*>(data1);
++    if (m_Shared) {
++        if (SDL_SetClipboardText(text->constData()) == 0) {
++            // Remember it as the clipboard gives it back, so it isn't sent straight back
++            s_LastText = copiedText();
++        }
++        else {
++            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
++                        "Unable to set the clipboard: %s",
++                        SDL_GetError());
++        }
++    }
++    delete text;
++}
++
++void SharedClipboard::clipboardChanged()
++{
++#ifndef Q_OS_WIN32
++    if (m_Shared) {
++        send();
++    }
++#endif
++}
++
++void SharedClipboard::check()
++{
++#ifdef Q_OS_WIN32
++    DWORD version = GetClipboardSequenceNumber();
++    if (version == m_Version) {
++        return;
++    }
++
++    // Try a few times if another program is using the clipboard
++    if (!m_Shared || send() || ++m_Tries >= 20) {
++        m_Version = version;
++        m_Tries = 0;
++    }
++#endif
++}
++
++QByteArray SharedClipboard::copiedText()
++{
++    char* copied = SDL_GetClipboardText();
++    QByteArray text(copied);
++    SDL_free(copied);
++    return text.replace("\r\n", "\n");
++}
++
++bool SharedClipboard::send()
++{
++    if (!SDL_HasClipboardText() || isPrivate()) {
++        return true;
++    }
++
++    QByteArray text = copiedText();
++    if (text.isEmpty()) {
++        return false;
++    }
++    if (text == s_LastText) {
++        return true;
++    }
++
++    // Never log the text itself
++    if (LiSendClipboard(text.constData(), text.size()) == 0) {
++        s_LastText = text;
++        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "Shared a copied text");
++    }
++    else {
++        SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
++                    "The copied text was not shared: %d bytes",
++                    (int)text.size());
++    }
++    return true;
++}
+diff --git a/app/streaming/sharedclipboard.h b/app/streaming/sharedclipboard.h
+new file mode 100644
+index 0000000..2026741
+--- /dev/null
++++ b/app/streaming/sharedclipboard.h
+@@ -0,0 +1,40 @@
++#pragma once
++
++#include <QByteArray>
++
++// Shares copied text with the PC during a stream. The PC decides whether it wants to.
++//
++// Everything except the callback runs on the main thread.
++class SharedClipboard
++{
++public:
++    // Call before LiStartConnection(). Events arrive as SDL_USEREVENT with this code.
++    static void listen(int eventCode);
++
++    // Handle one of those events
++    void handleEvent(void* data1, void* data2);
++
++    // Something may have been copied on this computer, or by us
++    void clipboardChanged();
++
++    // Call often. SDL only looks at the Windows clipboard when the window gets the focus.
++    void check();
++
++private:
++    static void callback(const char* text, int length);
++
++    // False if another program was using the clipboard
++    bool send();
++
++    static QByteArray copiedText();
++
++    static int s_EventCode;
++
++    // Kept between streams: after a reconnection, old text must not replace something newer
++    static QByteArray s_LastText;
++
++    bool m_Shared = false;
++    bool m_WasShared = false;
++    unsigned long m_Version = 0;
++    int m_Tries = 0;
++};
+-- 
+2.56.1.windows.2
+

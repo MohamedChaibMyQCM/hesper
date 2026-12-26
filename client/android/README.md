@@ -10,6 +10,9 @@ The app is [Moonlight for Android](https://github.com/moonlight-stream/moonlight
 | 0004 | Reopens a broken stream by itself |
 | 0005 | Sends this device's name when pairing, so Hesper's page can show it |
 | 0006 | Follows a change of picture size while streaming, if the phone's decoders can |
+| 0007 | Shares copied text with the PC while streaming. A switch in the settings turns it off |
+
+`prepare.sh` also applies `client/common/clipboard.patch` to Moonlight's shared library.
 
 ## When the connection breaks
 
@@ -31,6 +34,7 @@ bash client/android/build.sh build/android release    # unsigned release
 
 ## Limits
 
+- Android only lets the app in front read the clipboard, and shows a short message when Hesper does. Text that is older than 10 minutes when the stream starts is not sent.
 - Other languages still have Moonlight's translations, with English for the sentences we changed. There is no Arabic yet.
 - Pairing from Hesper's page needs the Hesper engine on the PC. With plain Sunshine, use Sunshine's own page.
 - There is no signed release yet.

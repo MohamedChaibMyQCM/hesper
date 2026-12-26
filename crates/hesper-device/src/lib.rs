@@ -5,6 +5,8 @@ use serde::Serialize;
 
 mod awake;
 #[cfg(windows)]
+pub mod clipboard;
+#[cfg(windows)]
 mod windows_pc;
 
 pub use awake::Awake;

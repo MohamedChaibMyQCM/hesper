@@ -203,3 +203,25 @@ The same test PC and method as above, with the connection cut to 1.5 Mbps. By ou
 - **The Windows app made new decoders in an endless loop** when it used the graphics card, because it compared the first picture with its own test picture.
 
 **Limits of this test.** One or two runs each. Not the Windows engine streaming, not a real phone or a real mobile connection. Nobody listened to the lower sound. The return to full quality is slow, 20 to 26 seconds, because Hesper remembers the old limit. A cut from 40 to 1.5 Mbps still means about 5 seconds almost without pictures.
+
+## Copy and paste between devices, 26 December 2026, 09:30
+
+Text copied on one side can now be pasted on the other during a stream. Tested with our engine on the Linux test PC. The real Host ran on Windows, in a hidden session with its own clipboard.
+
+| Case | Android app with the Host | Windows app with a stand-in for the Host |
+| --- | --- | --- |
+| Both directions, with accents, Arabic, an emoji and several lines | Works | Works |
+| Longest text, 65,536 bytes | Identical. PC to phone took about 3.5 seconds, including our slow way of looking | Sent whole. Received 60,000 bytes |
+| One byte more | Not sent; the old text stays | Not sent |
+| Marked as private on the phone | Not sent | Not tested here. The Host has its own test for the same marks |
+| Sharing off | Nothing passes, either way | Nothing passes, either way |
+| On again | Only what is copied from then on | Only what is copied from then on |
+| On a connection of 1.5 Mbps | Both ways within 2 seconds, no frames lost at that moment | Not tested |
+
+**Three faults found by the tests. All are fixed.**
+
+- **Switching sharing on again sent what had been copied while it was off.** Now it doesn't.
+- **The Windows app noticed a new text only when its window got the focus.** It now looks at the Windows clipboard itself.
+- **On Hesper's page, a switch could jump back for a moment** after a change, when an older answer arrived late.
+
+**Limits of this test.** Not with the Windows engine streaming, not on a real phone, and not the Windows app together with the real Host. Pictures and files are not shared.

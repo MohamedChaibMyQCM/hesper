@@ -1,0 +1,249 @@
+Share copied text with the PC
+
+A Hesper extension of the control stream of moonlight-common-c. Both Clients use this library as a
+submodule at slightly different versions, so their prepare.sh applies this file to it.
+
+diff --git a/src/ControlStream.c b/src/ControlStream.c
+index 2b5182e..c30c688 100644
+--- a/src/ControlStream.c
++++ b/src/ControlStream.c
+@@ -116,6 +116,33 @@ static uint64_t firstFrameTimeMs;
+ 
+ static LINKED_BLOCKING_QUEUE referenceFrameControlQueue;
+ static LINKED_BLOCKING_QUEUE frameFecStatusQueue;
++
++// Shared clipboard (Hesper protocol extension)
++//
++// Byte 0 is the kind. A part continues with its transfer number, the length of the whole text
++// and the offset of this part, each 32 bits big-endian, and then the bytes themselves.
++#define HESPER_CLIPBOARD_PTYPE 0x5510
++#define CLIPBOARD_PART 1
++#define CLIPBOARD_ON 2
++#define CLIPBOARD_OFF 3
++#define CLIPBOARD_HEADER 13
++#define CLIPBOARD_PART_LENGTH 1000
++#define CLIPBOARD_PARTS_PER_PING 8
++
++typedef struct _QUEUED_CLIPBOARD_PART {
++    LINKED_BLOCKING_QUEUE_ENTRY entry;
++    short length;
++    char data[CLIPBOARD_HEADER + CLIPBOARD_PART_LENGTH];
++} QUEUED_CLIPBOARD_PART, *PQUEUED_CLIPBOARD_PART;
++
++static LINKED_BLOCKING_QUEUE clipboardQueue;
++static LiClipboardCallback clipboardCallback;
++static volatile bool clipboardShared;
++static uint32_t clipboardSentTransfer;
++static char* clipboardText;
++static uint32_t clipboardTransfer;
++static uint32_t clipboardTotal;
++static uint32_t clipboardReceived;
+ static LINKED_BLOCKING_QUEUE asyncCallbackQueue;
+ static PLT_EVENT idrFrameRequiredEvent;
+ 
+@@ -302,6 +329,7 @@ int initializeControlStream(void) {
+     stopping = false;
+     PltCreateEvent(&idrFrameRequiredEvent);
+     LbqInitializeLinkedBlockingQueue(&referenceFrameControlQueue, 20);
++    LbqInitializeLinkedBlockingQueue(&clipboardQueue, 3 * (LI_CLIPBOARD_MAX_LENGTH / CLIPBOARD_PART_LENGTH + 1));
+     LbqInitializeLinkedBlockingQueue(&frameFecStatusQueue, 8); // Limits number of frame status reports per periodic ping interval
+     LbqInitializeLinkedBlockingQueue(&asyncCallbackQueue, 30);
+     PltCreateMutex(&enetMutex);
+@@ -354,6 +382,9 @@ int initializeControlStream(void) {
+     usePeriodicPing = APP_VERSION_AT_LEAST(7, 1, 415);
+     encryptionCtx = PltCreateCryptoContext();
+     decryptionCtx = PltCreateCryptoContext();
++    clipboardShared = false;
++    clipboardSentTransfer = 0;
++    clipboardText = NULL;
+     hdrEnabled = false;
+     memset(&hdrMetadata, 0, sizeof(hdrMetadata));
+ 
+@@ -378,11 +409,102 @@ void destroyControlStream(void) {
+     PltCloseEvent(&idrFrameRequiredEvent);
+     freeBasicLbqList(LbqDestroyLinkedBlockingQueue(&referenceFrameControlQueue));
+     freeBasicLbqList(LbqDestroyLinkedBlockingQueue(&frameFecStatusQueue));
++    freeBasicLbqList(LbqDestroyLinkedBlockingQueue(&clipboardQueue));
++    clipboardShared = false;
++    free(clipboardText);
++    clipboardText = NULL;
+     freeBasicLbqList(LbqDestroyLinkedBlockingQueue(&asyncCallbackQueue));
+ 
+     PltDeleteMutex(&enetMutex);
+ }
+ 
++void LiSetClipboardCallback(LiClipboardCallback callback) {
++    clipboardCallback = callback;
++}
++
++int LiSendClipboard(const char* text, int length) {
++    int offset;
++
++    if (!clipboardShared || length <= 0 || length > LI_CLIPBOARD_MAX_LENGTH) {
++        return -1;
++    }
++
++    // Older text is out of date, and the host drops a transfer that stops halfway
++    freeBasicLbqList(LbqFlushQueueItems(&clipboardQueue));
++    clipboardSentTransfer++;
++
++    for (offset = 0; offset < length; offset += CLIPBOARD_PART_LENGTH) {
++        int partLength = length - offset < CLIPBOARD_PART_LENGTH ? length - offset : CLIPBOARD_PART_LENGTH;
++        BYTE_BUFFER bb;
++        PQUEUED_CLIPBOARD_PART part = malloc(sizeof(*part));
++
++        if (part == NULL) {
++            return -1;
++        }
++
++        BbInitializeWrappedBuffer(&bb, part->data, 0, sizeof(part->data), BYTE_ORDER_BIG);
++        BbPut8(&bb, CLIPBOARD_PART);
++        BbPut32(&bb, clipboardSentTransfer);
++        BbPut32(&bb, (uint32_t)length);
++        BbPut32(&bb, (uint32_t)offset);
++        BbPutBytes(&bb, (const uint8_t*)&text[offset], partLength);
++        part->length = (short)(CLIPBOARD_HEADER + partLength);
++
++        if (LbqOfferQueueItem(&clipboardQueue, part, &part->entry) != LBQ_SUCCESS) {
++            free(part);
++            return -1;
++        }
++    }
++
++    return 0;
++}
++
++// Called on the control receive thread only
++static void processClipboardMessage(char* data, int length) {
++    BYTE_BUFFER bb;
++    uint8_t kind;
++    uint32_t transfer, total, offset, partLength;
++
++    BbInitializeWrappedBuffer(&bb, data, 0, length, BYTE_ORDER_BIG);
++    if (clipboardCallback == NULL || !BbGet8(&bb, &kind)) {
++        return;
++    }
++
++    if (kind == CLIPBOARD_ON || kind == CLIPBOARD_OFF) {
++        clipboardShared = kind == CLIPBOARD_ON;
++        clipboardCallback(NULL, clipboardShared ? 1 : 0);
++        return;
++    }
++
++    if (kind != CLIPBOARD_PART || length <= CLIPBOARD_HEADER ||
++            !BbGet32(&bb, &transfer) || !BbGet32(&bb, &total) || !BbGet32(&bb, &offset)) {
++        return;
++    }
++    partLength = (uint32_t)(length - CLIPBOARD_HEADER);
++
++    if (offset == 0) {
++        free(clipboardText);
++        clipboardText = total > 0 && total <= LI_CLIPBOARD_MAX_LENGTH ? malloc(total) : NULL;
++        clipboardTransfer = transfer;
++        clipboardTotal = total;
++        clipboardReceived = 0;
++    }
++
++    // The channel is reliable and in order, so anything unexpected is a transfer that was given up
++    if (clipboardText == NULL || transfer != clipboardTransfer || total != clipboardTotal ||
++            offset != clipboardReceived || partLength > clipboardTotal - clipboardReceived) {
++        return;
++    }
++
++    memcpy(&clipboardText[offset], &data[CLIPBOARD_HEADER], partLength);
++    clipboardReceived += partLength;
++    if (clipboardReceived == clipboardTotal) {
++        clipboardCallback(clipboardText, (int)clipboardTotal);
++        free(clipboardText);
++        clipboardText = NULL;
++    }
++}
++
+ static void queueFrameInvalidationTuple(uint32_t startFrame, uint32_t endFrame) {
+     LC_ASSERT(startFrame <= endFrame);
+ 
+@@ -703,7 +825,7 @@ static bool sendMessageEnet(short ptype, short paylen, const void* payload, uint
+     if (encryptedControlStream) {
+         PNVCTL_ENCRYPTED_PACKET_HEADER encPacket;
+         PNVCTL_ENET_PACKET_HEADER_V2 packet;
+-        char tempBuffer[256];
++        char tempBuffer[1280];
+ 
+         enetPacket = enet_packet_create(NULL,
+                                         sizeof(*encPacket) + AES_GCM_TAG_LENGTH + sizeof(*packet) + paylen,
+@@ -1296,6 +1418,11 @@ static void controlReceiveThreadFunc(void* context) {
+             if (needsAsyncCallback(ctlHdr->type)) {
+                 queueAsyncCallback(ctlHdr, packetLength);
+             }
++            else if (ctlHdr->type == HESPER_CLIPBOARD_PTYPE) {
++                if (IS_SUNSHINE()) {
++                    processClipboardMessage((char*)&ctlHdr[1], packetLength - (int)sizeof(*ctlHdr));
++                }
++            }
+             else if (ctlHdr->type == packetTypes[IDX_TERMINATION]) {
+                 BYTE_BUFFER bb;
+ 
+@@ -1421,6 +1548,25 @@ static void lossStatsThreadFunc(void* context) {
+                 }
+             }
+ 
++            // Send a few parts of the clipboard at a time, so mouse and keyboard don't have to wait
++            for (int i = 0; i < CLIPBOARD_PARTS_PER_PING; i++) {
++                PQUEUED_CLIPBOARD_PART part;
++
++                if (LbqPollQueueElement(&clipboardQueue, (void**)&part) != LBQ_SUCCESS) {
++                    break;
++                }
++                if (!sendMessageAndForget(HESPER_CLIPBOARD_PTYPE,
++                                          part->length,
++                                          part->data,
++                                          CTRL_CHANNEL_GENERIC,
++                                          ENET_PACKET_FLAG_RELIABLE,
++                                          false)) {
++                    // The periodic message below reports a broken connection
++                    Limelog("Sending a part of the clipboard failed: %d\n", (int)LastSocketError());
++                }
++                free(part);
++            }
++
+             // Send the message (and don't expect a response)
+             //
+             // NB: We send this periodic message as reliable to ensure the RTT is recomputed
+@@ -1644,6 +1790,7 @@ int stopControlStream(void) {
+     stopping = true;
+     LbqSignalQueueShutdown(&referenceFrameControlQueue);
+     LbqSignalQueueShutdown(&frameFecStatusQueue);
++    LbqSignalQueueShutdown(&clipboardQueue);
+     LbqSignalQueueDrain(&asyncCallbackQueue);
+     PltSetEvent(&idrFrameRequiredEvent);
+ 
+diff --git a/src/Limelight.h b/src/Limelight.h
+index 22bee46..e72b3c9 100644
+--- a/src/Limelight.h
++++ b/src/Limelight.h
+@@ -1006,6 +1006,25 @@ typedef struct _SS_HDR_METADATA {
+ // function when HDR mode is active on the host. This is a Sunshine protocol extension.
+ bool LiGetHdrMetadata(PSS_HDR_METADATA metadata);
+ 
++// Shared clipboard, a Hesper extension. Text is UTF-8 with \n between lines.
++//
++// The host says when it shares its clipboard, so nothing is ever sent to a host that doesn't
++// know this message, or whose owner switched sharing off.
++#define LI_CLIPBOARD_MAX_LENGTH 65536
++
++// Called on an internal thread, so it must return quickly. A NULL text means that sharing was
++// switched: length is 1 for on and 0 for off. Otherwise the host copied this text. It has no
++// terminator and is only valid during the call.
++typedef void(*LiClipboardCallback)(const char* text, int length);
++
++// Set this before LiStartConnection().
++void LiSetClipboardCallback(LiClipboardCallback callback);
++
++// Sends text that was copied on this device, without waiting. Only call this between
++// connectionStarted() and LiStopConnection(). Returns 0 when it will be sent, and -1 when the
++// host doesn't share its clipboard or the text is empty or too long.
++int LiSendClipboard(const char* text, int length);
++
+ // This function requests an IDR frame from the host. Typically this is done using DR_NEED_IDR, but clients
+ // processing frames asynchronously may need to reset their decoder state even after returning DR_OK for
+ // the prior frame. Rather than wait for a new frame and return DR_NEED_IDR for that one, they can just

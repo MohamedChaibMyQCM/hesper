@@ -9,6 +9,9 @@ The app is [Moonlight for PC](https://github.com/moonlight-stream/moonlight-qt) 
 | 0003 | Hesper colours and wording, and sends this computer's name when pairing, so Hesper's page can show it |
 | 0004 | Reopens a broken stream by itself |
 | 0005 | Follows a change of picture size while streaming |
+| 0006 | Shares copied text with the PC while streaming. A switch in the settings turns it off |
+
+`prepare.sh` also applies `client/common/clipboard.patch` to Moonlight's shared library.
 
 This app is for the computer you hold. The PC you connect to runs the Hesper Host.
 

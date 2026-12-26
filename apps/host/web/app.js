@@ -215,7 +215,9 @@ function showPc(state) {
   }));
 }
 
-let editing = 0; // Don't overwrite a choice that is still being saved.
+// Don't overwrite a choice that is still being saved, or show an answer from before it.
+let editing = 0;
+let saves = 0;
 
 function showSettings(s) {
   if (editing) return;
@@ -223,6 +225,7 @@ function showSettings(s) {
   $('frames').checked = s.adapt_frames;
   $('frames').disabled = !s.adaptive;
   $('awake').checked = s.keep_awake;
+  $('clipboard').checked = s.share_clipboard;
   let option = [...$('limit').options].find(o => +o.value === s.limit_kbps);
   if (!option) {
     option = new Option(`${mbps(s.limit_kbps)} Mbps`, s.limit_kbps);
@@ -238,7 +241,7 @@ function explainLimit() {
   setText('limit-help', kbps ? `Uses up to about ${(kbps * 1.2 * 3600 / 8 / 1e6).toFixed(1)} GB an hour.` : 'Your device sets the highest quality. Choose a limit to save mobile data.');
 }
 
-function show(state) {
+function show(state, upToDate) {
   const stream = state.streams.at(-1);
   const [title, explain] = headline(state, stream);
   setText('headline', title);
@@ -256,17 +259,18 @@ function show(state) {
   }
   showAdvice([...(stream?.advice ?? []), ...state.advice]);
   showDevices(state.devices);
-  showSettings(state.settings);
+  if (upToDate) showSettings(state.settings);
   showSessions(state.sessions);
   showPc(state);
 }
 
 async function save(event) {
   editing++;
+  saves++;
   explainLimit();
-  const said = $(event.currentTarget.id === 'away' ? 'saved-away' : 'saved');
+  const said = $({ away: 'saved-away', copying: 'saved-copying' }[event.currentTarget.id] ?? 'saved');
   try {
-    await ask('/api/settings', 'PUT', { adaptive: $('adaptive').checked, adapt_frames: $('frames').checked, limit_kbps: +$('limit').value, keep_awake: $('awake').checked });
+    await ask('/api/settings', 'PUT', { adaptive: $('adaptive').checked, adapt_frames: $('frames').checked, limit_kbps: +$('limit').value, keep_awake: $('awake').checked, share_clipboard: $('clipboard').checked });
     said.className = '';
     said.textContent = 'Saved.';
   } catch (e) {
@@ -276,7 +280,7 @@ async function save(event) {
   editing--;
 }
 
-for (const id of ['settings', 'away']) {
+for (const id of ['settings', 'copying', 'away']) {
   $(id).addEventListener('change', save);
   $(id).addEventListener('submit', e => e.preventDefault());
 }
@@ -308,7 +312,9 @@ $('clear').addEventListener('click', async () => {
 
 async function look() {
   try {
-    show(await ask('/api/state'));
+    const before = saves;
+    const state = await ask('/api/state');
+    show(state, before === saves);
   } catch (e) {
     drawFlow(null);
     $('figures').hidden = true;

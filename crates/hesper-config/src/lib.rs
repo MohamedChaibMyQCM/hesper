@@ -22,6 +22,8 @@ pub struct Settings {
     pub limit_kbps: u32,
     /// No sleep while plugged in, so this PC can always be reached.
     pub keep_awake: bool,
+    /// Text copied on one side can be pasted on the other.
+    pub share_clipboard: bool,
 }
 
 impl Default for Settings {
@@ -31,6 +33,7 @@ impl Default for Settings {
             adapt_frames: true,
             limit_kbps: 0,
             keep_awake: true,
+            share_clipboard: true,
         }
     }
 }
@@ -157,6 +160,7 @@ mod tests {
             adapt_frames: false,
             limit_kbps: 8_000,
             keep_awake: false,
+            share_clipboard: false,
         };
         {
             let s = Store::open(&file).unwrap();

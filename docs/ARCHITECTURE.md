@@ -4,10 +4,10 @@
 flowchart LR
   subgraph PC["Your PC"]
     Page["Hesper page<br>127.0.0.1 only"] --- Host
-    Host["Hesper Host<br>decides and explains"] <-->|"figures, bitrate, pairing"| Engine["Engine<br>patched Sunshine"]
+    Host["Hesper Host<br>decides and explains"] <-->|"figures, bitrate, pairing, copied text"| Engine["Engine<br>patched Sunshine"]
     Host -->|asks| TS1["Tailscale"]
   end
-  Engine <-->|"video, sound, control"| Client["Hesper for Android or Windows<br>or Moonlight"]
+  Engine <-->|"video, sound, control, copied text"| Client["Hesper for Android or Windows<br>or Moonlight"]
 ```
 
 **The engine measures and obeys. The Host decides and explains.** If the Host stops, the stream goes on at its last bitrate. If the engine is plain Sunshine, streaming works, but quality doesn't adapt.
@@ -21,7 +21,7 @@ flowchart LR
 | `hesper-telemetry` | Live figures, session summary, advice in plain words | No |
 | `hesper-engine` | Messages to and from the engine | Opens the local pipe |
 | `hesper-network` | Finds the path: home, direct or relay | Runs `tailscale status` |
-| `hesper-device` | Graphics, screens, power, services | Reads Windows |
+| `hesper-device` | Graphics, screens, power, services, clipboard | Reads Windows, and writes only the clipboard |
 | `hesper-config` | Settings and history | One SQLite file |
 | `apps/host` | Joins everything, and serves the page | Yes |
 | `engine/` | Sunshine at a fixed version, plus our patches | Yes |

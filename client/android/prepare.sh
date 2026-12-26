@@ -13,5 +13,6 @@ git config user.email "build@localhost"
 git fetch -q --depth 1 https://github.com/moonlight-stream/moonlight-android.git "$commit"
 git checkout -q FETCH_HEAD
 git submodule update --init --recursive --depth 1
+git -C app/src/main/jni/moonlight-core/moonlight-common-c apply "$here/../common/clipboard.patch"
 git am -q "$here"/patches/*.patch
 git log --oneline -5

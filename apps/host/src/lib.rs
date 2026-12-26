@@ -1,6 +1,7 @@
 //! Hesper Host: the Hesper app on the computer at home.
 
 mod brain;
+mod clips;
 mod devices;
 mod report;
 #[cfg(windows)]
@@ -204,6 +205,12 @@ fn serve(open_page: bool, look: Look) -> Result<ExitCode, String> {
     let for_pc = shared.clone();
     std::thread::spawn(move || follow_pc(&for_pc));
 
+    #[cfg(windows)]
+    {
+        let for_clipboard = shared.clone();
+        std::thread::spawn(move || follow_clipboard(&for_clipboard));
+    }
+
     // The part after # stays in the browser; it is never sent anywhere.
     let address = format!("http://127.0.0.1:{PORT}/#{key}");
     println!("Hesper is running. Its page, for this PC only:\n{address}");
@@ -262,6 +269,56 @@ fn follow_engine(shared: &Shared) {
             }
         }
         std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// Pass on what is copied while a device shares the clipboard. What was copied
+/// before that stays on this PC.
+#[cfg(windows)]
+fn follow_clipboard(shared: &Shared) {
+    use hesper_device::clipboard;
+    let mut seen: Option<u32> = None;
+    let mut to_write: Option<String> = None;
+    let mut tries = 0;
+    loop {
+        std::thread::sleep(Duration::from_millis(200));
+        let sharing = !shared.brain().sharing().is_empty();
+        if !sharing {
+            seen = None;
+            to_write = None;
+            continue;
+        }
+        if let Some(text) = shared.brain().take_received() {
+            to_write = Some(text);
+            tries = 0;
+        }
+        // Another program may be using the clipboard: try again, but not forever.
+        let give_up = tries >= 10;
+        if let Some(text) = &to_write {
+            if clipboard::write(text).is_ok() || give_up {
+                to_write = None;
+                tries = 0;
+                seen = Some(clipboard::version());
+            } else {
+                tries += 1;
+            }
+            continue;
+        }
+        let version = clipboard::version();
+        if seen.is_none_or(|s| s == version) {
+            seen = Some(version);
+            continue;
+        }
+        match clipboard::read(clips::MAX) {
+            Ok(text) => {
+                if let Some(text) = text {
+                    shared.brain().copied(&text);
+                }
+                (seen, tries) = (Some(version), 0);
+            }
+            Err(_) if !give_up => tries += 1,
+            Err(_) => (seen, tries) = (Some(version), 0),
+        }
     }
 }
 

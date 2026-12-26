@@ -29,6 +29,11 @@ pub enum Message {
     },
     /// What came of a `Pair`, `Refuse` or `Forget`.
     Answer(Answer),
+    /// Part of a text that was copied on the device.
+    Clip {
+        id: u32,
+        part: String,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -67,6 +72,10 @@ pub struct Sample {
     pub now_width: Option<u32>,
     #[serde(default)]
     pub now_height: Option<u32>,
+    /// Whether the device was told that the clipboard is shared. Missing when
+    /// it can't share one.
+    #[serde(default)]
+    pub clipboard: Option<bool>,
     pub codec: u32,
     pub max_kbps: u32,
     pub kbps: u32,
@@ -96,6 +105,16 @@ pub enum Command {
         #[serde(skip_serializing_if = "Option::is_none")]
         height: Option<u32>,
     },
+    /// Start or stop sharing the clipboard with this stream.
+    Clipboard {
+        id: u32,
+        on: bool,
+    },
+    /// Part of a text that was copied on this PC.
+    Clip {
+        id: u32,
+        part: String,
+    },
     Pair {
         id: String,
         pin: String,
@@ -123,10 +142,11 @@ pub fn codec_name(codec: u32) -> &'static str {
 /// Reading and answering take turns on one thread on purpose: Windows runs
 /// operations on a simple pipe handle one at a time, so a waiting read would
 /// block a write. The engine speaks at least once a second.
-pub fn talk<L, F>(mut reader: L, mut writer: impl Write, mut on_message: F) -> io::Result<()>
+pub fn talk<L, F, C>(mut reader: L, mut writer: impl Write, mut on_message: F) -> io::Result<()>
 where
     L: BufRead,
-    F: FnMut(Message) -> Option<Command>,
+    F: FnMut(Message) -> C,
+    C: IntoIterator<Item = Command>,
 {
     let mut line = Vec::new();
     loop {
@@ -152,9 +172,12 @@ where
                 ));
             }
         }
-        if let Some(command) = on_message(message) {
-            let mut out = serde_json::to_vec(&command)?;
+        let mut out = Vec::new();
+        for command in on_message(message) {
+            serde_json::to_writer(&mut out, &command)?;
             out.push(b'\n');
+        }
+        if !out.is_empty() {
             writer.write_all(&out)?;
         }
     }

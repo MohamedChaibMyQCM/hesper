@@ -1,0 +1,522 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: EOSIA Hesper <hesper@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 09:22:18 +0100
+Subject: [PATCH] Share copied text with the PC while streaming
+
+---
+ .../com/eosia/hesper/SharedClipboard.java     | 149 ++++++++++++++++++
+ app/src/main/java/com/limelight/Game.java     |  22 +++
+ .../com/limelight/nvstream/NvConnection.java  |   5 +
+ .../nvstream/NvConnectionListener.java        |   3 +
+ .../nvstream/StreamConfiguration.java         |  10 ++
+ .../com/limelight/nvstream/http/NvHTTP.java   |   1 +
+ .../limelight/nvstream/jni/MoonBridge.java    |   9 ++
+ .../preferences/PreferenceConfiguration.java  |   4 +-
+ app/src/main/jni/moonlight-core/callbacks.c   |  28 ++++
+ app/src/main/jni/moonlight-core/simplejni.c   |  14 ++
+ app/src/main/res/values-fr/strings.xml        |   2 +
+ app/src/main/res/values/strings.xml           |   2 +
+ app/src/main/res/xml/preferences.xml          |   5 +
+ 13 files changed, 253 insertions(+), 1 deletion(-)
+ create mode 100644 app/src/main/java/com/eosia/hesper/SharedClipboard.java
+
+diff --git a/app/src/main/java/com/eosia/hesper/SharedClipboard.java b/app/src/main/java/com/eosia/hesper/SharedClipboard.java
+new file mode 100644
+index 0000000..10da6f9
+--- /dev/null
++++ b/app/src/main/java/com/eosia/hesper/SharedClipboard.java
+@@ -0,0 +1,149 @@
++package com.eosia.hesper;
++
++import android.content.ClipData;
++import android.content.ClipDescription;
++import android.content.ClipboardManager;
++import android.content.Context;
++import android.os.Build;
++
++import com.limelight.LimeLog;
++import com.limelight.nvstream.NvConnection;
++
++import java.nio.charset.StandardCharsets;
++
++/**
++ * Shares copied text with the PC during a stream. The PC decides whether it wants to.
++ * Use it on the main thread only.
++ */
++public class SharedClipboard implements ClipboardManager.OnPrimaryClipChangedListener {
++    private static final String SENSITIVE = "android.content.extra.IS_SENSITIVE";
++    // Text copied long before the stream is rarely what it was started for
++    private static final long RECENT_MS = 10 * 60 * 1000;
++
++    // Kept between streams: after a reconnection, old text must not replace something newer
++    private static String lastText;
++
++    private final ClipboardManager manager;
++    private final NvConnection connection;
++    private boolean shared;
++    private boolean focused;
++    private boolean changed = true;
++    private boolean closed;
++    private boolean wasShared;
++    // Copied while sharing was off
++    private long keepPrivate = -1;
++
++    public SharedClipboard(Context context, NvConnection connection) {
++        this.manager = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
++        this.connection = connection;
++        if (manager != null) {
++            manager.addPrimaryClipChangedListener(this);
++        }
++    }
++
++    public void close() {
++        shared = false;
++        closed = true;
++        if (manager != null) {
++            manager.removePrimaryClipChangedListener(this);
++        }
++    }
++
++    /** The PC starts or stops sharing. Nothing may be sent once the connection is closing. */
++    public void setShared(boolean shared) {
++        this.shared = shared && !closed;
++        if (this.shared && wasShared) {
++            // Switched on again during the stream: only share what is copied from now on
++            ClipDescription description = manager == null ? null : manager.getPrimaryClipDescription();
++            keepPrivate = description == null ? -1 : copiedAt(description);
++            changed = false;
++            return;
++        }
++        wasShared |= this.shared;
++        changed = true;
++        send();
++    }
++
++    /** Android only lets the app in front read the clipboard. */
++    public void setFocused(boolean focused) {
++        this.focused = focused;
++        // Android doesn't always tell about text that was copied in another app
++        if (focused) {
++            changed = true;
++        }
++        send();
++    }
++
++    /** Text was copied on the PC. */
++    public void received(byte[] text) {
++        if (!shared || manager == null) {
++            return;
++        }
++        // Remember it, so it isn't sent straight back
++        lastText = new String(text, StandardCharsets.UTF_8);
++        try {
++            manager.setPrimaryClip(ClipData.newPlainText("Hesper", lastText));
++        } catch (RuntimeException e) {
++            // Android refuses some texts, for example very long ones on old versions
++            LimeLog.warning("The copied text could not be used: " + e.getClass().getSimpleName());
++        }
++    }
++
++    @Override
++    public void onPrimaryClipChanged() {
++        if (shared) {
++            keepPrivate = -1;
++        }
++        changed = true;
++        send();
++    }
++
++    private void send() {
++        if (!shared || !focused || !changed || manager == null) {
++            return;
++        }
++        changed = false;
++
++        // Looking at the description is free. Reading the text shows a message on Android 12 and
++        // later, so only do that when it will be sent.
++        ClipDescription description = manager.getPrimaryClipDescription();
++        if (description == null || !isShareable(description) ||
++                (keepPrivate != -1 && copiedAt(description) == keepPrivate)) {
++            return;
++        }
++        ClipData clip = manager.getPrimaryClip();
++        if (clip == null || clip.getItemCount() == 0 || clip.getItemAt(0).getText() == null) {
++            return;
++        }
++        String text = clip.getItemAt(0).getText().toString().replace("\r\n", "\n");
++        if (text.isEmpty() || text.equals(lastText)) {
++            return;
++        }
++        if (connection.sendClipboard(text.getBytes(StandardCharsets.UTF_8))) {
++            lastText = text;
++        } else {
++            LimeLog.info("The copied text was not shared: " + text.length() + " characters");
++        }
++    }
++
++    /** 0 when this version of Android doesn't tell. */
++    private static long copiedAt(ClipDescription description) {
++        return Build.VERSION.SDK_INT < Build.VERSION_CODES.O ? 0 : description.getTimestamp();
++    }
++
++    private static boolean isShareable(ClipDescription description) {
++        if (!description.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) &&
++                !description.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)) {
++            return false;
++        }
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && description.getExtras() != null &&
++                description.getExtras().getBoolean(SENSITIVE, false)) {
++            return false;
++        }
++        if ("Hesper".contentEquals(description.getLabel() == null ? "" : description.getLabel())) {
++            return false; // It came from the PC
++        }
++        long copiedAt = copiedAt(description);
++        return copiedAt == 0 || System.currentTimeMillis() - copiedAt < RECENT_MS;
++    }
++}
+diff --git a/app/src/main/java/com/limelight/Game.java b/app/src/main/java/com/limelight/Game.java
+index 2a282ac..013715f 100644
+--- a/app/src/main/java/com/limelight/Game.java
++++ b/app/src/main/java/com/limelight/Game.java
+@@ -3,6 +3,7 @@ package com.limelight;
+ 
+ import com.eosia.hesper.FindPc;
+ import com.eosia.hesper.Reconnect;
++import com.eosia.hesper.SharedClipboard;
+ import com.limelight.binding.PlatformBinding;
+ import com.limelight.binding.audio.AndroidAudioRenderer;
+ import com.limelight.binding.input.ControllerHandler;
+@@ -120,6 +121,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+     private SharedPreferences tombstonePrefs;
+ 
+     private NvConnection conn;
++    private SharedClipboard clipboard;
+     private SpinnerDialog spinner;
+     private boolean displayedFailureDialog = false;
+     private boolean connecting = false;
+@@ -502,6 +504,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+                 .setColorRange(decoderRenderer.getPreferredColorRange())
+                 .setPersistGamepadsAfterDisconnect(!prefConfig.multiController)
+                 .setResizable(decoderRenderer.canResize())
++                .setShareClipboard(prefConfig.shareClipboard)
+                 .build();
+ 
+         // Initialize the connection
+@@ -509,6 +512,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+                 new ComputerDetails.AddressTuple(host, port),
+                 httpsPort, uniqueId, config,
+                 PlatformBinding.getCryptoProvider(this), serverCert);
++        clipboard = new SharedClipboard(this, conn);
+         controllerHandler = new ControllerHandler(this, conn, this, prefConfig);
+         keyboardTranslator = new KeyboardTranslator();
+ 
+@@ -772,6 +776,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+         // With Android native pointer capture, capture is lost when focus is lost,
+         // so it must be requested again when focus is regained.
+         inputCaptureProvider.onWindowFocusChanged(hasFocus);
++        if (clipboard != null) {
++            clipboard.setFocused(hasFocus);
++        }
+     }
+ 
+     private boolean isRefreshRateEqualMatch(float refreshRate) {
+@@ -1059,6 +1066,9 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+     protected void onDestroy() {
+         super.onDestroy();
+ 
++        if (clipboard != null) {
++            clipboard.close();
++        }
+         if (controllerHandler != null) {
+             controllerHandler.destroy();
+         }
+@@ -2324,6 +2334,7 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+             connecting = connected = false;
+             updatePipAutoEnter();
+ 
++            clipboard.close();
+             controllerHandler.stop();
+ 
+             // Update GameManager state to indicate we're no longer in game
+@@ -2587,6 +2598,17 @@ public class Game extends Activity implements SurfaceHolder.Callback,
+         controllerHandler.handleRumbleTriggers(controllerNumber, leftTrigger, rightTrigger);
+     }
+ 
++    @Override
++    public void clipboard(final byte[] text, final boolean shared) {
++        runOnUiThread(() -> {
++            if (text != null) {
++                clipboard.received(text);
++            } else {
++                clipboard.setShared(shared);
++            }
++        });
++    }
++
+     @Override
+     public void setHdrMode(boolean enabled, byte[] hdrMetadata) {
+         LimeLog.info("Display HDR mode: " + (enabled ? "enabled" : "disabled"));
+diff --git a/app/src/main/java/com/limelight/nvstream/NvConnection.java b/app/src/main/java/com/limelight/nvstream/NvConnection.java
+index f29563f..652df32 100644
+--- a/app/src/main/java/com/limelight/nvstream/NvConnection.java
++++ b/app/src/main/java/com/limelight/nvstream/NvConnection.java
+@@ -585,6 +585,11 @@ public class NvConnection {
+         }
+     }
+ 
++    // False if the PC doesn't share its clipboard, or the text is too long
++    public boolean sendClipboard(final byte[] text) {
++        return !isMonkey && MoonBridge.sendClipboard(text) == 0;
++    }
++
+     public static String findExternalAddressForMdns(String stunHostname, int stunPort) {
+         return MoonBridge.findExternalAddressIP4(stunHostname, stunPort);
+     }
+diff --git a/app/src/main/java/com/limelight/nvstream/NvConnectionListener.java b/app/src/main/java/com/limelight/nvstream/NvConnectionListener.java
+index a6109db..7d7bee5 100644
+--- a/app/src/main/java/com/limelight/nvstream/NvConnectionListener.java
++++ b/app/src/main/java/com/limelight/nvstream/NvConnectionListener.java
+@@ -17,6 +17,9 @@ public interface NvConnectionListener {
+ 
+     void setHdrMode(boolean enabled, byte[] hdrMetadata);
+ 
++    // Without a text, the PC starts or stops sharing its clipboard
++    void clipboard(byte[] text, boolean shared);
++
+     void setMotionEventState(short controllerNumber, byte motionType, short reportRateHz);
+ 
+     void setControllerLED(short controllerNumber, byte r, byte g, byte b);
+diff --git a/app/src/main/java/com/limelight/nvstream/StreamConfiguration.java b/app/src/main/java/com/limelight/nvstream/StreamConfiguration.java
+index d4e601b..2d24b2e 100644
+--- a/app/src/main/java/com/limelight/nvstream/StreamConfiguration.java
++++ b/app/src/main/java/com/limelight/nvstream/StreamConfiguration.java
+@@ -29,6 +29,7 @@ public class StreamConfiguration {
+     private int colorSpace;
+     private boolean persistGamepadsAfterDisconnect;
+     private boolean resizable;
++    private boolean shareClipboard;
+ 
+     public static class Builder {
+         private StreamConfiguration config = new StreamConfiguration();
+@@ -104,6 +105,11 @@ public class StreamConfiguration {
+             return this;
+         }
+ 
++        public StreamConfiguration.Builder setShareClipboard(boolean value) {
++            config.shareClipboard = value;
++            return this;
++        }
++
+         public StreamConfiguration.Builder setResizable(boolean value) {
+             config.resizable = value;
+             return this;
+@@ -216,6 +222,10 @@ public class StreamConfiguration {
+         return persistGamepadsAfterDisconnect;
+     }
+ 
++    public boolean getShareClipboard() {
++        return shareClipboard;
++    }
++
+     // True if the decoders can follow a change of picture size
+     public boolean getResizable() {
+         return resizable;
+diff --git a/app/src/main/java/com/limelight/nvstream/http/NvHTTP.java b/app/src/main/java/com/limelight/nvstream/http/NvHTTP.java
+index 74d874c..05000c5 100644
+--- a/app/src/main/java/com/limelight/nvstream/http/NvHTTP.java
++++ b/app/src/main/java/com/limelight/nvstream/http/NvHTTP.java
+@@ -792,6 +792,7 @@ public class NvHTTP {
+             "&gcpersist="+(context.streamConfig.getPersistGamepadsAfterDisconnect() ? 1 : 0) +
+             // The Hesper engine may send a smaller picture on a weak connection
+             (context.streamConfig.getResizable() ? "&hesperResize=1" : "") +
++            (context.streamConfig.getShareClipboard() ? "&hesperClipboard=1" : "") +
+             MoonBridge.getLaunchUrlQueryParameters());
+         if ((verb.equals("launch") && !getXmlString(xmlStr, "gamesession", true).equals("0") ||
+                 (verb.equals("resume") && !getXmlString(xmlStr, "resume", true).equals("0")))) {
+diff --git a/app/src/main/java/com/limelight/nvstream/jni/MoonBridge.java b/app/src/main/java/com/limelight/nvstream/jni/MoonBridge.java
+index 0dcafff..cf30845 100644
+--- a/app/src/main/java/com/limelight/nvstream/jni/MoonBridge.java
++++ b/app/src/main/java/com/limelight/nvstream/jni/MoonBridge.java
+@@ -310,6 +310,13 @@ public class MoonBridge {
+         }
+     }
+ 
++    public static void bridgeClClipboard(byte[] text, boolean shared) {
++        NvConnectionListener listener = connectionListener;
++        if (listener != null) {
++            listener.clipboard(text, shared);
++        }
++    }
++
+     public static void bridgeClRumbleTriggers(short controllerNumber, short leftTrigger, short rightTrigger) {
+         if (connectionListener != null) {
+             connectionListener.rumbleTriggers(controllerNumber, leftTrigger, rightTrigger);
+@@ -391,6 +398,8 @@ public class MoonBridge {
+ 
+     public static native void sendUtf8Text(String text);
+ 
++    public static native int sendClipboard(byte[] text);
++
+     public static native String getStageName(int stage);
+ 
+     public static native String findExternalAddressIP4(String stunHostName, int stunPort);
+diff --git a/app/src/main/java/com/limelight/preferences/PreferenceConfiguration.java b/app/src/main/java/com/limelight/preferences/PreferenceConfiguration.java
+index 8ed01e3..1d54618 100644
+--- a/app/src/main/java/com/limelight/preferences/PreferenceConfiguration.java
++++ b/app/src/main/java/com/limelight/preferences/PreferenceConfiguration.java
+@@ -33,6 +33,7 @@ public class PreferenceConfiguration {
+     private static final String STRETCH_PREF_STRING = "checkbox_stretch_video";
+     private static final String SOPS_PREF_STRING = "checkbox_enable_sops";
+     private static final String DISABLE_TOASTS_PREF_STRING = "checkbox_disable_warnings";
++    private static final String SHARE_CLIPBOARD_PREF_STRING = "checkbox_share_clipboard";
+     private static final String HOST_AUDIO_PREF_STRING = "checkbox_host_audio";
+     private static final String DEADZONE_PREF_STRING = "seekbar_deadzone";
+     private static final String OSC_OPACITY_PREF_STRING = "seekbar_osc_opacity";
+@@ -127,7 +128,7 @@ public class PreferenceConfiguration {
+     public FormatOption videoFormat;
+     public int deadzonePercentage;
+     public int oscOpacity;
+-    public boolean stretchVideo, enableSops, playHostAudio, disableWarnings;
++    public boolean stretchVideo, enableSops, playHostAudio, disableWarnings, shareClipboard;
+     public String language;
+     public boolean smallIconMode, multiController, usbDriver, flipFaceButtons;
+     public boolean onscreenController;
+@@ -571,6 +572,7 @@ public class PreferenceConfiguration {
+         config.language = prefs.getString(LANGUAGE_PREF_STRING, DEFAULT_LANGUAGE);
+ 
+         // Checkbox preferences
++        config.shareClipboard = prefs.getBoolean(SHARE_CLIPBOARD_PREF_STRING, true);
+         config.disableWarnings = prefs.getBoolean(DISABLE_TOASTS_PREF_STRING, DEFAULT_DISABLE_TOASTS);
+         config.enableSops = prefs.getBoolean(SOPS_PREF_STRING, DEFAULT_SOPS);
+         config.stretchVideo = prefs.getBoolean(STRETCH_PREF_STRING, DEFAULT_STRETCH);
+diff --git a/app/src/main/jni/moonlight-core/callbacks.c b/app/src/main/jni/moonlight-core/callbacks.c
+index b9be691..70556ae 100644
+--- a/app/src/main/jni/moonlight-core/callbacks.c
++++ b/app/src/main/jni/moonlight-core/callbacks.c
+@@ -35,6 +35,7 @@ static jmethodID BridgeClConnectionTerminatedMethod;
+ static jmethodID BridgeClRumbleMethod;
+ static jmethodID BridgeClConnectionStatusUpdateMethod;
+ static jmethodID BridgeClSetHdrModeMethod;
++static jmethodID BridgeClClipboardMethod;
+ static jmethodID BridgeClRumbleTriggersMethod;
+ static jmethodID BridgeClSetMotionEventStateMethod;
+ static jmethodID BridgeClSetControllerLEDMethod;
+@@ -99,6 +100,7 @@ Java_com_limelight_nvstream_jni_MoonBridge_init(JNIEnv *env, jclass clazz) {
+     BridgeClRumbleMethod = (*env)->GetStaticMethodID(env, clazz, "bridgeClRumble", "(SSS)V");
+     BridgeClConnectionStatusUpdateMethod = (*env)->GetStaticMethodID(env, clazz, "bridgeClConnectionStatusUpdate", "(I)V");
+     BridgeClSetHdrModeMethod = (*env)->GetStaticMethodID(env, clazz, "bridgeClSetHdrMode", "(Z[B)V");
++    BridgeClClipboardMethod = (*env)->GetStaticMethodID(env, clazz, "bridgeClClipboard", "([BZ)V");
+     BridgeClRumbleTriggersMethod = (*env)->GetStaticMethodID(env, clazz, "bridgeClRumbleTriggers", "(SSS)V");
+     BridgeClSetMotionEventStateMethod = (*env)->GetStaticMethodID(env, clazz, "bridgeClSetMotionEventState", "(SBS)V");
+     BridgeClSetControllerLEDMethod = (*env)->GetStaticMethodID(env, clazz, "bridgeClSetControllerLED", "(SBBB)V");
+@@ -355,6 +357,31 @@ void BridgeClSetHdrMode(bool enabled) {
+     }
+ }
+ 
++// Runs on the control thread. The Java side passes it on to the main thread.
++void BridgeClClipboard(const char* text, int length) {
++    JNIEnv* env = GetThreadEnv();
++    jbyteArray bytes = NULL;
++
++    if (text != NULL) {
++        bytes = (*env)->NewByteArray(env, length);
++        if (bytes == NULL) {
++            (*env)->ExceptionClear(env);
++            return;
++        }
++        (*env)->SetByteArrayRegion(env, bytes, 0, length, (const jbyte*)text);
++    }
++
++    (*env)->CallStaticVoidMethod(env, GlobalBridgeClass, BridgeClClipboardMethod, bytes, (jboolean)(text == NULL && length != 0));
++    if (bytes != NULL) {
++        // This thread never returns to Java, so nothing else frees it
++        (*env)->DeleteLocalRef(env, bytes);
++    }
++    if ((*env)->ExceptionCheck(env)) {
++        // We will crash here
++        (*JVM)->DetachCurrentThread(JVM);
++    }
++}
++
+ void BridgeClRumbleTriggers(unsigned short controllerNumber, unsigned short leftTrigger, unsigned short rightTrigger) {
+     JNIEnv* env = GetThreadEnv();
+ 
+@@ -499,6 +526,7 @@ Java_com_limelight_nvstream_jni_MoonBridge_startConnection(JNIEnv *env, jclass c
+         streamConfig.encryptionFlags = ENCFLG_ALL;
+     }
+ 
++    LiSetClipboardCallback(BridgeClClipboard);
+     int ret = LiStartConnection(&serverInfo,
+                                 &streamConfig,
+                                 &BridgeConnListenerCallbacks,
+diff --git a/app/src/main/jni/moonlight-core/simplejni.c b/app/src/main/jni/moonlight-core/simplejni.c
+index eef1c5e..51a1d79 100644
+--- a/app/src/main/jni/moonlight-core/simplejni.c
++++ b/app/src/main/jni/moonlight-core/simplejni.c
+@@ -119,6 +119,20 @@ Java_com_limelight_nvstream_jni_MoonBridge_sendUtf8Text(JNIEnv *env, jclass claz
+     (*env)->ReleaseStringUTFChars(env, text, utf8Text);
+ }
+ 
++JNIEXPORT jint JNICALL
++Java_com_limelight_nvstream_jni_MoonBridge_sendClipboard(JNIEnv *env, jclass clazz, jbyteArray text) {
++    jsize length = (*env)->GetArrayLength(env, text);
++    jbyte* bytes = (*env)->GetByteArrayElements(env, text, NULL);
++    int ret;
++
++    if (bytes == NULL) {
++        return -1;
++    }
++    ret = LiSendClipboard((const char*)bytes, length);
++    (*env)->ReleaseByteArrayElements(env, text, bytes, JNI_ABORT);
++    return ret;
++}
++
+ JNIEXPORT void JNICALL
+ Java_com_limelight_nvstream_jni_MoonBridge_stopConnection(JNIEnv *env, jclass clazz) {
+     LiStopConnection();
+diff --git a/app/src/main/res/values-fr/strings.xml b/app/src/main/res/values-fr/strings.xml
+index 7eba380..c1cccd5 100644
+--- a/app/src/main/res/values-fr/strings.xml
++++ b/app/src/main/res/values-fr/strings.xml
+@@ -111,6 +111,8 @@
+     <string name="title_seekbar_bitrate">Débit vidéo maximal</string>
+     <string name="summary_seekbar_bitrate">Hesper s\'adapte seul à votre connexion et ne dépasse jamais cette limite.</string>
+     <string name="title_checkbox_stretch_video">Étirer la vidéo en plein écran</string>
++    <string name="title_checkbox_share_clipboard">Partager le texte copié avec le PC</string>
++    <string name="summary_checkbox_share_clipboard">Copiez d\'un côté et collez de l\'autre pendant le stream</string>
+     <string name="title_checkbox_disable_warnings">Désactiver les messages d\'avertissement</string>
+     <string name="title_checkbox_enable_pip">Activer le mode observateur</string>
+     <string name="summary_checkbox_enable_pip">Permet de visualiser le stream (sans le contrôler) tout en utilisant une autre appli</string>
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 3faafd3..828f57d 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -228,6 +228,8 @@
+     <string name="summary_unlock_fps">Streaming at 90 or 120 FPS may reduce latency on high-end devices but can cause lag or instability on devices that can\'t support it</string>
+     <string name="title_checkbox_reduce_refresh_rate">Allow refresh rate reduction</string>
+     <string name="summary_checkbox_reduce_refresh_rate">Lower display refresh rates can save power at the expense of some additional video latency</string>
++    <string name="title_checkbox_share_clipboard">Share copied text with the PC</string>
++    <string name="summary_checkbox_share_clipboard">Copy on one side and paste on the other while streaming</string>
+     <string name="title_checkbox_disable_warnings">Disable warning messages</string>
+     <string name="summary_checkbox_disable_warnings">Disable on-screen connection warning messages while streaming</string>
+     <string name="title_disable_frame_drop">Never drop frames</string>
+diff --git a/app/src/main/res/xml/preferences.xml b/app/src/main/res/xml/preferences.xml
+index 5b09082..ba7d478 100644
+--- a/app/src/main/res/xml/preferences.xml
++++ b/app/src/main/res/xml/preferences.xml
+@@ -207,6 +207,11 @@
+     </PreferenceCategory>
+     <PreferenceCategory android:title="@string/category_ui_settings"
+         android:key="category_ui_settings">
++        <CheckBoxPreference
++            android:key="checkbox_share_clipboard"
++            android:title="@string/title_checkbox_share_clipboard"
++            android:summary="@string/summary_checkbox_share_clipboard"
++            android:defaultValue="true" />
+         <CheckBoxPreference
+             android:key="checkbox_enable_pip"
+             android:title="@string/title_checkbox_enable_pip"
+-- 
+2.56.1.windows.2
+

@@ -2,6 +2,7 @@
 //!
 //! No pipes, clocks or windows in here: messages go in, commands come out.
 
+use crate::clips::Clips;
 use crate::devices::Desk;
 use hesper_config::{Settings, Store};
 use hesper_engine::{codec_name, Command, Message, Sample};
@@ -20,6 +21,9 @@ const STILL_MS: u64 = 2_000;
 const WORTH_KEEPING_S: u64 = 5;
 /// One point a second, for the last two minutes.
 const HISTORY: usize = 120;
+/// Parts of a copied text sent with each round of the engine, so its figures
+/// stay on time.
+const CLIPS_A_ROUND: usize = 8;
 
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct Point {
@@ -71,6 +75,7 @@ pub struct Brain {
     network: Network,
     engine: Option<String>,
     devices: Desk,
+    clips: Clips,
 }
 
 impl Brain {
@@ -86,7 +91,25 @@ impl Brain {
             },
             engine: None,
             devices: Desk::default(),
+            clips: Clips::default(),
         }
+    }
+
+    /// The streams that share the clipboard now.
+    pub fn sharing(&self) -> Vec<u32> {
+        let told = |s: &&Stream| self.settings.share_clipboard && s.last.clipboard == Some(true);
+        self.streams.iter().filter(told).map(|s| s.last.id).collect()
+    }
+
+    /// The person at this PC copied a text.
+    pub fn copied(&mut self, text: &str) {
+        let sharing = self.sharing();
+        self.clips.copied(text, &sharing);
+    }
+
+    /// The last text copied on a device, once.
+    pub fn take_received(&mut self) -> Option<String> {
+        self.clips.take_received()
     }
 
     pub fn devices(&self) -> &Desk {
@@ -146,10 +169,25 @@ impl Brain {
     }
 
     /// Handle one message. `now` is in seconds since 1970.
-    pub fn on_message(&mut self, message: Message, now: u64) -> Option<Command> {
+    pub fn on_message(&mut self, message: Message, now: u64) -> Vec<Command> {
+        let stream = match &message {
+            Message::Sample(s) => Some((s.id, s.clipboard)),
+            _ => None,
+        };
         let bitrate = self.follow(message, now);
         // A bitrate that has to wait is simply worked out again.
-        self.devices.next_command().or(bitrate)
+        let mut commands: Vec<_> = self.devices.next_command().or(bitrate).into_iter().collect();
+        if let Some((id, clipboard)) = stream {
+            let on = self.settings.share_clipboard;
+            // Compared with what the device was told, so a lost command is sent again.
+            if clipboard.is_some_and(|told| told != on) {
+                commands.push(Command::Clipboard { id, on });
+            }
+            let sharing = self.sharing();
+            self.clips.keep(&sharing);
+            commands.extend(self.clips.next(CLIPS_A_ROUND));
+        }
+        commands
     }
 
     fn follow(&mut self, message: Message, now: u64) -> Option<Command> {
@@ -178,6 +216,12 @@ impl Brain {
                 self.devices.on_answer(answer);
                 None
             }
+            Message::Clip { id, part } => {
+                if self.sharing().contains(&id) {
+                    self.clips.on_part(id, &part);
+                }
+                None
+            }
             Message::Unknown => None,
         }
     }
@@ -185,6 +229,7 @@ impl Brain {
     pub fn engine_gone(&mut self) {
         self.engine = None;
         self.devices = Desk::default();
+        self.clips = Clips::default();
         self.end_silent(u64::MAX);
     }
 
@@ -443,7 +488,7 @@ mod tests {
             if f64::from(self.s.kbps) > self.room {
                 self.s.frames_lost += 4;
             }
-            let c = b.on_message(Message::Sample(self.s.clone()), 1_000);
+            let c = b.on_message(Message::Sample(self.s.clone()), 1_000).into_iter().next();
             if let Some(Command::Bitrate {
                 kbps,
                 fps,
@@ -648,6 +693,47 @@ mod tests {
         assert!(matches!(f.step(&mut b), Some(Command::Bitrate { .. })));
         b.engine_gone();
         assert!(b.devices().view(b.network())["waiting"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_clipboard_is_shared_only_when_both_sides_agree() {
+        let (mut b, mut f) = (brain(), Fake::new(1, 50_000.0));
+        b.copied("before");
+        let round = |b: &mut Brain, f: &Fake| b.on_message(Message::Sample(f.s.clone()), 0);
+        let is_clip = |c: &Command| matches!(c, Command::Clip { .. } | Command::Clipboard { .. });
+        assert!(!round(&mut b, &f).iter().any(is_clip)); // Plain Moonlight.
+
+        f.s.clipboard = Some(false);
+        let on = Command::Clipboard { id: 1, on: true };
+        assert!(round(&mut b, &f).contains(&on));
+        b.copied("too early");
+        f.s.clipboard = Some(true);
+        assert!(!round(&mut b, &f).iter().any(is_clip));
+        b.copied(&"now ".repeat(5_000));
+        let clips = round(&mut b, &f).iter().filter(|c| is_clip(c)).count();
+        assert_eq!(clips, CLIPS_A_ROUND);
+
+        let part = |id| Message::Clip {
+            id,
+            part: "000000010000000300000000e282ac".into(),
+        };
+        b.on_message(part(2), 0);
+        assert_eq!(b.take_received(), None);
+        b.on_message(part(1), 0);
+        assert_eq!(b.take_received().as_deref(), Some("€"));
+
+        b.set_settings(Settings {
+            share_clipboard: false,
+            ..Settings::default()
+        })
+        .unwrap();
+        b.on_message(part(1), 0);
+        assert_eq!(b.take_received(), None);
+        let off = Command::Clipboard { id: 1, on: false };
+        assert_eq!(
+            round(&mut b, &f).iter().filter(|c| is_clip(c)).collect::<Vec<_>>(),
+            [&off]
+        );
     }
 
     #[test]

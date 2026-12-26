@@ -15,6 +15,7 @@ git config user.email "build@localhost"
 git fetch -q --depth 1 https://github.com/moonlight-stream/moonlight-qt.git "$commit"
 git checkout -q FETCH_HEAD
 git submodule update --init --recursive --depth 1
+git -C moonlight-common-c/moonlight-common-c apply "$here/../common/clipboard.patch"
 bash "$here/rename.sh"
 git commit -qam "Say Hesper, not Moonlight, in every language"
 git am -q --keep-cr "$here"/patches/*.patch

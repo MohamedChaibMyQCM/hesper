@@ -1,0 +1,549 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hesper build <build@localhost>
+Date: Sat, 26 Dec 2026 09:22:17 +0100
+Subject: [PATCH] Hesper link: share copied text with the Client
+
+The Host decides, and an engine only passes parts of the text along. Copied text needs an encrypted
+control stream and a Client that asked for it, and on Windows only the Host of an administrator may
+share.
+---
+ src/hesper_link.cpp             | 180 +++++++++++++++++++++++++++++++-
+ src/hesper_link.h               |  48 +++++++++
+ src/nvhttp.cpp                  |   1 +
+ src/rtsp.h                      |   1 +
+ src/stream.cpp                  |  56 ++++++++++
+ tests/unit/test_hesper_link.cpp |  37 +++++++
+ 6 files changed, 318 insertions(+), 5 deletions(-)
+
+diff --git a/src/hesper_link.cpp b/src/hesper_link.cpp
+index 57081ef..b8837e6 100644
+--- a/src/hesper_link.cpp
++++ b/src/hesper_link.cpp
+@@ -43,6 +43,7 @@
+ #include "nvhttp.h"
+ #include "process.h"
+ #include "rtsp.h"
++#include "utility.h"
+ 
+ using namespace std::literals;
+ 
+@@ -56,6 +57,12 @@ namespace hesper {
+     constexpr int MIN_FPS = 10;  ///< Lowest frame rate the engine accepts.
+     constexpr std::size_t MAX_LINE = 4096;  ///< Longest command in bytes.
+ 
++    /// Transfer number, length and offset, then at most 1000 bytes. See ControlStream.c in moonlight-common-c.
++    constexpr std::size_t CLIP_HEADER = 12;
++    constexpr std::size_t MAX_CLIP_PART = CLIP_HEADER + 1000;
++    constexpr std::size_t MAX_CLIP_PARTS = 200;  ///< Three of the longest texts.
++    constexpr int CLIP_PARTS_PER_ROUND = 8;  ///< About 80 KB a second, so live figures stay on time.
++
+     constexpr std::size_t MAX_LIST = 12 * 1024;  ///< Longest device list in bytes; the Host refuses lines over 16 KB.
+     constexpr std::size_t MAX_NAME = 128;  ///< Longest device name passed on, in bytes.
+ 
+@@ -108,6 +115,70 @@ namespace hesper {
+       return found != message.end() && found->is_string() ? std::optional {found->get<std::string>()} : std::nullopt;
+     }
+ 
++    /**
++     * @brief Write bytes as hexadecimal digits, because a part can end inside a character.
++     */
++    std::string to_hex(const std::string &bytes) {
++      constexpr auto DIGITS = "0123456789abcdef"sv;
++      std::string hex;
++      hex.reserve(bytes.size() * 2);
++      for (const char byte : bytes) {
++        const auto value = static_cast<std::uint8_t>(byte);
++        hex += DIGITS[value >> 4];
++        hex += DIGITS[value & 0xF];
++      }
++      return hex;
++    }
++
++    /**
++     * @brief Read bytes from to_hex(), or nothing when a character is not a digit.
++     */
++    std::optional<std::string> from_hex(const std::string &hex) {
++      const auto digit = [](char c) {
++        return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
++      };
++      if (hex.size() % 2 != 0) {
++        return std::nullopt;
++      }
++      std::string bytes;
++      bytes.reserve(hex.size() / 2);
++      for (std::size_t i = 0; i < hex.size(); i += 2) {
++        const int high = digit(hex[i]);
++        const int low = digit(hex[i + 1]);
++        if (high < 0 || low < 0) {
++          return std::nullopt;
++        }
++        bytes += static_cast<char>((high << 4) | low);
++      }
++      return bytes;
++    }
++
++    /**
++     * @brief Take a few parts that a Client copied, as messages for the Host.
++     */
++    std::vector<std::string> clip_news(session_link_t &s) {
++      std::vector<std::string> lines;
++      while (lines.size() < CLIP_PARTS_PER_ROUND) {
++        const auto part = s.clip_from_client.pop();
++        if (!part) {
++          break;
++        }
++        lines.push_back(to_line({{"type", "clip"}, {"id", s.id}, {"part", to_hex(*part)}}));
++      }
++      return lines;
++    }
++
++    /**
++     * @brief Without a Host nobody shares a clipboard.
++     */
++    void stop_sharing() {
++      for (const auto &session : live_sessions()) {
++        session->clipboard_wanted = false;
++        session->clip_to_client.clear();
++        session->clip_from_client.clear();
++      }
++    }
++
+     /**
+      * @brief Describe a stream as it is now.
+      */
+@@ -136,6 +207,9 @@ namespace hesper {
+         message["now_width"] = picture_width(size);
+         message["now_height"] = picture_height(size);
+       }
++      if (s.can_share_clipboard) {
++        message["clipboard"] = s.clipboard_shared.load();
++      }
+       return message;
+     }
+ 
+@@ -155,6 +229,33 @@ namespace hesper {
+     }
+   }  // namespace
+ 
++  bool clip_queue_t::push(const std::string_view &part) {
++    if (part.size() <= CLIP_HEADER || part.size() > MAX_CLIP_PART) {
++      return false;
++    }
++    std::scoped_lock lock {mutex};
++    if (parts.size() >= MAX_CLIP_PARTS) {
++      return false;
++    }
++    parts.emplace_back(part);
++    return true;
++  }
++
++  std::optional<std::string> clip_queue_t::pop() {
++    std::scoped_lock lock {mutex};
++    if (parts.empty()) {
++      return std::nullopt;
++    }
++    auto part = std::move(parts.front());
++    parts.pop_front();
++    return part;
++  }
++
++  void clip_queue_t::clear() {
++    std::scoped_lock lock {mutex};
++    parts.clear();
++  }
++
+   int session_link_t::encoder_kbps(std::uint32_t kbps, int frames) const {
+     if (frames <= 0 || frames >= fps) {
+       return static_cast<int>(kbps);
+@@ -300,6 +401,35 @@ namespace hesper {
+     return false;
+   }
+ 
++  bool apply_clipboard_command(const std::string_view &line) {
++    const auto message = nlohmann::json::parse(line, nullptr, false);
++    if (!message.is_object()) {
++      return false;
++    }
++    const auto type = text(message, "type");
++    const auto id = message.find("id");
++    if (!type || (*type != "clipboard" && *type != "clip") || id == message.end() || !id->is_number_unsigned()) {
++      return false;
++    }
++    for (const auto &session : live_sessions()) {
++      if (session->id != id->get<std::uint64_t>() || !session->can_share_clipboard) {
++        continue;
++      }
++      if (*type == "clipboard") {
++        const auto on = message.find("on");
++        if (on == message.end() || !on->is_boolean()) {
++          return false;
++        }
++        session->clipboard_wanted = on->get<bool>();
++        return true;
++      }
++      const auto part = text(message, "part");
++      const auto bytes = part ? from_hex(*part) : std::nullopt;
++      return bytes && session->clipboard_wanted && session->clip_to_client.push(*bytes);
++    }
++    return false;
++  }
++
+   std::optional<device_command_t> read_device_command(const std::string_view &line) {
+     using enum device_command_t::kind_e;
+     const auto message = nlohmann::json::parse(line, nullptr, false);
+@@ -500,6 +630,18 @@ namespace hesper {
+         }
+       }
+ 
++      /**
++       * @brief Check whether this Host may use the shared clipboard. Call after reading from the pipe.
++       *
++       * A Client's copied text must not reach another person who is signed in to this PC.
++       */
++      bool may_share(HANDLE pipe) {
++        if (!administrator) {
++          administrator = host_is_administrator(pipe);
++        }
++        return *administrator;
++      }
++
+       /**
+        * @brief Collect what the Host has not been told yet.
+        */
+@@ -541,6 +683,7 @@ namespace hesper {
+       std::chrono::steady_clock::time_point next_look {};
+       device_command_t asked {};
+       std::future<bool> pairing;
++      std::optional<bool> administrator;  ///< Checked once: the same program stays connected.
+     };
+ 
+     bool read_commands(HANDLE pipe, HANDLE event, std::string &pending, device_desk_t &desk) {
+@@ -567,7 +710,7 @@ namespace hesper {
+         const auto line = std::string_view {pending}.substr(0, end);
+         if (const auto command = read_device_command(line)) {
+           desk.handle(pipe, *command);
+-        } else if (!apply_command(line)) {
++        } else if (!apply_command(line) && !(desk.may_share(pipe) && apply_clipboard_command(line))) {
+           BOOST_LOG(debug) << "Hesper link: ignored a command"sv;
+         }
+         pending.erase(0, end + 1);
+@@ -585,7 +728,23 @@ namespace hesper {
+       if (!send_line(pipe, event, to_line({{"v", PROTOCOL}, {"type", "hello"}, {"engine", PROJECT_VERSION}}))) {
+         return;
+       }
+-      while (!shutdown->peek() && read_commands(pipe, event, pending, desk)) {
++      const auto stopped = util::fail_guard([]() {
++        stop_sharing();
++      });
++      const auto read_all = [&]() {
++        // A copied text is many lines, so read more than one buffer
++        for (int i = 0; i < CLIP_PARTS_PER_ROUND; ++i) {
++          DWORD available = 0;
++          if (!read_commands(pipe, event, pending, desk)) {
++            return false;
++          }
++          if (!PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr) || available == 0) {
++            break;
++          }
++        }
++        return true;
++      };
++      while (!shutdown->peek() && read_all()) {
+         for (auto &line : desk.news()) {
+           if (!send_line(pipe, event, std::move(line))) {
+             return;
+@@ -597,6 +756,11 @@ namespace hesper {
+           if (!send_line(pipe, event, to_line(sample(*s, at)))) {
+             return;
+           }
++          for (auto &line : clip_news(*s)) {
++            if (!send_line(pipe, event, std::move(line))) {
++              return;
++            }
++          }
+         }
+         // One message a second also tells the Host that the engine is alive.
+         idle_rounds = live.empty() ? idle_rounds + 1 : 0;
+@@ -649,15 +813,19 @@ namespace hesper {
+       if (!say({{"v", PROTOCOL}, {"type", "hello"}, {"engine", PROJECT_VERSION}})) {
+         return;
+       }
++      const auto stopped = util::fail_guard([]() {
++        stop_sharing();
++      });
+       for (int round = 0; !shutdown->peek(); ++round) {
+-        std::array<char, MAX_LINE> chunk;
++        std::array<char, MAX_LINE * CLIP_PARTS_PER_ROUND> chunk;
+         const auto got = recv(host, chunk.data(), chunk.size(), MSG_DONTWAIT);
+         if (got == 0 || (got < 0 && errno != EAGAIN)) {
+           return;
+         }
+         pending.append(chunk.data(), static_cast<std::size_t>(std::max<ssize_t>(got, 0)));
+         for (auto end = pending.find('\n'); end != std::string::npos; end = pending.find('\n')) {
+-          if (!apply_command(std::string_view {pending}.substr(0, end))) {
++          const auto line = std::string_view {pending}.substr(0, end);
++          if (!apply_command(line) && !apply_clipboard_command(line)) {
+             BOOST_LOG(debug) << "Hesper link: ignored a command"sv;
+           }
+           pending.erase(0, end + 1);
+@@ -665,7 +833,9 @@ namespace hesper {
+         const auto live = live_sessions();
+         const auto at = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+         const bool told = std::ranges::all_of(live, [&](const auto &s) {
+-          return say(sample(*s, at));
++          return say(sample(*s, at)) && std::ranges::all_of(clip_news(*s), [&](const auto &line) {
++            return say(nlohmann::json::parse(line));
++          });
+         });
+         if (!told || pending.size() > MAX_LINE || (live.empty() && round % 10 == 0 && !say({{"type", "idle"}, {"at_ms", at}}))) {
+           return;
+diff --git a/src/hesper_link.h b/src/hesper_link.h
+index 70376c5..a35741b 100644
+--- a/src/hesper_link.h
++++ b/src/hesper_link.h
+@@ -12,6 +12,7 @@
+ #include <atomic>
+ #include <chrono>
+ #include <cstdint>
++#include <deque>
+ #include <memory>
+ #include <mutex>
+ #include <optional>
+@@ -19,6 +20,40 @@
+ #include <string_view>
+ 
+ namespace hesper {
++  /**
++   * @brief Parts of copied text on their way between the Client and the Host.
++   *
++   * A part is what follows the kind in a clipboard message: the transfer number, the length of the
++   * whole text and the offset, each 32 bits big-endian, then the bytes. Only the two ends look
++   * inside, and they drop a text with a missing part.
++   */
++  class clip_queue_t {
++  public:
++    /**
++     * @brief Add a part, unless its size is impossible or the queue is full.
++     *
++     * @param part Part of a text.
++     * @return True when it was added.
++     */
++    bool push(const std::string_view &part);
++
++    /**
++     * @brief Take the oldest part.
++     *
++     * @return The part, or nothing.
++     */
++    std::optional<std::string> pop();
++
++    /**
++     * @brief Forget everything.
++     */
++    void clear();
++
++  private:
++    std::mutex mutex;
++    std::deque<std::string> parts;
++  };
++
+   /**
+    * @brief Counters and requests shared by the stream threads and the link thread.
+    */
+@@ -41,6 +76,11 @@ namespace hesper {
+     std::atomic<bool> resizable {false};  ///< True while the Client and the encoder accept another picture size.
+     std::atomic<std::uint32_t> active_size {0};  ///< Picture size sent now, from pack_size().
+     std::atomic<std::uint32_t> wanted_size {0};  ///< Picture size asked for by the Host; 0 when none.
++    std::atomic<bool> can_share_clipboard {false};  ///< True when the Client knows clipboard messages and they are encrypted.
++    std::atomic<bool> clipboard_wanted {false};  ///< True while the Host shares its clipboard.
++    std::atomic<bool> clipboard_shared {false};  ///< What the Client was told last.
++    clip_queue_t clip_to_client;  ///< Copied on this PC.
++    clip_queue_t clip_from_client;  ///< Copied on the Client.
+     std::atomic<bool> adjustable {true};  ///< False once the encoder refused a change.
+ 
+     /**
+@@ -184,6 +224,14 @@ namespace hesper {
+    */
+   bool apply_command(const std::string_view &line);
+ 
++  /**
++   * @brief Apply one command about the shared clipboard. The Host must be allowed to give it.
++   *
++   * @param line One JSON object.
++   * @return True when the command was valid and matched a stream that can share.
++   */
++  bool apply_clipboard_command(const std::string_view &line);
++
+   /**
+    * @brief An answer from the person at this PC about a device.
+    */
+diff --git a/src/nvhttp.cpp b/src/nvhttp.cpp
+index 3e20a16..b98c1a9 100644
+--- a/src/nvhttp.cpp
++++ b/src/nvhttp.cpp
+@@ -523,6 +523,7 @@ namespace nvhttp {
+     launch_session->gcmap = (int) util::from_view(get_arg(args, "gcmap", "0"));
+     launch_session->enable_hdr = util::from_view(get_arg(args, "hdrMode", "0"));
+     launch_session->resizable = util::from_view(get_arg(args, "hesperResize", "0"));
++    launch_session->can_share_clipboard = util::from_view(get_arg(args, "hesperClipboard", "0"));
+ 
+     // Encrypted RTSP is enabled with client reported corever >= 1
+     auto corever = util::from_view(get_arg(args, "corever", "0"));
+diff --git a/src/rtsp.h b/src/rtsp.h
+index b2d3bbc..d0afe84 100644
+--- a/src/rtsp.h
++++ b/src/rtsp.h
+@@ -102,6 +102,7 @@ namespace rtsp_stream {
+     bool continuous_audio;  ///< Whether audio packets continue during silence.
+     bool enable_hdr;  ///< Whether HDR streaming is requested.
+     bool resizable = false;  ///< Whether the client shows a picture whose size changes during the stream.
++    bool can_share_clipboard = false;  ///< Whether the client knows clipboard messages.
+     bool enable_sops;  ///< Whether sequence output protection is requested.
+     std::string client_name;  ///< Friendly client name from initial pairing.
+ 
+diff --git a/src/stream.cpp b/src/stream.cpp
+index d55e40a..f17401b 100644
+--- a/src/stream.cpp
++++ b/src/stream.cpp
+@@ -56,6 +56,11 @@ constexpr int IDX_SET_PLAYER_LEDS = 16;  ///< Control-stream message index for s
+ 
+ /// Sent by Moonlight for frames with missing packets. In the other direction the same number means "set RGB LED".
+ constexpr std::uint16_t CLIENT_FRAME_FEC_STATUS = 0x5502;
++/// Clipboard messages of Hesper, in both directions. The first byte is the kind.
++constexpr std::uint16_t HESPER_CLIPBOARD = 0x5510;
++constexpr char CLIPBOARD_PART = 1;
++constexpr char CLIPBOARD_ON = 2;
++constexpr char CLIPBOARD_OFF = 3;
+ 
+ static const std::array<short, 17> packetTypes = {
+   0x0305,  // Start A
+@@ -1209,6 +1214,47 @@ namespace stream {
+     return 0;
+   }
+ 
++  /**
++   * @brief Send one clipboard message to a Hesper Client.
++   *
++   * @param session The session object.
++   * @param kind What the message says.
++   * @param body The rest of the message.
++   */
++  void send_clipboard_message(session_t *session, char kind, const std::string_view &body) {
++    std::string plaintext(sizeof(control_header_v2), '\0');
++    auto *header = reinterpret_cast<control_header_v2 *>(plaintext.data());
++    header->type = HESPER_CLIPBOARD;
++    header->payloadLength = static_cast<std::uint16_t>(1 + body.size());
++    plaintext += kind;
++    plaintext += body;
++
++    std::array<std::uint8_t, sizeof(control_encrypted_t) + crypto::cipher::round_to_pkcs7_padded(1100) + crypto::cipher::tag_size> encrypted_payload;
++    const auto payload = encode_control(session, plaintext, encrypted_payload);
++    if (session->broadcast_ref->control_server.send(payload, session->control.peer)) {
++      BOOST_LOG(warning) << "Couldn't send a clipboard message"sv;
++    }
++  }
++
++  /**
++   * @brief Tell the Client whether the clipboard is shared, and pass on what was copied here.
++   *
++   * @param session The session object. Its Client is connected.
++   */
++  void send_clipboard(session_t *session) {
++    auto &link = *session->link;
++    if (!link.can_share_clipboard) {
++      return;
++    }
++    if (const bool wanted = link.clipboard_wanted; wanted != link.clipboard_shared) {
++      send_clipboard_message(session, wanted ? CLIPBOARD_ON : CLIPBOARD_OFF, {});
++      link.clipboard_shared = wanted;
++    }
++    while (const auto part = link.clip_to_client.pop()) {
++      send_clipboard_message(session, CLIPBOARD_PART, *part);
++    }
++  }
++
+   /**
+    * @brief Run the broadcast control-channel worker thread.
+    *
+@@ -1268,6 +1314,12 @@ namespace stream {
+       session->link->note_fec_status(payload);
+     });
+ 
++    server->map(HESPER_CLIPBOARD, [](session_t *session, const std::string_view &payload) {
++      if (session->link->clipboard_shared && !payload.empty() && payload.front() == CLIPBOARD_PART) {
++        session->link->clip_from_client.push(payload.substr(1));
++      }
++    });
++
+     server->map(packetTypes[IDX_INPUT_DATA], [&](session_t *session, const std::string_view &payload) {
+       BOOST_LOG(debug) << "type [IDX_INPUT_DATA]"sv;
+ 
+@@ -1428,6 +1480,8 @@ namespace stream {
+ 
+               send_hdr_mode(session, std::move(hdr_info));
+             }
++
++            send_clipboard(session);
+           }
+ 
+           ++pos;
+@@ -2492,6 +2546,8 @@ namespace stream {
+       const auto highest_kbps = config::video.max_bitrate > 0 ? std::min(config.monitor.bitrate, config::video.max_bitrate) : config.monitor.bitrate;
+       session->link = hesper::open_session(config.monitor.width, config.monitor.height, config.monitor.framerate, config.monitor.videoFormat, static_cast<std::uint32_t>(std::max(highest_kbps, 0)));
+       session->link->resizable = launch_session.resizable;
++      // Copied text only travels on an encrypted control stream
++      session->link->can_share_clipboard = launch_session.can_share_clipboard && config.controlProtocolType == 13;
+ 
+       session->control.connect_data = launch_session.control_connect_data;
+       session->control.feedback_queue = mail->queue<platf::gamepad_feedback_msg_t>(mail::gamepad_feedback);
+diff --git a/tests/unit/test_hesper_link.cpp b/tests/unit/test_hesper_link.cpp
+index c4b210e..6346aab 100644
+--- a/tests/unit/test_hesper_link.cpp
++++ b/tests/unit/test_hesper_link.cpp
+@@ -182,6 +182,43 @@ TEST(HesperLinkTest, AcceptsOnlySensiblePictureSizes) {
+   EXPECT_EQ(link->wanted_size, hesper::pack_size(1280, 720));
+ }
+ 
++TEST(HesperLinkTest, SharesTheClipboardOnlyWithAClientThatCan) {
++  const auto link = hesper::open_session(1920, 1080, 60, 0, 10000);
++  const auto id = std::to_string(link->id);
++  const auto on = R"({"type":"clipboard","id":)" + id + R"(,"on":true})";
++  const auto part = R"({"type":"clip","id":)" + id + R"(,"part":")" + "000000010000000300000000" + "e282ac" + R"("})";
++
++  EXPECT_FALSE(hesper::apply_clipboard_command(on));  // The Client never said it can.
++  link->can_share_clipboard = true;
++  EXPECT_FALSE(hesper::apply_clipboard_command(part));  // Not shared yet.
++  EXPECT_TRUE(hesper::apply_clipboard_command(on));
++  EXPECT_TRUE(link->clipboard_wanted);
++  EXPECT_TRUE(hesper::apply_clipboard_command(part));
++  const auto got = link->clip_to_client.pop();
++  ASSERT_TRUE(got);
++  EXPECT_EQ(got->substr(12), "\xE2\x82\xAC");
++  EXPECT_FALSE(link->clip_to_client.pop());
++
++  for (const auto *bad : {"zz", "0", "", "000000010000000300000000"}) {
++    EXPECT_FALSE(hesper::apply_clipboard_command(R"({"type":"clip","id":)" + id + R"(,"part":")" + bad + R"("})")) << bad;
++  }
++  EXPECT_FALSE(hesper::apply_clipboard_command(R"({"type":"clipboard","id":)" + id + R"(,"on":1})"));
++  EXPECT_FALSE(hesper::apply_command(on));
++}
++
++TEST(HesperLinkTest, KeepsTheClipboardQueueSmall) {
++  hesper::clip_queue_t queue;
++  EXPECT_FALSE(queue.push(std::string(12, 'x')));  // Only a header.
++  EXPECT_FALSE(queue.push(std::string(1013, 'x')));
++  int added = 0;
++  while (added < 10000 && queue.push(std::string(1012, 'x'))) {
++    ++added;
++  }
++  EXPECT_EQ(added, 200);
++  queue.clear();
++  EXPECT_FALSE(queue.pop());
++}
++
+ TEST(HesperLinkTest, RejectsUnknownCommandsAndSessions) {
+   const auto link = hesper::open_session(1280, 720, 60, 0, 10000);
+   EXPECT_FALSE(hesper::apply_command(""));
+-- 
+2.56.1.windows.2
+

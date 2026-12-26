@@ -18,12 +18,15 @@ For each stream, about every 100 ms:
 | `kbps` | Bitrate the encoder uses now |
 | `now_fps` | Most frames a second sent now. Missing in older engines, and then the Host never sends `fps` |
 | `now_width`, `now_height` | Picture size sent now. Missing if this Client cannot follow a change of size, and then the Host never sends `width` and `height` |
+| `clipboard` | Whether the Client was told that the clipboard is shared. Missing if this Client cannot share one |
 | `adjustable` | `false` if this encoder refused a change |
 | `rtt_ms` | Round-trip time, 0 until measured |
 | `frames_sent`, `frames_lost`, `bytes_sent` | Totals since the stream started. Bytes include repair data |
 | `peer` | The Client's address, empty until known |
 
 Without a stream, once a second: `{"type":"idle","at_ms":1000}`.
+
+When text was copied on a device: `{"type":"clip","id":1,"part":"..."}`, at most 8 for each sample. See [The shared clipboard](#the-shared-clipboard).
 
 When a list of devices changes, and once at the start:
 
@@ -39,11 +42,13 @@ After `pair`, `refuse` or `forget`: `{"type":"answer","id":"...","ok":false,"why
 | `{"type":"bitrate","id":1,"kbps":8000}` | Use this bitrate. The engine keeps it between 500 and `max_kbps` |
 | `{"type":"bitrate","id":1,"kbps":3000,"fps":30}` | The same, and send at most this many frames a second. The engine keeps it between 10 and the agreed `fps`. Each frame may then be larger, so the connection still carries `kbps` |
 | `{"type":"bitrate","id":1,"kbps":900,"fps":30,"width":960,"height":540}` | The same, with a smaller picture. The engine accepts even sizes from a quarter of the agreed size up to the agreed size, and ignores others. It starts only the encoder again: the stream, the mouse and touch go on as before |
+| `{"type":"clipboard","id":1,"on":true}` | Share the clipboard with this stream, or stop. Off until the Host says so, and again when the Host leaves |
+| `{"type":"clip","id":1,"part":"..."}` | Part of a text that was copied on this PC. Ignored while sharing is off |
 | `{"type":"pair","id":"...","pin":"0412","name":"My phone"}` | Accept a waiting device. One at a time; the answer can take 10 seconds |
 | `{"type":"refuse","id":"..."}` | Turn a waiting device away |
 | `{"type":"forget","id":"..."}` | Remove a paired device and end its stream |
 
-The last three work only if the person running the Host is an administrator of this PC. The engine ignores anything it does not understand.
+The last five work only if the person running the Host is an administrator of this PC. The engine ignores anything it does not understand.
 
 ## Rules
 
@@ -61,10 +66,21 @@ A request for a completely fresh picture names no frame, so it counts as one, un
 
 A Client that can do it adds `hesperResize=1` when it starts or resumes a stream. The Hesper apps do; on Android, only if the phone's decoders support it. Plain Moonlight does not, so it always gets the agreed size, with bitrate and frame rate still adapting.
 
+## The shared clipboard
+
+Text only, UTF-8 with `\n` between lines, at most 65,536 bytes. The engine passes it along and never looks inside.
+
+- **Joining.** A Client that can share adds `hesperClipboard=1` when it starts or resumes a stream. It sends nothing until it is told that sharing is on, so plain Sunshine never receives a copied text. The engine also needs an encrypted control stream.
+- **Between engine and Client.** Control message `0x5510`, in both directions. The first byte is the kind: 1 a part of a text, 2 sharing is on, 3 sharing is off.
+- **A part** is the number of the transfer, the length of the whole text and the offset of this part, each 32 bits big-endian, and then 1 to 1,000 bytes. On the engine link it is written as lowercase hexadecimal, because a part can end inside a character.
+- **A newer text replaces an older one.** Its parts start again at offset 0, and the receiver drops what it had.
+- **Who sends first.** When a stream starts, the Client sends what was copied last on it. The PC only sends what is copied from then on. When sharing is switched on again during a stream, nothing copied before is sent.
+- **Private text stays.** Neither side sends what a password manager marks as private.
+
 ## Sound
 
 High quality stereo sound takes about 0.9 Mbps with its repair data, which is most of a very weak connection. The engine lowers it by itself: to 96 kbps when the video gets less than 4 Mbps, and to 48 kbps below 1.5 Mbps. It returns when there is clearly room. The Host is not involved.
 
 ## On Linux, for tests
 
-The Hesper engine is for Windows. On Linux the link stays off unless `HESPER_LINK` names a path. Then the engine opens a Unix socket there that only its own user can use, reports streams, and accepts `bitrate`. It has no lists of devices.
+The Hesper engine is for Windows. On Linux the link stays off unless `HESPER_LINK` names a path. Then the engine opens a Unix socket there that only its own user can use, reports streams, and accepts `bitrate` and the clipboard messages. It has no lists of devices.
