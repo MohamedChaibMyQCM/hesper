@@ -690,6 +690,10 @@ The very first press after connecting makes the controller appear on the PC, so 
 
 **Found on the way:** cards on the home screen could change places just as a finger came down, and the tap hit another PC. Taps are now ignored for 0.7 seconds after that.
 
+**Windows app.** Built from a fresh copy with all 8 patches. Looked at in the real program, dark: the first page, adding a PC, settings, licences, and changing to Arabic while it runs. Everything else was looked at with made-up PCs and apps in the same pages: 480x420 to 4K, light and dark, three languages, not every combination. **No PC was paired and no stream was opened with it.**
+
+**Hesper's page.** All 17 pictures pass. A real Host serves it too, with a warning about the missing engine, as it had none.
+
 **The installer window:** all 21 cases pass, with a pretend installation.
 
 **Not tried:** a real controller, rumble in a hand, a controller on a cable, battery level, and a stream with the new app to Windows. [The steps for a real controller](CONTROLLER.md).

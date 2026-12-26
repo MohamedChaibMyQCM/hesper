@@ -11,6 +11,7 @@ The app is [Moonlight for PC](https://github.com/moonlight-stream/moonlight-qt) 
 | 0005 | Follows a change of picture size while streaming |
 | 0006 | Shares copied text with the PC while streaming. A switch in the settings turns it off |
 | 0007 | Speaks Arabic, with the pages mirrored. Accepts an address typed with Arabic digits |
+| 0008 | The look it shares with the Android app and Hesper's page ([direction](../../docs/design/direction.html)), light and dark. Works with a controller or the keyboard alone. Other programs are named only under Settings, Licences |
 
 `prepare.sh` also applies `client/common/clipboard.patch` to Moonlight's shared library.
 
@@ -43,4 +44,4 @@ Unpack the zip and double-click `Install Hesper.cmd`. It installs for your own a
 - English, French and Arabic are complete. Other languages show English for the sentences we changed. An AI wrote the Arabic; a native reader should check it.
 - There is no signature, so Windows warns when you open the app from the internet. The installer speaks English, French and Arabic; details of a rare error stay in English.
 - The app does not update itself. Install the newer version over it.
-- The "Help" button in error messages opens Moonlight's help page in your browser.
+- Many of the older messages during a stream are still technical.
