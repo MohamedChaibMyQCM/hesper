@@ -665,6 +665,6 @@ While the connection was weak, the new rules tried more: 18% of pictures were mi
 **Steady connections are untouched.** Twelve recorded streams, with and without their loss reports, give exactly the same decisions with the old and the new rules.
 
 **Still open**
-* Sometimes the picture freezes for about 4 seconds when a steady connection suddenly gets much slower: 2 of 11 runs with the new rules, none of 14 with the old ones, but the replays above show no difference in the rules. Nothing arrives then, so nobody reports a loss, and Hesper brakes too gently.
+* Sometimes the picture froze for about 4 seconds when a steady connection suddenly got much slower: 2 of 11 runs with the new rules, none of 14 with the old ones, but the replays above show no difference in the rules. Nothing arrives whole then, so nobody reports a loss, and Hesper braked too gently. If the delay does not fall after a first cut, the second one now goes to 40%, once, and only on steady routes. In a simulation the target fits again after 1.6 seconds. Three usual streams, a very weak and a jumpy one ran as before, but the freeze did not come up in them, so this is not proven in a real stream. A route that only gets longer now drops to about a quarter for a moment and is back after 9 seconds.
 * On the phone Hesper often sent up to twice its target. The Linux test does not show this. Cause unknown.
 * The new rules on the real phone.

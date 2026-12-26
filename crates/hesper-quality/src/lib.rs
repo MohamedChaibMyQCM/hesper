@@ -98,6 +98,9 @@ const USELESS_CUTS: u32 = 3;
 /// A cut needs time to empty the queue, so it is judged by whether the delay
 /// falls. This long without falling means that it did not help.
 const STILL_HIGH_MS: u64 = 1_000;
+/// Then one deep cut: if nothing arrives whole any more, nobody reports a loss,
+/// and small steps would leave the picture frozen for seconds.
+const STILL_HIGH_CUT: f64 = 0.4;
 /// Mobile networks answer now early, now late. A full connection makes every
 /// reply late, so there the quickest of the last few replies tells the truth.
 const JUMPY_LOOK: usize = 3;
@@ -518,6 +521,8 @@ impl Controller {
         let most = if losing && heavy && self.deep_cuts < MOST_DEEP_CUTS {
             self.deep_cuts += 1;
             FLOOD_CUT
+        } else if !losing && matches!(self.waiting, Some((_, at, 1)) if at == s.at_ms) && !self.is_jumpy() {
+            STILL_HIGH_CUT
         } else {
             CUT
         };
@@ -784,6 +789,50 @@ mod tests {
             c.on_sample(sample(i * 100, 95, 0, u64::from(c.target_kbps())));
         }
         assert!(c.target_kbps() < 15_000, "no reaction after a second");
+    }
+
+    /// The connection drops from 40 to 5 Mbps and keeps only a short queue. No
+    /// picture arrives whole, so nobody reports a loss: only the delay tells.
+    #[test]
+    fn a_collapse_without_loss_reports_ends_quickly() {
+        let mut c = Controller::new(Limits::for_session(15_000));
+        let mut fits_after = None;
+        for i in 1..=300u64 {
+            let kbps = c.target_kbps();
+            let full = i > 200 && kbps > 5_000;
+            if i > 200 && !full && fits_after.is_none() {
+                fits_after = Some((i - 200) * 100);
+            }
+            let rtt = if full {
+                90 + (i / 5 % 3) as u32
+            } else {
+                58 + (i / 5 % 3) as u32 * 3
+            };
+            c.on_sample(sample(i * 100, rtt, 0, u64::from(kbps)));
+        }
+        let after = fits_after.expect("never fits");
+        println!("fits after {after} ms");
+        assert!(after <= 2_000, "fits after {after} ms");
+    }
+
+    /// The route only got longer, and what we send still fits. That must not
+    /// cost much, and must not last.
+    #[test]
+    fn a_longer_route_costs_little() {
+        let mut c = Controller::new(Limits::for_session(15_000));
+        let (mut lowest, mut back) = (15_000, 0);
+        for i in 1..=600u64 {
+            let rtt = if i > 200 { 95 } else { 58 } + (i / 5 % 3) as u32 * 3;
+            c.on_sample(sample(i * 100, rtt, 0, u64::from(c.target_kbps())));
+            if i > 200 {
+                lowest = lowest.min(c.target_kbps());
+                if c.target_kbps() < 14_000 {
+                    back = (i - 200) * 100;
+                }
+            }
+        }
+        println!("longer route: lowest {lowest} kbps, back after {back} ms");
+        assert!(lowest >= 1_500 && back <= 20_000, "{lowest} kbps, {back} ms");
     }
 
     #[test]
