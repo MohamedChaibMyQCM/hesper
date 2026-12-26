@@ -101,6 +101,10 @@ fn answer(request: &mut Request, port: u16, key: &str, shared: &Arc<Shared>) -> 
             Some(AboutUpdate::Back) => done(crate::updates::go_back(shared)),
             None => problem(400, "That request could not be read."),
         },
+        ("POST", "/api/screen") => match read_json::<AboutScreen>(request) {
+            Some(about) => done(shared.brain().choose_screen(&about.name)),
+            None => problem(400, "That request could not be read."),
+        },
         #[cfg(windows)]
         ("POST", "/api/power") => match read_json::<AboutPower>(request) {
             Some(about) => done(crate::power::set_before_sign_in(shared, about.before_sign_in)),
@@ -143,6 +147,11 @@ enum AboutUpdate {
     Look,
     Install,
     Back,
+}
+
+#[derive(Deserialize)]
+struct AboutScreen {
+    name: String,
 }
 
 #[cfg(windows)]

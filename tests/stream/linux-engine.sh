@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run a Hesper engine in WSL with a virtual screen and a busy picture. Used by run.py --wsl.
 # The engine lives on its own private network, so the kernel can slow it down.
-# Usage: linux-engine.sh <engine program> <config file> <socket> <base port>
+# Usage: linux-engine.sh <engine program> <config file> <socket> <base port> [two]
+# "two" adds a second, plain green screen of 1280 x 720 (needs xserver-xorg-video-dummy).
 #        linux-engine.sh room <kbps>
 if [ "$1" = room ]; then
   # What does not fit is dropped at once, like the mobile relay in our first real test.
@@ -16,8 +17,39 @@ chmod 700 "$XDG_RUNTIME_DIR"
 mountpoint -q /tmp/.X11-unix && umount /tmp/.X11-unix
 mkdir -p /tmp/.X11-unix
 trap 'kill $(jobs -p) 2>/dev/null' EXIT
-Xvfb :9 -screen 0 1920x1080x24 > /tmp/hesper-x.log 2>&1 &
-sleep 2
+if [ "${5:-}" = two ]; then
+  cat > /tmp/hesper-x.conf << 'CONF'
+Section "Device"
+  Identifier "card"
+  Driver "dummy"
+  VideoRam 256000
+EndSection
+Section "Monitor"
+  Identifier "monitor"
+  HorizSync 5-1000
+  VertRefresh 5-300
+EndSection
+Section "Screen"
+  Identifier "screen"
+  Device "card"
+  Monitor "monitor"
+  DefaultDepth 24
+  SubSection "Display"
+    Depth 24
+    Modes "1920x1080"
+    Virtual 4000 1200
+  EndSubSection
+EndSection
+CONF
+  Xorg :9 -config /tmp/hesper-x.conf -noreset -logfile /tmp/hesper-xorg.log > /tmp/hesper-x.log 2>&1 &
+  sleep 3
+  xrandr --addmode DUMMY1 1280x720
+  xrandr --output DUMMY1 --mode 1280x720 --pos 1920x0
+  xsetroot -solid '#00a000'
+else
+  Xvfb :9 -screen 0 1920x1080x24 > /tmp/hesper-x.log 2>&1 &
+  sleep 2
+fi
 # Hard to compress, so the bitrate really matters.
 ffplay -hide_banner -loglevel error -noborder -left 0 -top 0 -an -f lavfi \
   -i "testsrc2=s=480x270:r=60,noise=alls=30:allf=t,scale=1920:1080:flags=neighbor" < /dev/null > /tmp/hesper-play.log 2>&1 &

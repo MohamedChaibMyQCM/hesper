@@ -16,6 +16,7 @@ cargo test --workspace
 | Sleep, wake-up times, restarts | `apps/host/src/power.rs`, `crates/hesper-device/src/power.rs` |
 | Updates: installed, undone, forged, damaged, old, two at once | `crates/hesper-update/tests/updates.rs`, `apps/host/src/updates.rs` |
 | The Windows clipboard and private marks | `crates/hesper-device/src/clipboard.rs`, in a hidden session with its own clipboard |
+| Virtual screen: when it goes on and off, its settings, which chip draws it | `apps/host/src/screens.rs`, `crates/hesper-device/src/{screens,virtual_driver}.rs` |
 | Messages, including broken ones | `crates/hesper-engine/src/lib.rs` |
 | Real encoders changing bitrate | Intel: `engine/tests/`. NVIDIA: `test_hesper_nvenc.cpp` in patch 0003. [Results](test/ENCODERS.md) |
 | The engine patch | `tests/unit/test_hesper_link.cpp` in the patch, run by the engine build |
@@ -76,6 +77,8 @@ apt-get install -y xvfb ffmpeg socat ethtool python3
 cargo build --release && cargo build --release --examples
 python tests/stream/run.py <path of build/sunshine in Ubuntu> client.exe target/release/hesper-host.exe --wsl <distribution>
 ```
+
+Add `--two-screens` to switch to a second screen and back. The test then reads the received video to see that the picture changed. It needs `xserver-xorg-video-dummy` and `x11-xserver-utils` in that Ubuntu.
 
 In Git Bash, first run `export MSYS_NO_PATHCONV=1`, or it changes the Ubuntu path.
 

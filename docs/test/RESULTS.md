@@ -312,3 +312,27 @@ On the Legion, with a stand-in for Tailscale where a setting is changed.
 **A mistake during this test:** the first run reached the real Tailscale instead of the stand-in. "Run unattended" was on for a moment, then off again as before.
 
 **Not tested:** a real sleep and wake-up, by clock or by signal, a real restart, and streaming the Windows sign-in screen. They would have stopped other work on this PC. Many Wi-Fi networks don't pass the wake-up signal to a sleeping PC, so a cable is safer.
+
+## Several screens and the virtual screen, 26 December 2026, 11:01
+
+Real video from our engine on the Linux test PC with two screens: a busy one of 1920 x 1080 and a plain green one of 1280 x 720. The real Windows Host asked for the switch.
+
+| Case | Result |
+| --- | --- |
+| Switch to the second screen, second 8 | Its picture arrives about 0.2 seconds later |
+| Switch back, second 16 | The first picture is back about as fast |
+| Frames lost in both switches | None. 3 or 4 frames were skipped each time |
+| A screen that doesn't exist, or no stream | Refused, with a clear message |
+| Chooser on Hesper's page | Works, on desktop and phone sizes |
+| Our engine for Windows | Builds. Its 1053 passing tests include the new one. The same 3 tests as before fail |
+
+**The virtual screen** was tried without its driver:
+
+| Case | Result |
+| --- | --- |
+| The installer's step, with a stand-in for the driver | Works. It removes what it downloaded, and only administrators can change the settings folder |
+| A download that is not the expected file | Refused. Nothing is installed |
+| The address and the SHA-256 on GitHub | The file is there, and GitHub gives the same SHA-256 |
+| When the virtual screen goes on and off | Right in automatic tests, also during a stream |
+
+**Not tested:** installing the real driver, a stream with the lid closed, encoding on the RTX through the virtual screen, and switching screens with the Windows engine. They need an administrator.

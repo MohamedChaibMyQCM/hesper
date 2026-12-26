@@ -42,6 +42,10 @@ fn main() -> std::io::Result<()> {
         std::fs::File::from_raw_handle(handle.0)
     };
     writeln!(pipe, r#"{{"v":1,"type":"hello","engine":"simulation"}}"#)?;
+    let mut screen = 0;
+    let screens =
+        |now: usize| format!(r#"{{"type":"screens","names":["\\\\.\\DISPLAY1","\\\\.\\DISPLAY5"],"now":{now}}}"#);
+    writeln!(pipe, "{}", screens(screen))?;
 
     let mut fps = 60u64;
     let (mut kbps, mut sent, mut lost, mut bytes) = (20_000u64, 0u64, 0u64, 0u64);
@@ -72,6 +76,10 @@ fn main() -> std::io::Result<()> {
                 let rest = line.split(&format!("\"{name}\":")).nth(1)?;
                 rest.split([',', '}']).next()?.parse().ok()
             };
+            if line.contains(r#""type":"screen""#) {
+                screen = usize::from(line.contains("DISPLAY5"));
+                writeln!(pipe, "{}", screens(screen))?;
+            }
             kbps = number("kbps").unwrap_or(kbps);
             fps = number("fps").unwrap_or(fps);
         }

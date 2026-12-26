@@ -1,0 +1,238 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Hesper build <build@localhost>
+Date: Sat, 26 Dec 2026 10:59:44 +0100
+Subject: [PATCH] Hesper link: list the screens and switch between them
+
+The Host learns which screens can be streamed and picks one by name. It uses
+the same switch as the existing keyboard shortcut.
+---
+ src/hesper_link.cpp             | 59 +++++++++++++++++++++++++++++++--
+ src/hesper_link.h               | 24 ++++++++++++++
+ src/video.cpp                   |  3 ++
+ tests/unit/test_hesper_link.cpp | 20 +++++++++++
+ 4 files changed, 104 insertions(+), 2 deletions(-)
+
+diff --git a/src/hesper_link.cpp b/src/hesper_link.cpp
+index b8837e6..b2d1539 100644
+--- a/src/hesper_link.cpp
++++ b/src/hesper_link.cpp
+@@ -70,6 +70,11 @@ namespace hesper {
+     std::vector<std::weak_ptr<session_link_t>> sessions;
+     std::uint32_t next_id = 1;
+ 
++    constexpr std::size_t MAX_SCREENS = 16;  ///< Most screens passed on.
++    std::mutex screens_mutex;
++    std::vector<std::string> screen_names;
++    int screen_now = 0;
++
+     std::vector<std::shared_ptr<session_link_t>> live_sessions() {
+       std::scoped_lock lock {sessions_mutex};
+       std::vector<std::shared_ptr<session_link_t>> live;
+@@ -401,6 +406,42 @@ namespace hesper {
+     return false;
+   }
+ 
++  void note_screens(const std::vector<std::string> &names, int now) {
++    std::scoped_lock lock {screens_mutex};
++    screen_names = names;
++    screen_now = now;
++  }
++
++  std::string screens() {
++    std::scoped_lock lock {screens_mutex};
++    if (screen_names.empty()) {
++      return {};
++    }
++    auto list = nlohmann::json::array();
++    for (const auto &name : screen_names) {
++      if (list.size() < MAX_SCREENS) {
++        list.push_back(name.substr(0, MAX_NAME));
++      }
++    }
++    return to_line({{"type", "screens"}, {"names", list}, {"now", screen_now}});
++  }
++
++  bool apply_screen_command(const std::string_view &line) {
++    const auto message = nlohmann::json::parse(line, nullptr, false);
++    if (!message.is_object() || text(message, "type") != "screen") {
++      return false;
++    }
++    const auto name = text(message, "name");
++    std::scoped_lock lock {screens_mutex};
++    // By name: the numbers can change when a screen is connected or removed.
++    const auto found = name ? std::ranges::find(screen_names, *name) : screen_names.end();
++    if (found == screen_names.end()) {
++      return false;
++    }
++    mail::man->event<int>(mail::switch_display)->raise(static_cast<int>(found - screen_names.begin()));
++    return true;
++  }
++
+   bool apply_clipboard_command(const std::string_view &line) {
+     const auto message = nlohmann::json::parse(line, nullptr, false);
+     if (!message.is_object()) {
+@@ -710,7 +751,7 @@ namespace hesper {
+         const auto line = std::string_view {pending}.substr(0, end);
+         if (const auto command = read_device_command(line)) {
+           desk.handle(pipe, *command);
+-        } else if (!apply_command(line) && !(desk.may_share(pipe) && apply_clipboard_command(line))) {
++        } else if (!apply_command(line) && !apply_screen_command(line) && !(desk.may_share(pipe) && apply_clipboard_command(line))) {
+           BOOST_LOG(debug) << "Hesper link: ignored a command"sv;
+         }
+         pending.erase(0, end + 1);
+@@ -723,6 +764,7 @@ namespace hesper {
+       const auto started = std::chrono::steady_clock::now();
+       std::string pending;
+       device_desk_t desk;
++      std::string last_screens;
+       int idle_rounds = 0;
+ 
+       if (!send_line(pipe, event, to_line({{"v", PROTOCOL}, {"type", "hello"}, {"engine", PROJECT_VERSION}}))) {
+@@ -750,6 +792,12 @@ namespace hesper {
+             return;
+           }
+         }
++        if (const auto now = screens(); now != last_screens) {
++          last_screens = now;
++          if (!send_line(pipe, event, std::string {now})) {
++            return;
++          }
++        }
+         const auto live = live_sessions();
+         const auto at = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+         for (const auto &s : live) {
+@@ -810,6 +858,7 @@ namespace hesper {
+         return send(host, line.data(), line.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(line.size());
+       };
+       std::string pending;
++      std::string last_screens;
+       if (!say({{"v", PROTOCOL}, {"type", "hello"}, {"engine", PROJECT_VERSION}})) {
+         return;
+       }
+@@ -825,11 +874,17 @@ namespace hesper {
+         pending.append(chunk.data(), static_cast<std::size_t>(std::max<ssize_t>(got, 0)));
+         for (auto end = pending.find('\n'); end != std::string::npos; end = pending.find('\n')) {
+           const auto line = std::string_view {pending}.substr(0, end);
+-          if (!apply_command(line) && !apply_clipboard_command(line)) {
++          if (!apply_command(line) && !apply_screen_command(line) && !apply_clipboard_command(line)) {
+             BOOST_LOG(debug) << "Hesper link: ignored a command"sv;
+           }
+           pending.erase(0, end + 1);
+         }
++        if (const auto now = screens(); now != last_screens) {
++          last_screens = now;
++          if (!say(nlohmann::json::parse(now))) {
++            return;
++          }
++        }
+         const auto live = live_sessions();
+         const auto at = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+         const bool told = std::ranges::all_of(live, [&](const auto &s) {
+diff --git a/src/hesper_link.h b/src/hesper_link.h
+index a35741b..09b8396 100644
+--- a/src/hesper_link.h
++++ b/src/hesper_link.h
+@@ -18,6 +18,7 @@
+ #include <optional>
+ #include <string>
+ #include <string_view>
++#include <vector>
+ 
+ namespace hesper {
+   /**
+@@ -54,6 +55,29 @@ namespace hesper {
+     std::deque<std::string> parts;
+   };
+ 
++  /**
++   * @brief Remember which screens can be streamed, for the Host.
++   *
++   * @param names Names of the screens, as the capture code uses them.
++   * @param now Index of the one that is streamed.
++   */
++  void note_screens(const std::vector<std::string> &names, int now);
++
++  /**
++   * @brief Write the screens as a message for the Host.
++   *
++   * @return The message, or an empty text before the first stream.
++   */
++  std::string screens();
++
++  /**
++   * @brief Stream another screen, if the line asks for one that exists.
++   *
++   * @param line One line from the Host.
++   * @return True when the line was understood and accepted.
++   */
++  bool apply_screen_command(const std::string_view &line);
++
+   /**
+    * @brief Counters and requests shared by the stream threads and the link thread.
+    */
+diff --git a/src/video.cpp b/src/video.cpp
+index 035694f..c4140e3 100644
+--- a/src/video.cpp
++++ b/src/video.cpp
+@@ -1866,6 +1866,7 @@ namespace video {
+     int display_p = -1;
+     refresh_displays(encoder.platform_formats->dev_type, display_names, display_p);
+     capture_display_switches().poll(switch_display_event).apply(display_p, display_names.size(), applied_display_generation);
++    hesper::note_screens(display_names, display_p);
+     auto disp = platf::display(encoder.platform_formats->dev_type, display_names[display_p], capture_ctxs.front().config);
+     if (!disp) {
+       return;
+@@ -2058,6 +2059,7 @@ namespace video {
+ 
+               // Process any pending display switch with the new list of displays
+               capture_display_switches().poll(switch_display_event).apply(display_p, display_names.size(), applied_display_generation);
++              hesper::note_screens(display_names, display_p);
+ 
+               // reset_display() will sleep between retries
+               reset_display(disp, encoder.platform_formats->dev_type, display_names[display_p], capture_ctxs.front().config);
+@@ -3137,6 +3139,7 @@ namespace video {
+ 
+       // Process any pending display switch with the new list of displays
+       capture_display_switches().poll(switch_display_event).apply(display_p, display_names.size(), applied_display_generation);
++      hesper::note_screens(display_names, display_p);
+ 
+       // reset_display() will sleep between retries
+       reset_display(disp, encoder.platform_formats->dev_type, display_names[display_p], synced_session_ctxs.front()->config);
+diff --git a/tests/unit/test_hesper_link.cpp b/tests/unit/test_hesper_link.cpp
+index 6346aab..a31db16 100644
+--- a/tests/unit/test_hesper_link.cpp
++++ b/tests/unit/test_hesper_link.cpp
+@@ -10,6 +10,8 @@
+ #include <string>
+ 
+ // local includes
++#include <nlohmann/json.hpp>
++#include <src/globals.h>
+ #include <src/hesper_link.h>
+ 
+ namespace {
+@@ -266,3 +268,21 @@ TEST(HesperLinkTest, RejectsBrokenAnswersAboutDevices) {
+     EXPECT_FALSE(hesper::read_device_command(line)) << line;
+   }
+ }
++
++TEST(HesperLinkTest, ListsScreensAndSwitchesByName) {
++  auto wanted = mail::man->event<int>(mail::switch_display);
++  hesper::note_screens({R"(\\.\DISPLAY1)", R"(\\.\DISPLAY5)"}, 1);
++  const auto told = nlohmann::json::parse(hesper::screens());
++  EXPECT_EQ(told["names"][1], R"(\\.\DISPLAY5)");
++  EXPECT_EQ(told["now"], 1);
++  for (const auto *line : {"", "[]", R"({"type":"screen"})", R"({"type":"screen","name":1})", R"({"type":"screen","name":"DISPLAY1"})", R"({"type":"bitrate","name":"\\\\.\\DISPLAY1"})"}) {
++    EXPECT_FALSE(hesper::apply_screen_command(line)) << line;
++  }
++  EXPECT_FALSE(wanted->peek());
++  EXPECT_TRUE(hesper::apply_screen_command(R"({"type":"screen","name":"\\\\.\\DISPLAY5"})"));
++  EXPECT_EQ(wanted->try_pop(), 1);
++  hesper::note_screens(std::vector<std::string>(40, std::string(500, 'a')), 0);
++  EXPECT_LT(hesper::screens().size(), 4096);
++  hesper::note_screens({}, 0);
++  EXPECT_TRUE(hesper::screens().empty());
++}
+-- 
+2.56.1.windows.2
+

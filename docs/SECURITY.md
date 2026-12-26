@@ -14,7 +14,7 @@ Hesper gives full control of a computer. Treat every report as urgent.
 | Someone reads or changes the stream | Encrypted by Tailscale. A relay can't read it | Tailscale |
 | Another computer uses the engine link | The pipe refuses remote connections | Hesper patch |
 | Another account on the PC uses the link | Only the person at the PC, administrators and Windows can open it | Hesper patch |
-| The link is used to do harm | It accepts a bitrate, kept in safe limits, and answers about devices. Those answers need an administrator of this PC, as installing the engine does | Hesper patch |
+| The link is used to do harm | It accepts a bitrate, kept in safe limits, one of the screens that are on, and answers about devices. Those answers need an administrator of this PC, as installing the engine does | Hesper patch |
 | Copied text reaches someone else | It travels only on an encrypted stream to a paired device, and only while sharing is on. On the PC, only the Host of an administrator can use it. Text that a password manager marks as private is not sent. No log contains copied text | Hesper |
 | A device reads or damages other files | File sharing is off until you switch it on. It gives one folder, `Downloads\Hesper`: a device can add files and get files, but not change, replace or delete one. Names from a device are cleaned, and a path never reaches the disk | Hesper Host |
 | Someone else opens the shared folder | The page listens only on this PC's Tailscale address. A device joins with an 8-digit code from Hesper's page, which works once, for 5 minutes, and ends after 5 wrong tries. After that it has its own random key, which its browser keeps. "Remove" also stops a running transfer | Hesper Host |
@@ -24,6 +24,7 @@ Hesper gives full control of a computer. Treat every report as urgent.
 | Someone comes in unnoticed | "What happened" on Hesper's page: devices that asked, were accepted or removed, wrong numbers, streams, files, and switched sharing. It also shows a device that was accepted outside Hesper or while Hesper was closed | Hesper Host |
 | A false or changed update | An update must be signed with the release key, for this kind of PC, and newer than the installed version. An administrator process copies it to a folder that ordinary programs can't change, and checks it there. It starts nothing through settings that ordinary programs can change | Hesper Host |
 | An update breaks Hesper | If the installer fails, or the new version or the engine does not start, the version before is installed again. You can also go back yourself | Hesper Host |
+| A false driver for the virtual screen | The installer accepts one exact file, by its SHA-256, and checks it where ordinary programs can't change it. Windows checks the signature and asks you about the publisher | Installer |
 | A website reads or changes Hesper's page | It listens on 127.0.0.1 only, checks the address, and needs a random key that is new at each start | Hesper Host |
 
 ## What Hesper stores
@@ -39,6 +40,7 @@ The problem report is made only when you ask for it, and shown before you share 
 - **A program already running as you** can use the engine link, or read the page's key from the browser. If you are an administrator, that includes pairing a device of its own, without the password Sunshine's page asks for. A paired device can also use the administrator prompts that Windows shows on the screen. So check "Your devices" on Hesper's page now and then.
 - A program with administrator rights can still pretend to be the engine, and change the list "What happened". Any program running as you can change that list too, because it is a file of yours.
 - **"Connect before sign-in" lets paired devices reach the Windows sign-in screen** after a restart. It is off until you switch it on. Windows still asks for the password or PIN.
+- **The virtual screen is optional and made by others.** We read the source of that version, but did not build the driver ourselves. It lets any program on this PC change its settings, such as the number of virtual screens. That can disturb the picture; it gives no access to files or to other accounts.
 - On your home network without Tailscale, Sunshine encrypts control messages. Whether video is encrypted depends on its settings.
 - **While the clipboard is shared, a paired device sees each text you copy on the PC,** also one that you didn't mean to share. Not every password manager marks its text as private. The switch is on Hesper's page and in both apps.
 - **The page for shared files uses http, not https.** Tailscale encrypts the connection between the devices, but the browser says "Not secure". Another program on the same device could still read it.

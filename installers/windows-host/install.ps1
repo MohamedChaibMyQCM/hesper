@@ -8,9 +8,15 @@
   Removes the Hesper app. The engine stays; remove "Sunshine" in Windows Settings.
 .PARAMETER Quiet
   For Hesper's own updater, which keeps the packages and starts Hesper itself.
+.PARAMETER VirtualScreen
+  Only adds a virtual screen, so that you can stream with the lid closed. It
+  downloads Virtual Display Driver (MIT licence) from GitHub, and Windows asks
+  whether you trust its publisher.
+.PARAMETER RemoveVirtualScreen
+  Only removes the virtual screen.
 #>
 [CmdletBinding()]
-param([switch]$Remove, [switch]$Quiet)
+param([switch]$Remove, [switch]$Quiet, [switch]$VirtualScreen, [switch]$RemoveVirtualScreen)
 $ErrorActionPreference = 'Stop'
 
 $folder = Join-Path $env:ProgramFiles 'EOSIA\Hesper'
@@ -26,6 +32,50 @@ if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Open PowerShell as administrator, then run this again.'
 }
 
+# The virtual screen. We read the source of this version. Only this exact file is accepted.
+$driverUrl = 'https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download/26.12.3/VirtualDisplayDriver-x64.Driver.Only.zip'
+$driverHash = '9238068c6288e05445381e7bfb111d71e1a554d44f5f9293d5156d181c83c066'
+$driverSettings = 'C:\VirtualDisplayDriver'
+
+if ($VirtualScreen) {
+    $app = Join-Path $PSScriptRoot 'hesper-host.exe'
+    if (-not (Test-Path $app)) { throw 'This Hesper folder is incomplete: hesper-host.exe is missing.' }
+    # Only administrators can write here, so the file can't change after the check.
+    $setup = Join-Path $env:ProgramFiles 'EOSIA\Hesper Screen Setup'
+    if (Test-Path $setup) { Remove-Item $setup -Recurse -Force }
+    New-Item -ItemType Directory -Force $setup | Out-Null
+    try {
+        $zip = Join-Path $setup 'driver.zip'
+        Write-Host 'Downloading Virtual Display Driver from GitHub.'
+        [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
+        $ProgressPreference = 'SilentlyContinue'
+        Invoke-WebRequest $driverUrl -OutFile $zip -UseBasicParsing
+        if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $driverHash) {
+            throw 'The downloaded driver is not the file that Hesper expects. Nothing was installed.'
+        }
+        Expand-Archive $zip (Join-Path $setup 'driver')
+        $inf = @(Get-ChildItem (Join-Path $setup 'driver') -Recurse -Filter MttVDD.inf)
+        if ($inf.Count -ne 1) { throw 'The driver was not found in the download. Nothing was installed.' }
+        if (-not (Test-Path $driverSettings)) {
+            New-Item -ItemType Directory $driverSettings | Out-Null
+            # Everyone may read the settings, and only administrators may change them.
+            icacls $driverSettings /inheritance:r /grant '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' '*S-1-5-19:(OI)(CI)RX' | Out-Null
+            if ($LASTEXITCODE) { throw "The folder $driverSettings could not be protected." }
+        }
+        Write-Host 'Windows may now ask whether you trust the publisher of the driver.'
+        & $app install-screen $inf[0].FullName
+        if ($LASTEXITCODE) { throw 'The virtual screen was not installed.' }
+    }
+    finally { Remove-Item $setup -Recurse -Force }
+    Write-Host 'With the lid closed, Hesper now streams this screen. In Windows, set "closing the lid" to Do nothing while plugged in.'
+    return
+}
+if ($RemoveVirtualScreen) {
+    & (Join-Path $PSScriptRoot 'hesper-host.exe') remove-screen
+    if ($LASTEXITCODE) { throw 'The virtual screen was not removed.' }
+    return
+}
+
 Get-Process hesper, hesper-host -ErrorAction SilentlyContinue | Stop-Process -Force
 
 # Shared files (off until you switch them on): only for devices in the Tailscale network.
@@ -33,6 +83,11 @@ $rule = 'EOSIA-Hesper-Files'
 Get-NetFirewallRule -Name $rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 
 if ($Remove) {
+    # The virtual screen goes too, if it came from Hesper.
+    $app = Join-Path $folder 'hesper-host.exe'
+    if ((Test-Path $app) -and (Select-String -Quiet 'Written by EOSIA Hesper' (Join-Path $driverSettings 'vdd_settings.xml') -ErrorAction SilentlyContinue)) {
+        & $app remove-screen
+    }
     foreach ($link in $links.Keys) { if (Test-Path $link) { Remove-Item $link } }
     foreach ($f in $folder, $updates) { if (Test-Path $f) { Remove-Item $f -Recurse -Force } }
     Write-Host 'The Hesper app is removed. Your history is still in %LOCALAPPDATA%\EOSIA\Hesper, and shared files in Downloads\Hesper.'

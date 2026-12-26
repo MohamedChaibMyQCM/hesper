@@ -17,7 +17,7 @@ use windows::Win32::System::Power::{
     DEVICEPOWER_FILTER_WAKEENABLED,
 };
 use windows::Win32::System::SystemInformation::GetTickCount64;
-use windows::Win32::System::SystemServices::GUID_ALLOW_RTC_WAKE;
+use windows::Win32::System::SystemServices::{GUID_ALLOW_RTC_WAKE, GUID_SLEEP_SUBGROUP};
 use windows::Win32::System::Threading::{CreateWaitableTimerW, SetWaitableTimer};
 use windows::Win32::System::Time::{
     FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime, TzSpecificLocalTimeToSystemTime,
@@ -109,7 +109,7 @@ pub fn next_time(minute: u16, now: u64) -> Option<u64> {
 /// `None` = not known.
 pub fn may_wake_itself() -> Option<bool> {
     // 0 = no, 1 = yes, 2 = only Windows itself, for updates.
-    super::windows_pc::sleep_setting(&GUID_ALLOW_RTC_WAKE).map(|v| v == 1)
+    super::windows_pc::setting(&GUID_SLEEP_SUBGROUP, &GUID_ALLOW_RTC_WAKE).map(|v| v == 1)
 }
 
 /// Seconds since Windows started, with the time asleep.

@@ -37,11 +37,16 @@ pub fn write(shared: &Shared) -> String {
             add("Graphics", format!("{}, encodes {codecs}{screen}", g.name));
         }
         for s in &pc.screens {
-            add("Screen", format!("{} x {}, {} Hz", s.width, s.height, s.hz));
+            let what = if s.is_virtual { ", virtual" } else { "" };
+            add("Screen", format!("{} x {}, {} Hz{what}", s.width, s.height, s.hz));
         }
         if pc.screens.is_empty() {
             add("Screen", "none on".into());
         }
+        add(
+            "Virtual screen installed",
+            if pc.virtual_screen { "yes" } else { "no" }.into(),
+        );
         let sleep = pc.sleep_minutes.map_or("not known".into(), |m| match m {
             0 => "never".into(),
             m => format!("after {m} minutes"),

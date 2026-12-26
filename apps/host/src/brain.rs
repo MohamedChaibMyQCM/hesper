@@ -79,6 +79,10 @@ pub struct Brain {
     engine: Option<String>,
     devices: Desk,
     clips: Clips,
+    screens: Vec<String>,
+    screen_now: usize,
+    /// Another screen that the person chose, until the engine is told.
+    screen_wish: Option<String>,
 }
 
 impl Brain {
@@ -95,6 +99,9 @@ impl Brain {
             engine: None,
             devices: Desk::default(),
             clips: Clips::default(),
+            screens: Vec::new(),
+            screen_now: 0,
+            screen_wish: None,
         }
     }
 
@@ -113,6 +120,22 @@ impl Brain {
     /// The last text copied on a device, once.
     pub fn take_received(&mut self) -> Option<String> {
         self.clips.take_received()
+    }
+
+    /// The screens that the engine can stream, and which one it does.
+    pub fn screens(&self) -> (&[String], usize) {
+        (&self.screens, self.screen_now)
+    }
+
+    pub fn choose_screen(&mut self, name: &str) -> Result<(), String> {
+        if self.streams.is_empty() {
+            return Err("Nothing is streaming now.".into());
+        }
+        if !self.screens.iter().any(|s| s == name) {
+            return Err("That screen is not there any more.".into());
+        }
+        self.screen_wish = Some(name.to_owned());
+        Ok(())
     }
 
     /// Write something down for later. It must never stop the thing itself.
@@ -201,6 +224,7 @@ impl Brain {
         let bitrate = self.follow(message, now);
         // A bitrate that has to wait is simply worked out again.
         let mut commands: Vec<_> = self.devices.next_command().or(bitrate).into_iter().collect();
+        commands.extend(self.screen_wish.take().map(|name| Command::Screen { name }));
         if let Some((id, clipboard)) = stream {
             let on = self.settings.share_clipboard;
             // Compared with what the device was told, so a lost command is sent again.
@@ -261,6 +285,11 @@ impl Brain {
                 }
                 None
             }
+            Message::Screens { names, now } => {
+                self.screens = names;
+                self.screen_now = now;
+                None
+            }
             Message::Unknown => None,
         }
     }
@@ -298,6 +327,7 @@ impl Brain {
         self.engine = None;
         self.devices = Desk::default();
         self.clips = Clips::default();
+        (self.screens, self.screen_wish) = (Vec::new(), None);
         self.end_silent(u64::MAX, now);
     }
 
@@ -756,6 +786,24 @@ mod tests {
         Fake::new(2, 50_000.0).run(&mut b, 1);
         b.engine_gone(0);
         assert_eq!(b.store().sessions(10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn another_screen_is_asked_for_once() {
+        let (mut b, mut f) = (brain(), Fake::new(1, 50_000.0));
+        let names = vec![r"\\.\DISPLAY1".to_owned(), r"\\.\DISPLAY5".to_owned()];
+        b.on_message(Message::Screens { names, now: 0 }, 0);
+        assert!(b.choose_screen(r"\\.\DISPLAY5").is_err(), "no stream");
+        f.run(&mut b, 1);
+        assert!(b.choose_screen(r"\\.\DISPLAY7").is_err());
+        b.choose_screen(r"\\.\DISPLAY5").unwrap();
+        let asked = |b: &mut Brain| {
+            let out = b.on_message(Message::Idle { at_ms: 0 }, 0);
+            out.iter().filter(|c| matches!(c, Command::Screen { .. })).count()
+        };
+        assert_eq!((asked(&mut b), asked(&mut b)), (1, 0));
+        b.engine_gone(0);
+        assert!(b.screens().0.is_empty());
     }
 
     #[test]

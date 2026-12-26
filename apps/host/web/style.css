@@ -92,3 +92,6 @@ input[type=time]{color-scheme:dark}
 #hours{padding-top:14px}
 #times{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 #restart,#wake-help{margin-top:16px}
+#screens{display:flex;flex-wrap:wrap;gap:8px}
+button[aria-pressed=true]{background:var(--text);color:var(--night);border-color:var(--text)}
+#screens-said{min-height:1.5em}

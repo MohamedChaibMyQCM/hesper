@@ -333,7 +333,7 @@ function showPc(state) {
     ['Processor', pc.processor],
     ['Memory', `${pc.memory_gb} GB`],
     ['Graphics', pc.graphics.map(g => g.encodes.length ? `${g.name} (${g.encodes.join(', ')})` : g.name).join(' and ')],
-    ['Screen', pc.screens.map(s => `${s.width} x ${s.height}, ${s.hz} Hz`).join(' and ') || 'None'],
+    ['Screen', pc.screens.map(s => `${s.width} x ${s.height}, ${s.hz} Hz${s.is_virtual ? ' (virtual)' : ''}`).join(' and ') || 'None'],
     ['Private network', { ready: `Tailscale, ${network.address}`, 'signed-out': 'Tailscale is signed out', off: 'Tailscale is off', 'not-installed': 'Tailscale is not installed' }[network.status] || 'Not known'],
     ['Engine', state.engine ? `Hesper ${state.engine}` : 'Not the Hesper version'],
     ['Hesper', state.version],
@@ -383,6 +383,40 @@ const minutes = text => { const [h, m] = text.split(':'); return h * 60 + +m; };
 function showHours() {
   $('hours').hidden = !$('awake').checked;
   $('times').hidden = !$('when').value;
+}
+
+let screensShown = '';
+
+function showScreens({ streams, screens, pc }) {
+  $('screens-section').hidden = !streams.length || screens.names.length < 2;
+  const labels = screens.names.map((name, i) => {
+    const known = pc?.screens.find(s => s.name === name);
+    return `${known?.is_virtual ? 'Virtual screen' : `Screen ${i + 1}`}${known ? `, ${known.width} x ${known.height}` : ''}`;
+  });
+  const text = JSON.stringify([screens, labels]);
+  if (text === screensShown) return;
+  screensShown = text;
+  const focused = document.activeElement?.dataset?.screen;
+  $('screens').replaceChildren(...screens.names.map((name, i) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = labels[i];
+    button.dataset.screen = name;
+    button.setAttribute('aria-pressed', i === screens.now);
+    button.addEventListener('click', () => chooseScreen(name));
+    return button;
+  }));
+  if (focused) [...$('screens').children].find(b => b.dataset.screen === focused)?.focus();
+}
+
+async function chooseScreen(name) {
+  try {
+    await ask('/api/screen', 'POST', { name });
+    $('screens-said').textContent = '';
+  } catch (e) {
+    $('screens-said').textContent = e.message;
+  }
+  look();
 }
 
 let switching = false;
@@ -435,6 +469,7 @@ function show(state, upToDate) {
     figure('f-fps', Math.round(l.fps), 'fps');
   }
   showAdvice([...(stream?.advice ?? []), ...state.advice]);
+  showScreens(state);
   showDevices(state.devices);
   if (upToDate) showSettings(state.settings);
   showFiles(state.files);

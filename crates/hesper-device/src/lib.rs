@@ -11,6 +11,10 @@ pub mod folders;
 #[cfg(windows)]
 pub mod power;
 #[cfg(windows)]
+pub mod screens;
+#[cfg(windows)]
+pub mod virtual_driver;
+#[cfg(windows)]
 mod windows_pc;
 
 pub use awake::Awake;
@@ -48,6 +52,10 @@ pub struct Graphics {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Screen {
+    /// As Windows and the engine call it, such as `\\.\DISPLAY1`.
+    pub name: String,
+    /// Made by a driver, so that a closed laptop has something to show.
+    pub is_virtual: bool,
     pub width: u32,
     pub height: u32,
     pub hz: u32,
@@ -69,6 +77,10 @@ pub struct Pc {
     pub windows_build: u32,
     pub graphics: Vec<Graphics>,
     pub screens: Vec<Screen>,
+    /// The virtual screen is installed, on or off.
+    pub virtual_screen: bool,
+    /// Closing the lid puts the PC to sleep. `None` = no lid, or not known.
+    pub lid_sleeps: Option<bool>,
     /// Minutes before sleep while plugged in. 0 = never, `None` = not known.
     pub sleep_minutes: Option<u32>,
     pub on_battery: bool,
@@ -131,7 +143,18 @@ impl Pc {
             add(
                 Level::Problem,
                 "No screen is on, so there is nothing to stream.".into(),
-                "Open the laptop lid, wake the screen, or connect a monitor. A closed laptop can't stream yet.",
+                if self.virtual_screen {
+                    "Hesper is turning the virtual screen on. If this stays, open the lid or connect a monitor."
+                } else {
+                    "Open the laptop lid, wake the screen, or connect a monitor. To stream with the lid closed, install the virtual screen: run install.ps1 -VirtualScreen from the Hesper folder."
+                },
+            );
+        }
+        if self.lid_sleeps == Some(true) && !self.on_battery {
+            add(
+                Level::Improve,
+                "Closing the lid puts this PC to sleep, and then you can't reach it.".into(),
+                "In Windows, open Choose what closing the lid does, and set Plugged in to Do nothing.",
             );
         }
         // `Other` is left out: we can't tell a virtual adapter from a real one.
@@ -200,7 +223,11 @@ mod tests {
             memory_gb: 32,
             windows_build: 26_300,
             graphics: vec![chip("RTX", Maker::Nvidia, false), chip("UHD", Maker::Intel, true)],
+            virtual_screen: false,
+            lid_sleeps: Some(false),
             screens: vec![Screen {
+                name: r"\\.\DISPLAY1".into(),
+                is_virtual: false,
                 width: 2560,
                 height: 1600,
                 hz: 240,

@@ -23,7 +23,7 @@ flowchart LR
 | `hesper-network` | Finds the path: home, direct or relay | Runs `tailscale status` |
 | `hesper-update` | Signed updates: check, install, put the version before back | Only the updater's folder, with administrator rights |
 | `hesper-files` | Shared folder: who may use it, safe names, receiving in pieces | Only its one folder |
-| `hesper-device` | Graphics, screens, power, services, clipboard | Reads Windows, and writes only the clipboard |
+| `hesper-device` | Graphics, screens, power, services, clipboard, virtual screen | Reads Windows. Writes the clipboard, and turns the virtual screen on or off. Installs its driver only when you run that step |
 | `hesper-config` | Settings and history | One SQLite file |
 | `apps/host` | Joins everything, and serves the page | Yes |
 | `engine/` | Sunshine at a fixed version, plus our patches | Yes |
@@ -44,6 +44,15 @@ Files don't use the stream. The Host opens a second small page on port 47801, on
 
 - A file is sent in pieces of 8 MB. After a break, the device asks how much arrived and goes on from there. If Hesper itself restarts, the unfinished file starts again.
 - While someone streams, all transfers together get a quarter of the current video bitrate (at least 250 kbps), so that the picture keeps its room.
+
+## The virtual screen
+
+A laptop with a closed lid has no screen, and Windows then has nothing to capture. An optional driver, [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver), adds one.
+
+- `install.ps1 -VirtualScreen` installs it. Nothing else does.
+- The fastest chip draws it. On a laptop with an NVIDIA chip, NVENC should then encode the stream, because the engine uses the encoder of the chip that draws the screen.
+- When no real screen is on, Windows uses the virtual one. If it doesn't, Hesper turns it on.
+- When a real screen comes back, Hesper turns the virtual one off, but never during a stream. If you turn it on yourself, it stays.
 
 ## Specification parts covered by Sunshine and Moonlight
 

@@ -29,6 +29,11 @@ pub enum Message {
     },
     /// What came of a `Pair`, `Refuse` or `Forget`.
     Answer(Answer),
+    /// The screens that can be streamed, and the number of the one that is.
+    Screens {
+        names: Vec<String>,
+        now: usize,
+    },
     /// Part of a text that was copied on the device.
     Clip {
         id: u32,
@@ -104,6 +109,10 @@ pub enum Command {
         width: Option<u32>,
         #[serde(skip_serializing_if = "Option::is_none")]
         height: Option<u32>,
+    },
+    /// Stream another screen. All streams show the same one.
+    Screen {
+        name: String,
     },
     /// Start or stop sharing the clipboard with this stream.
     Clipboard {

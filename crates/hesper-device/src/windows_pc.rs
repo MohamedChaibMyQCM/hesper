@@ -1,10 +1,6 @@
+use super::screens::Kind;
 use super::{Graphics, Maker, Pc, Screen, Service};
 use windows::core::{w, Interface, GUID, HSTRING, PCWSTR};
-use windows::Win32::Devices::Display::{
-    DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
-    DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
-    DISPLAYCONFIG_TARGET_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS,
-};
 use windows::Win32::Foundation::{ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SUCCESS};
 use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
 use windows::Win32::Graphics::Direct3D12::{D3D12CreateDevice, ID3D12Device};
@@ -15,7 +11,8 @@ use windows::Win32::Media::MediaFoundation::{
     D3D12_VIDEO_ENCODER_CODEC_AV1, D3D12_VIDEO_ENCODER_CODEC_H264, D3D12_VIDEO_ENCODER_CODEC_HEVC,
 };
 use windows::Win32::System::Power::{
-    GetSystemPowerStatus, PowerGetActiveScheme, PowerReadACValueIndex, SYSTEM_POWER_STATUS,
+    GetPwrCapabilities, GetSystemPowerStatus, PowerGetActiveScheme, PowerReadACValueIndex, SYSTEM_POWER_CAPABILITIES,
+    SYSTEM_POWER_STATUS,
 };
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
 use windows::Win32::System::Services::{
@@ -23,16 +20,24 @@ use windows::Win32::System::Services::{
     SERVICE_RUNNING, SERVICE_STATUS,
 };
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-use windows::Win32::System::SystemServices::{GUID_SLEEP_SUBGROUP, GUID_STANDBY_TIMEOUT};
+use windows::Win32::System::SystemServices::{
+    GUID_LIDCLOSE_ACTION, GUID_SLEEP_SUBGROUP, GUID_STANDBY_TIMEOUT, GUID_SYSTEM_BUTTON_SUBGROUP,
+};
 
 const CPU: PCWSTR = w!(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0");
 const WINDOWS: PCWSTR = w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
 
 pub fn look() -> Pc {
     let (mut graphics, mut screens) = graphics_and_screens().unwrap_or_default();
-    if !a_screen_is_on() {
-        screens.clear();
-        graphics.iter_mut().for_each(|g| g.drives_screen = false);
+    // Windows also lists a placeholder when no screen is on.
+    let on = super::screens::active();
+    screens.retain_mut(|s| {
+        let kind = on.iter().find(|(name, _)| *name == s.name).map(|(_, kind)| *kind);
+        s.is_virtual = kind == Some(Kind::Virtual);
+        matches!(kind, Some(Kind::Real | Kind::Virtual))
+    });
+    for g in &mut graphics {
+        g.drives_screen = screens.iter().any(|s| s.graphics == g.name);
     }
     Pc {
         processor: registry(CPU, w!("ProcessorNameString")).unwrap_or_else(|| "Unknown".into()),
@@ -42,48 +47,13 @@ pub fn look() -> Pc {
             .unwrap_or(0),
         graphics,
         screens,
+        virtual_screen: super::screens::has_virtual(),
+        lid_sleeps: lid_sleeps(),
         sleep_minutes: sleep_minutes(),
         on_battery: on_battery(),
         engine: service("SunshineService"),
         private_network: service("Tailscale"),
     }
-}
-
-/// With the lid closed or the screen off, Windows still lists a placeholder
-/// screen, but nothing can be captured from it. Only this call tells.
-fn a_screen_is_on() -> bool {
-    let (mut paths, mut modes) = (0, 0);
-    // SAFETY: both counts are valid for writing.
-    let result = unsafe { GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths, &mut modes) };
-    if result != ERROR_SUCCESS {
-        return false;
-    }
-    let mut path_list = vec![DISPLAYCONFIG_PATH_INFO::default(); paths as usize];
-    let mut mode_list = vec![DISPLAYCONFIG_MODE_INFO::default(); modes as usize];
-    // SAFETY: the counts are the lengths of the two lists.
-    let result = unsafe {
-        QueryDisplayConfig(
-            QDC_ONLY_ACTIVE_PATHS,
-            &mut paths,
-            path_list.as_mut_ptr(),
-            &mut modes,
-            mode_list.as_mut_ptr(),
-            None,
-        )
-    };
-    result == ERROR_SUCCESS && path_list.iter().take(paths as usize).any(is_a_real_monitor)
-}
-
-/// The placeholder is "active" and even has a name, but no device behind it.
-fn is_a_real_monitor(path: &DISPLAYCONFIG_PATH_INFO) -> bool {
-    let mut about = DISPLAYCONFIG_TARGET_DEVICE_NAME::default();
-    about.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
-    about.header.size = size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32;
-    about.header.adapterId = path.targetInfo.adapterId;
-    about.header.id = path.targetInfo.id;
-    // SAFETY: the header is the first field and says the full size.
-    let result = unsafe { DisplayConfigGetDeviceInfo(&mut about.header) };
-    result == 0 && about.monitorDevicePath[0] != 0
 }
 
 pub(crate) fn text(wide: &[u16]) -> String {
@@ -103,7 +73,6 @@ fn graphics_and_screens() -> windows::core::Result<(Vec<Graphics>, Vec<Screen>)>
                 continue;
             }
             let name = text(&about.Description);
-            let before = screens.len();
             for o in 0.. {
                 let Ok(output) = adapter.EnumOutputs(o) else { break };
                 let d = output.GetDesc()?;
@@ -120,13 +89,15 @@ fn graphics_and_screens() -> windows::core::Result<(Vec<Graphics>, Vec<Screen>)>
                         height: mode.dmPelsHeight,
                         hz: mode.dmDisplayFrequency,
                         graphics: name.clone(),
+                        name: text(&d.DeviceName),
+                        is_virtual: false,
                     });
                 }
             }
             chips.push(Graphics {
                 maker: Maker::from_id(about.VendorId),
                 memory_mb: about.DedicatedVideoMemory as u64 / 1_048_576,
-                drives_screen: screens.len() > before,
+                drives_screen: false,
                 encodes: encodes(&adapter),
                 name,
             });
@@ -205,17 +176,27 @@ pub fn on_battery() -> bool {
 }
 
 fn sleep_minutes() -> Option<u32> {
-    sleep_setting(&GUID_STANDBY_TIMEOUT).map(|seconds| seconds.div_ceil(60))
+    setting(&GUID_SLEEP_SUBGROUP, &GUID_STANDBY_TIMEOUT).map(|seconds| seconds.div_ceil(60))
 }
 
-/// One of Windows' own settings about sleep, for when the PC is plugged in.
-pub(crate) fn sleep_setting(which: &GUID) -> Option<u32> {
+/// Whether closing the lid ends everything. `None` = no lid, or not known.
+fn lid_sleeps() -> Option<bool> {
+    let mut can = SYSTEM_POWER_CAPABILITIES::default();
+    // SAFETY: `can` is valid for writing.
+    let known = unsafe { GetPwrCapabilities(&mut can) };
+    // 0 = do nothing. The rest is sleep, hibernate and shut down.
+    let action = setting(&GUID_SYSTEM_BUTTON_SUBGROUP, &GUID_LIDCLOSE_ACTION);
+    (known && can.LidPresent).then_some(action? != 0)
+}
+
+/// One of Windows' own power settings, for when the PC is plugged in.
+pub(crate) fn setting(group: &GUID, which: &GUID) -> Option<u32> {
     let mut scheme = std::ptr::null_mut();
     let mut value = 0u32;
     // SAFETY: Windows allocates `scheme`; it is used once and then freed.
     unsafe {
         PowerGetActiveScheme(None, &mut scheme).ok().ok()?;
-        let result = PowerReadACValueIndex(None, Some(scheme), Some(&GUID_SLEEP_SUBGROUP), Some(which), &mut value);
+        let result = PowerReadACValueIndex(None, Some(scheme), Some(group), Some(which), &mut value);
         windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(scheme.cast())));
         (result == ERROR_SUCCESS).then_some(value)
     }

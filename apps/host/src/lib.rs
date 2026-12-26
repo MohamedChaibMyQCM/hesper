@@ -10,6 +10,8 @@ mod http;
 mod power;
 mod report;
 #[cfg(windows)]
+mod screens;
+#[cfg(windows)]
 mod tray;
 #[cfg(windows)]
 mod updates;
@@ -113,6 +115,7 @@ impl Shared {
             "version": env!("CARGO_PKG_VERSION"),
             "engine": brain.engine(),
             "streams": brain.streams(),
+            "screens": { "names": brain.screens().0, "now": brain.screens().1 },
             "network": brain.network(),
             "devices": brain.devices().view(brain.network()),
             "settings": brain.settings(),
@@ -163,6 +166,17 @@ pub fn run(word: &str, look: Look) -> Result<ExitCode, String> {
             power::wake_another(std::env::args().nth(2).as_deref())?;
             Ok(ExitCode::SUCCESS)
         }
+        // Started by the installer script, with administrator rights.
+        #[cfg(windows)]
+        "install-screen" => {
+            screens::install(std::env::args().nth(2).as_deref())?;
+            Ok(ExitCode::SUCCESS)
+        }
+        #[cfg(windows)]
+        "remove-screen" => {
+            screens::remove()?;
+            Ok(ExitCode::SUCCESS)
+        }
         // Started by Hesper itself, with administrator rights.
         #[cfg(windows)]
         "install-update" | "go-back" => {
@@ -199,7 +213,8 @@ fn doctor() -> Result<ExitCode, String> {
         );
     }
     for s in &pc.screens {
-        println!("Screen {} x {} at {} Hz", s.width, s.height, s.hz);
+        let what = if s.is_virtual { "Virtual screen" } else { "Screen" };
+        println!("{what} {} x {} at {} Hz", s.width, s.height, s.hz);
     }
     let network = Tailscale::find().look();
     println!(
@@ -307,6 +322,8 @@ fn serve(open_page: bool, look: Look) -> Result<ExitCode, String> {
         std::thread::spawn(move || files::follow(&for_files));
         let for_power = shared.clone();
         std::thread::spawn(move || power::follow(&for_power));
+        let for_screens = shared.clone();
+        std::thread::spawn(move || screens::follow(&for_screens));
         let for_updates = shared.clone();
         std::thread::spawn(move || updates::follow(&for_updates));
     }

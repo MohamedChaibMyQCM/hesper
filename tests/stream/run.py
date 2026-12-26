@@ -10,6 +10,9 @@ the bitrate constant, for comparison. --smooth never lowers the frame rate.
 Without a screen, --wsl <distribution> uses an engine built for Linux instead,
 on a virtual screen. Then <engine folder> is the engine program inside WSL, and
 the example link_to_wsl must be built (cargo build --release --examples).
+
+--two-screens (with --wsl) switches to a second screen and back in the good
+part, and reads the received video to see that the picture really changed.
 """
 import argparse, ctypes, heapq, http.client, json, os, re, secrets, shutil, socket, ssl
 import subprocess, sys, tempfile, threading, time, uuid
@@ -19,6 +22,7 @@ LINK = "/tmp/hesper-engine.sock"  # Inside WSL.
 ENGINE, PROXY, BASE, HOST_PORT = "127.0.0.1", "127.0.0.2", 40989, 47800
 SECONDS, DELAY = 90, 0.030  # 30 ms each way
 SLOW = 5_000
+SWITCHES = {8: 1, 16: 0}  # Second of the stream: number of the screen.
 
 
 def room(t):
@@ -147,6 +151,26 @@ def wake_screen():
     time.sleep(3)
 
 
+def green_seconds(video):
+    """Seconds of the video that show the plain green screen, from its colours."""
+    out = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-r", "60", "-i", video, "-vf",
+                          "scale=64:36,format=rgb24", "-f", "rawvideo", "-"], capture_output=True).stdout
+    size, green = 64 * 36 * 3, []
+    for at in range(0, len(out) - size + 1, size):
+        middle = at + (18 * 64 + 32) * 3
+        r, g, b = out[middle:middle + 3]
+        flat = max(out[at + 1 + 3 * 64 * 10:at + size - 3 * 64 * 10:3]) - min(out[at + 1 + 3 * 64 * 10:at + size - 3 * 64 * 10:3]) < 12
+        green.append(flat and g > 120 and r < 60 and b < 60)
+    parts, start = [], None
+    for i, on in enumerate(green + [False]):
+        if on and start is None:
+            start = i
+        elif not on and start is not None:
+            parts.append((round(start / 60, 1), round(i / 60, 1)))
+            start = None
+    return [p for p in parts if p[1] - p[0] > 0.5], round(len(green) / 60, 1)
+
+
 def tag(xml, name):
     found = re.search(rf"<{name}>(.*?)</{name}>", xml)
     if not found:
@@ -167,11 +191,16 @@ def main():
     ask.add_argument("--slow", type=int, default=5_000, help="kbps while the connection is slow")
     ask.add_argument("--kbps", type=int, default=20_000)
     ask.add_argument("--keep", type=Path, help="copy the engine log here")
+    ask.add_argument("--two-screens", action="store_true")
     a = ask.parse_args()
+    if a.two_screens and not a.wsl:
+        sys.exit("--two-screens needs --wsl.")
     global SLOW
     SLOW = a.slow
     work = Path(tempfile.mkdtemp(prefix="hesper-stream-"))
     running = []
+    if a.two_screens and not a.save:
+        a.save = work / "video"
     if not a.wsl:
         wake_screen()
     if not a.wsl and "No screen is on" in subprocess.run([a.host, "doctor"], capture_output=True, text=True).stdout:
@@ -199,7 +228,7 @@ def main():
             script = f"/mnt/{script[0].lower()}{script[2:]}"
             linux = ["wsl.exe", "-d", a.wsl, "-u", "root", "--"]
             running.append(subprocess.Popen(
-                [*linux, "bash", script, a.engine, f"{w}/engine.conf", LINK, str(BASE)],
+                [*linux, "bash", script, a.engine, f"{w}/engine.conf", LINK, str(BASE), *(["two"] if a.two_screens else [])],
                 stdin=subprocess.PIPE, stdout=engine_out, stderr=engine_out))
         else:
             running.append(subprocess.Popen([Path(a.engine) / "sunshine.exe", work / "engine.conf"], cwd=a.engine,
@@ -278,7 +307,11 @@ def main():
             s, frames, missing, kbps, delay = map(int, line.split())
             if s == 1:
                 link.start = time.perf_counter() - 1
-            streams = hesper("GET", "/api/state")["streams"]
+            state = hesper("GET", "/api/state")
+            streams = state["streams"]
+            if a.two_screens and s in SWITCHES:
+                print("Screens:", state["screens"], "now asking for number", SWITCHES[s],
+                      hesper("POST", "/api/screen", {"name": state["screens"]["names"][SWITCHES[s]]}))
             seen = streams[-1] if streams else None
             live = seen["live"] if seen else {"target_kbps": 0, "sent_kbps": 0}
             rows.append((s, frames, missing))
@@ -290,6 +323,9 @@ def main():
             if part:
                 print(f"{name:17} {got / len(part):5.1f} fps, {100 * lost / max(got + lost, 1):5.1f}% of frames missing")
         client.wait(10)
+        if a.two_screens:
+            parts, length = green_seconds(a.save)
+            print(f"Second screen seen from/to second: {parts} of {length}")
         time.sleep(4)
         print("Saved session:", hesper("GET", "/api/state")["sessions"][:1])
     finally:
