@@ -1,0 +1,124 @@
+From f658debe676f9e21867d6333368b27eac943bd6f Mon Sep 17 00:00:00 2001
+From: EOSIA Hesper <hesper@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 15:10:57 +0100
+Subject: [PATCH] Windows: start programs marked "Run as administrator" with
+ normal rights
+
+Windows refused them with error 740, so many games could not be started
+from a device.
+---
+ src/platform/windows/misc.cpp             | 29 ++++++++++++++++++-----
+ tests/unit/platform/windows/test_misc.cpp | 28 +++++++++++++++++++++-
+ 2 files changed, 50 insertions(+), 7 deletions(-)
+
+diff --git a/src/platform/windows/misc.cpp b/src/platform/windows/misc.cpp
+index ba9e1b1..0229b93 100644
+--- a/src/platform/windows/misc.cpp
++++ b/src/platform/windows/misc.cpp
+@@ -1087,6 +1087,19 @@ namespace platf {
+       }
+     });
+ 
++    // Windows refuses a program that asks for administrator rights, or that the user marked to run
++    // that way (error 740). A device must not be able to hand out such rights, so try once more
++    // with the rights of the user. Most games marked like this run well without them.
++    const auto create = [&](const auto &launch) {
++      BOOL done = launch();
++      if (!done && !options.elevated && GetLastError() == ERROR_ELEVATION_REQUIRED) {
++        BOOST_LOG(info) << "The program asks for administrator rights. Starting it with normal rights instead."sv;
++        cloned_env["__COMPAT_LAYER"] = "RunAsInvoker";
++        done = launch();
++      }
++      return done;
++    };
++
+     BOOL ret;
+     if (is_running_as_system()) {
+       // Duplicate the current user's token
+@@ -1110,9 +1123,11 @@ namespace platf {
+ 
+       // Open the process as the current user account, elevation is handled in the token itself.
+       ec = impersonate_current_user(user_token, [&]() {
+-        std::wstring env_block = create_environment_block(cloned_env);
+-        std::wstring wcmd = resolve_command_string(cmd, start_dir, user_token, creation_flags, options.redact_command);
+-        ret = CreateProcessAsUserW(user_token, nullptr, (LPWSTR) wcmd.c_str(), nullptr, nullptr, !!(startup_info.StartupInfo.dwFlags & STARTF_USESTDHANDLES), creation_flags, env_block.data(), start_dir.empty() ? nullptr : start_dir.c_str(), (LPSTARTUPINFOW) &startup_info, &process_info);
++        ret = create([&]() {
++          std::wstring env_block = create_environment_block(cloned_env);
++          std::wstring wcmd = resolve_command_string(cmd, start_dir, user_token, creation_flags, options.redact_command);
++          return CreateProcessAsUserW(user_token, nullptr, (LPWSTR) wcmd.c_str(), nullptr, nullptr, !!(startup_info.StartupInfo.dwFlags & STARTF_USESTDHANDLES), creation_flags, env_block.data(), start_dir.empty() ? nullptr : start_dir.c_str(), (LPSTARTUPINFOW) &startup_info, &process_info);
++        });
+       });
+     }
+     // Otherwise, launch the process using CreateProcessW()
+@@ -1134,9 +1149,11 @@ namespace platf {
+         return bp::child();
+       }
+ 
+-      std::wstring env_block = create_environment_block(cloned_env);
+-      std::wstring wcmd = resolve_command_string(cmd, start_dir, nullptr, creation_flags, options.redact_command);
+-      ret = CreateProcessW(nullptr, (LPWSTR) wcmd.c_str(), nullptr, nullptr, !!(startup_info.StartupInfo.dwFlags & STARTF_USESTDHANDLES), creation_flags, env_block.data(), start_dir.empty() ? nullptr : start_dir.c_str(), (LPSTARTUPINFOW) &startup_info, &process_info);
++      ret = create([&]() {
++        std::wstring env_block = create_environment_block(cloned_env);
++        std::wstring wcmd = resolve_command_string(cmd, start_dir, nullptr, creation_flags, options.redact_command);
++        return CreateProcessW(nullptr, (LPWSTR) wcmd.c_str(), nullptr, nullptr, !!(startup_info.StartupInfo.dwFlags & STARTF_USESTDHANDLES), creation_flags, env_block.data(), start_dir.empty() ? nullptr : start_dir.c_str(), (LPSTARTUPINFOW) &startup_info, &process_info);
++      });
+     }
+ 
+     // Use the results of the launch to create a bp::child object
+diff --git a/tests/unit/platform/windows/test_misc.cpp b/tests/unit/platform/windows/test_misc.cpp
+index bc98f1b..612767b 100644
+--- a/tests/unit/platform/windows/test_misc.cpp
++++ b/tests/unit/platform/windows/test_misc.cpp
+@@ -1,6 +1,6 @@
+ /**
+  * @file tests/unit/platform/windows/test_misc.cpp
+- * @brief Tests for Windows thread priority mapping.
++ * @brief Tests for Windows thread priority mapping and for starting programs.
+  */
+ 
+ // test includes
+@@ -9,15 +9,41 @@
+ #ifdef _WIN32
+   // standard includes
+   #include <array>
++  #include <filesystem>
+   #include <utility>
+ 
+   // platform includes
++  #include <boost/process/v1/child.hpp>
++  #include <boost/process/v1/environment.hpp>
+   #include <Windows.h>
++  #include <shlobj.h>
+ 
+   // local includes
+   #include <src/platform/common.h>
+   #include <src/utility.h>
+ 
++TEST(WindowsRunCommandTest, StartsAProgramMarkedToRunAsAdministratorWithNormalRights) {
++  if (IsUserAnAdmin()) {
++    GTEST_SKIP() << "Windows only refuses without administrator rights";
++  }
++  // Programs of Windows itself can't be marked, a copy can.
++  wchar_t system[MAX_PATH];
++  ASSERT_GT(GetSystemDirectoryW(system, MAX_PATH), 0u);
++  const auto program = std::filesystem::temp_directory_path() / "hesper-marked-program.exe";
++  std::filesystem::copy_file(std::filesystem::path {system} / "hostname.exe", program, std::filesystem::copy_options::overwrite_existing);
++
++  auto env = platf::command_environment();
++  env["__COMPAT_LAYER"] = "RunAsAdmin";  // Like the mark in the properties of a program.
++  std::error_code ec;
++  auto child = platf::run_command("\"" + program.string() + "\"", {}, env, nullptr, ec, {.inherit_job = true});
++  EXPECT_FALSE(ec) << ec.message();
++  if (!ec) {
++    child.wait();
++    EXPECT_EQ(child.exit_code(), 0);
++  }
++  std::filesystem::remove(program, ec);
++}
++
+ TEST(WindowsThreadPriorityTest, MapsEveryPriorityAndIgnoresUnknownValues) {
+   using enum platf::thread_priority_e;
+   const auto thread = GetCurrentThread();
+-- 
+2.56.1.windows.2
+

@@ -688,3 +688,13 @@ Real streams from our engine on the Linux test PC, H.264 made by the processor, 
 1,074 engine tests pass on Windows and 30 link tests on Linux.
 
 **Not done:** it is not installed on the Legion, and not tried on a phone. The almost 2 times seen at 540p should become smaller, not disappear, because of the small packets.
+
+## A game that did not open, 27 December 2026, 14:36
+
+The user tried several times to start EA SPORTS FC 27 from the phone. The engine's log shows two tries, both refused by Windows with error 740: the program needs administrator rights. Nothing in the program itself asks for them, but it is marked "Run as administrator" in this Windows account. Many games on this PC are, also GTA VI, the other game in Hesper's list.
+
+**Fixed** (engine patch 0019): after error 740 the engine tries once more with normal rights. It does not use administrator rights, because then any program running on the PC could add itself to Hesper's list and get them without Windows asking.
+
+**Tested:** a copy of a small Windows program with the same mark starts, and Windows accepts the real FC 27 and GTA VI this way. For the two games the process was made frozen and closed at once, so **the games themselves never ran**. A program that cannot work without administrator rights will open and may then fail.
+
+**Still open:** when an app does not start, the phone only shows a general error, and Hesper's page says nothing.
