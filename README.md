@@ -28,9 +28,24 @@ The aim is a picture that keeps moving when the connection gets worse. Hesper wa
 | **Client** | Our apps for Android (`client/android/`) and Windows (`client/windows/`), built from [Moonlight](https://moonlight-stream.org). On other devices, Moonlight itself works |
 | **Private network** | [Tailscale](https://tailscale.com): encrypted, with no open ports on your router |
 
-## Install
+## Download and try it
 
-There is no ready-made download yet, only the source. To build the packages, start with [the engine](engine/README.md), [the Android app](client/android/README.md) or [the Windows app](client/windows/README.md).
+Get the files from the [releases page](https://github.com/MohamedChaibMyQCM/hesper/releases). This is a test version: please don't rely on it for important work.
+
+| File | For |
+| --- | --- |
+| `Hesper-PC-…-windows-x64.exe` | The Windows 11 PC you want to reach |
+| `Hesper-…-android-test.apk` | Your Android phone or tablet |
+| `Hesper-App-…-windows-x64.exe` | Another Windows computer, to open your PC from there |
+
+1. **On the PC,** run the first file and press Install. Windows asks for permission. If Sunshine is already installed, Hesper's engine replaces it and keeps its settings and paired devices.
+2. **On the phone,** open the APK. Android asks whether you allow apps from this source. The app is called "Hesper (test)".
+3. **On the same Wi-Fi,** open Hesper on the phone, choose your PC, and accept the phone on Hesper's page on the PC.
+4. **Away from home,** install [Tailscale](https://tailscale.com/download) on both, with the same account. There is nothing to change in your router.
+
+**Windows will warn you.** The files have no bought signature, so Windows may say "Windows protected your PC". Check that you got them from this repository, and compare them with `SHA256SUMS.txt`, before you choose "More info" and "Run anyway".
+
+**To remove it,** see [Remove Hesper](#remove-hesper). To build the packages yourself, start with [the engine](engine/README.md), [the Android app](client/android/README.md) or [the Windows app](client/windows/README.md).
 
 ## Build and test
 
@@ -46,6 +61,17 @@ cargo run -p hesper-host -- doctor
 Try it, break it, and [open an issue](https://github.com/MohamedChaibMyQCM/hesper/issues). Say which devices and which kind of connection you used. Tests on weak connections and with real controllers help most.
 
 Found a security problem? Please don't open an issue: [report it privately](docs/SECURITY.md).
+
+## Remove Hesper
+
+- **On the PC:** open PowerShell as administrator and run the line below. Then remove "Sunshine", which is Hesper's engine, in Windows Settings, Apps.
+
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File "$env:ProgramFiles\EOSIA\Hesper Updates\current\install.ps1" -Remove
+  ```
+
+- **Windows app:** Windows Settings, Apps, "Hesper Client".
+- **Phone:** like any other app.
 
 ## Documents
 
