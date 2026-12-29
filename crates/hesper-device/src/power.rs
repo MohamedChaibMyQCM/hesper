@@ -244,7 +244,10 @@ mod tests {
         let mut alarm = Alarm::new().unwrap();
         // The one in the real past or near future would not disturb anybody
         // either, but this one is taken back before it is due.
-        alarm.set(Some(now() + 3600)).unwrap();
+        // A virtual PC, like the one that tests Hesper on GitHub, can't wake up.
+        if let Err(why) = alarm.set(Some(now() + 3600)) {
+            assert_eq!(why, "This PC can't wake itself up.");
+        }
         alarm.set(None).unwrap();
         assert_eq!(alarm.at, None);
     }
