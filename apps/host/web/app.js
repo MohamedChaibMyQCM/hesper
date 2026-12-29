@@ -41,20 +41,31 @@ function figure(id, value, unit, bad) {
   dd.classList.toggle('bad', !!bad);
 }
 
-// The bar between the pillars is the last two minutes of the stream: its
-// thickness is the quality that was used. Newest on the right.
+// What joins the two sides is the last two minutes of the stream: its
+// thickness is the quality that was used. Newest at your device.
 function drawFlow(stream) {
-  if (!stream) return $('flow').setAttribute('d', '');
+  if (stream?.state !== 'streaming') return $('flow').setAttribute('d', '');
   const heights = stream.points.map(p => p.target_kbps);
   heights.push(stream.live.target_kbps);
   if (heights.length === 1) heights.push(heights[0]);
   const top = Math.max(...heights, 1);
-  const step = 840 / (heights.length - 1);
-  const half = heights.map(h => 6 + 74 * Math.sqrt(h / top));
-  const point = (h, i, sign) => `${(30 + i * step).toFixed(1)} ${(120 + sign * h).toFixed(1)}`;
+  const step = 1000 / (heights.length - 1);
+  const half = heights.map(h => 2 + 15 * Math.sqrt(h / top));
+  const point = (h, i, sign) => `${(i * step).toFixed(1)} ${(50 + sign * h).toFixed(1)}`;
   const upper = half.map((h, i) => point(h, i, -1));
   const lower = half.map((h, i) => point(h, i, 1)).reverse();
   $('flow').setAttribute('d', `M${upper.join('L')}L${lower.join('L')}Z`);
+}
+
+/** off, ready, reach, direct or relay: the same five as in the apps. */
+function linkState(state, stream) {
+  if (stream) return stream.state !== 'streaming' ? 'reach' : stream.path === 'relay' ? 'relay' : 'direct';
+  return state.engine || state.pc?.engine === 'running' ? 'ready' : 'off';
+}
+
+function showLink(now, title) {
+  $('link').dataset.state = $('mini').dataset.state = now;
+  setText('mini-said', title);
 }
 
 function headline(state, stream) {
@@ -70,12 +81,13 @@ function headline(state, stream) {
       : ['Not ready', 'The streaming engine is not running on this PC.'];
   }
   if (state.advice.some(a => a.level === 'problem')) return ['Almost ready', 'Fix what is below, then connect.'];
-  return ['Ready', 'Open Hesper or Moonlight on your phone or laptop and choose this PC.'];
+  return ['Ready', 'Open Hesper on your phone or laptop and choose this PC.'];
 }
 
 function deviceName(state, stream) {
   if (!stream) return '';
-  return stream.path === 'relay' && stream.relay ? `Your device, through ${stream.relay.toUpperCase()}` : 'Your device';
+  const who = state.events.find(e => e.kind === 'stream-began')?.who || t('Your device');
+  return stream.path === 'relay' && stream.relay ? `${who}, through ${stream.relay.toUpperCase()}` : who;
 }
 
 function showAdvice(list) {
@@ -337,7 +349,7 @@ function showPc(state) {
     ['Memory', `${pc.memory_gb} GB`],
     ['Graphics', pc.graphics.map(g => g.encodes.length ? `${g.name} (${g.encodes.join(', ')})` : g.name).join(t(' and '))],
     ['Screen', pc.screens.map(s => `${s.width} x ${s.height}, ${s.hz} Hz${s.is_virtual ? t(' (virtual)') : ''}`).join(t(' and ')) || 'None'],
-    ['Private network', { ready: `Tailscale, ${network.address}`, 'signed-out': 'Tailscale is signed out', off: 'Tailscale is off', 'not-installed': 'Tailscale is not installed' }[network.status] || 'Not known'],
+    ['Private network', { ready: `On, ${network.address}`, 'signed-out': 'Signed out', off: 'Off', 'not-installed': 'Not installed' }[network.status] || 'Not known'],
     ['Engine', state.engine ? `Hesper ${state.engine}` : 'Not the Hesper version'],
     ['Hesper', state.version],
   ];
@@ -394,6 +406,7 @@ let allowed = [];
 
 function showApps({ list: apps, busy, problem }) {
   $('apps-section').hidden = !apps;
+  $('no-apps').hidden = !!apps;
   if (!apps) return;
   const changed = JSON.stringify(apps) !== JSON.stringify(allowed);
   allowed = apps;
@@ -543,6 +556,7 @@ function show(state, upToDate) {
   setText('there', deviceName(state, stream));
   document.title = stream ? `${t(title)} · Hesper` : 'Hesper';
   drawFlow(stream);
+  showLink(linkState(state, stream), title);
   $('figures').hidden = !stream;
   if (stream) {
     const l = stream.live;
@@ -628,6 +642,24 @@ $('clear-events').addEventListener('click', async () => {
   look();
 });
 
+// One place at a time. The choice stays when the page is loaded again.
+function go(view) {
+  if (!$(`view-${view}`)) view = 'now';
+  for (const v of document.querySelectorAll('.view')) v.hidden = v.id !== `view-${view}`;
+  for (const b of document.querySelectorAll('nav button')) {
+    if (b.dataset.view === view) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  }
+  sessionStorage.setItem('hesper-view', view);
+}
+for (const b of document.querySelectorAll('nav button')) {
+  b.addEventListener('click', () => {
+    go(b.dataset.view);
+    scrollTo(0, 0);
+  });
+}
+go(sessionStorage.getItem('hesper-view') ?? 'now');
+
 async function look() {
   try {
     const before = saves;
@@ -635,6 +667,7 @@ async function look() {
     show(state, before === saves);
   } catch (e) {
     drawFlow(null);
+    showLink('off', e.status === 401 ? 'Open Hesper again' : 'Not running');
     $('figures').hidden = true;
     setText('there', '');
     setText('headline', e.status === 401 ? 'Open Hesper again' : 'Hesper is not running');

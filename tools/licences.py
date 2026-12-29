@@ -290,6 +290,8 @@ def windows(app, qt, package):
         sha = commits[name]
         base = f"{RAW}{repo}/{sha}/" if repo else f"{video}{name}/-/raw/{sha}/"
         book.add({"openssl": "OpenSSL", "opus": "Opus"}.get(name, name), sha[:10], licence, github + f"{repo}/tree/{sha}" if repo else f"{video}{name}/-/tree/{sha}", *[base + t for t in texts])
+    book.add("Hanken Grotesk", "3.013", "OFL-1.1", github + "marcologous/hanken-grotesk", app / "app/res/fonts/OFL.txt")
+    book.add("IBM Plex Sans Arabic", "1.101", "OFL-1.1", github + "IBM/plex", app / "app/res/fonts/OFL.txt")
     inside = "built into SDL2_ttf.dll"
     book.add("FreeType", inside, "FTL OR GPL-2.0-or-later", github + "libsdl-org/freetype", SPDX + "FTL.txt")
     book.add("HarfBuzz", inside, "MIT-Modern-Variant", github + "libsdl-org/harfbuzz", RAW + "libsdl-org/harfbuzz/HEAD/COPYING")

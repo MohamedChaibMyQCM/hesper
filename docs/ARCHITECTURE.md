@@ -65,3 +65,11 @@ Hesper's page and the page for shared files are in English and Arabic. The first
 ## Specification parts covered by Sunshine and Moonlight
 
 Capture, encoding, decoding, transport, input, sound, pairing and encryption. See [decision 0001](adr/0001-open-source-on-sunshine-and-moonlight.md).
+
+## Installer programs
+
+`Install Hesper.exe` and `Install Hesper app.exe` come from `installers/setup`. Each carries the whole package and needs only what Windows 10 (1903 or newer) and 11 already have.
+
+- **The window has no administrator rights.** On the PC, pressing Install starts a second copy that does, after Windows asks. It unpacks into `Program Files\EOSIA\Hesper Setup`, where ordinary programs can't change the files, runs the package's own `install.ps1`, and removes that folder. It only reports to the window and takes no orders from it.
+- **The light in the first bar** is the share of the steps that are finished. It waits at the engine, because Windows does not say how far that is.
+- **Updates** still use the zip files.

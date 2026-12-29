@@ -113,7 +113,7 @@ impl Pc {
             Service::Stopped => add(
                 Level::Problem,
                 "The streaming engine is not running.".into(),
-                "Start SunshineService in Windows Services, or restart this PC.",
+                "Restart this PC. If this stays, install Hesper again.",
             ),
             Service::NotInstalled => add(
                 Level::Problem,
@@ -125,13 +125,13 @@ impl Pc {
             Service::Running => {}
             Service::Stopped => add(
                 Level::Problem,
-                "Tailscale is not running, so you can only connect at home.".into(),
+                "Your private network is off, so you can only connect at home.".into(),
                 "Open Tailscale from the Start menu.",
             ),
             Service::NotInstalled => add(
                 Level::Problem,
-                "Tailscale is not installed, so you can only connect at home.".into(),
-                "Install it from tailscale.com and sign in.",
+                "Your private network is not set up, so you can only connect at home.".into(),
+                "Install Tailscale from tailscale.com and sign in.",
             ),
         }
         if self.windows_build != 0 && self.windows_build < 22_000 {

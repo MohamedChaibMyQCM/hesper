@@ -3,9 +3,9 @@
   Installs Hesper on this PC: the engine and the Hesper app.
 .DESCRIPTION
   Run it from the unpacked Hesper folder, in PowerShell as administrator.
-  It keeps the paired devices and the settings of an existing Sunshine.
+  It keeps the paired devices and the settings of an engine that is already installed.
 .PARAMETER Remove
-  Removes the Hesper app. The engine stays; remove "Sunshine" in Windows Settings.
+  Removes the Hesper app. The engine stays; Windows Settings lists it as "Sunshine".
 .PARAMETER Quiet
   For Hesper's own updater, which keeps the packages and starts Hesper itself.
 .PARAMETER VirtualScreen
@@ -88,7 +88,7 @@ if ($VirtualScreen) {
     New-Item -ItemType Directory -Force $setup | Out-Null
     try {
         $zip = Join-Path $setup 'driver.zip'
-        Write-Host 'Downloading Virtual Display Driver from GitHub.'
+        Write-Host 'Downloading the virtual screen.'
         [Net.ServicePointManager]::SecurityProtocol = 'Tls12'
         $ProgressPreference = 'SilentlyContinue'
         Invoke-WebRequest $driverUrl -OutFile $zip -UseBasicParsing
@@ -147,6 +147,7 @@ if (Test-Path $engine) {
     }
 }
 
+Write-Host 'Adding the Hesper app.'
 New-Item -ItemType Directory -Force $folder | Out-Null
 foreach ($file in 'hesper.exe', 'hesper-host.exe', 'LICENSE', 'NOTICE.md', 'THIRD-PARTY.txt') {
     Copy-Item (Join-Path $PSScriptRoot $file) $folder -Force

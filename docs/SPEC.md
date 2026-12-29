@@ -14,7 +14,7 @@
 
 **How to read this.** "Must" is a requirement. Performance figures are targets to test, not promises. Items marked **[Open]** need a decision and are collected in section 24. Section 25 lists what changed from version 1.0.
 
-**Names.** This document says *Host* for the app on the powerful computer and *Client* for the app on the device you carry. The proposed public names are Hesper Home and Hesper Away. The proposed internal project name is EOSIA Venus. These three are not final.
+**Names.** This document says *Host* for the app on the powerful computer and *Client* for the app on the device you carry. The proposed public names are Hesper Home and Hesper Away. Neither is final.
 
 ## Contents
 

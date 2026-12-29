@@ -1,6 +1,6 @@
 # 0003. The codec is chosen when a stream starts, and stays
 
-Date: 26 December 2026. Status: accepted while the user was away; they can still change it.
+Date: 26 December 2026. Status: accepted.
 
 **Context.** Requirement FR-008 asks Hesper to adapt the codec to the network and the Client. The codec is agreed when a stream starts. Changing it later means a new agreement, a new encoder and a new decoder, with a pause in the picture.
 

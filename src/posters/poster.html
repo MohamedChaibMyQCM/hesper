@@ -1,0 +1,33 @@
+<!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>Hesper poster</title><style>
+@font-face{font-family:Hanken;src:url(../../site/fonts/hanken-grotesk-400-800-latin.woff2);font-weight:400 800}
+@font-face{font-family:Plex;src:url(../../site/fonts/plex-arabic-500.woff2);font-weight:500}
+@page{size:297mm 420.12mm;margin:0}
+*{box-sizing:border-box;margin:0}html{font-size:1vw}@media print{html{font-size:2.97mm}*{-webkit-print-color-adjust:exact}}
+body{position:relative;width:100rem;height:141.4rem;overflow:hidden;color:#F1F2F6;font:500 10rem/1 Hanken;letter-spacing:-.028em}
+body.day{color:#131736}
+#pic{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.t{position:absolute;left:7rem;top:7.4rem}h1{font:inherit;white-space:pre-line}h1 b{font-weight:800}h1 i{font-style:normal;font-weight:400}
+.ar{font:500 3.3rem/1.35 Plex;letter-spacing:0;direction:rtl;width:max-content;margin-top:2.6rem}
+.say{font:500 1.95rem/1.42 Hanken;letter-spacing:0;white-space:pre-line;margin-top:1.4rem;opacity:.88}
+.logo{position:absolute;bottom:7rem}.logo svg{display:block}#h{left:7rem;width:19rem;bottom:5.35rem}#e{right:7rem;width:12.4rem;bottom:7.15rem}
+</style><script src="../../site/logo.js"></script><body><img id="pic" alt=""><div class="t"><h1></h1><p class="ar" lang="ar"></p><p class="say"></p></div><div class="logo" id="h"></div><div class="logo" id="e"></div><script>
+const say='Hesper opens the PC you already own\non your phone, tablet or another computer.';
+const P=[
+ {h:'Pull up a chair.\nAny chair.',ar:'اسحب كرسيًا. أيَّ كرسي.',size:9.6},
+ {h:'The desk\nstayed\nhome.',ar:'المكتب بقي في البيت.',size:15,day:1,lead:.92,one:1},
+ {h:'Your thumbs travel.\nYour PC doesn’t.',ar:'إبهاماك يسافران. وحاسوبك في البيت.',size:9.2},
+ {h:'Your PC\nwaited up.',ar:'حاسوبك سهر في انتظارك.',size:12.6,lead:.95},
+ {h:'Home is\none line\naway.',ar:'البيت على بُعد خط واحد.',size:12.8,lead:.93},
+ {h:'Only your\ndevices have\nthe key.',ar:'المفتاح مع أجهزتك وحدها.',size:11.6,lead:.96},
+ {h:'Less\nsignal.',h2:'Still\nmoving.',ar:'الإشارة أضعف.\nوالصورة مستمرة.',size:9.4,split:1},
+ {h:'One PC.\nPick a screen.',ar:'حاسوب واحد. اختر الشاشة.',size:12,lead:.96},
+ {h:'<b>Heavy PC.</b>\n<i>Light bag.</i>',ar:'حاسوب ثقيل. حقيبة خفيفة.',size:14.6,day:1,lead:.94},
+ {h:'Evening here.\nMorning there.\nOne PC.',ar:'مساء هنا. صباح هناك. والحاسوب واحد.',size:8.6,foot:1}];
+const q=new URLSearchParams(location.search),p=P[q.get('p')-1],$=s=>document.querySelector(s),ink=p.day?'#131736':'#ECEEF6';
+document.title='Hesper: '+(p.h+' '+(p.h2||'')).replace(/<[^>]+>/g,'').replace(/\n/g,' ').trim();
+$('#pic').src=q.get('pic');$('h1').innerHTML=p.h;$('h1').style.cssText=`font-size:${p.size}rem;line-height:${p.lead||1}`;$('.ar').textContent=p.ar;$('.say').textContent=say;$('#h').innerHTML=Logo.word(ink,p.one?ink:undefined);$('#e').innerHTML=Logo.eosia(ink,p.one?ink:undefined);
+if(p.foot)$('#pic').insertAdjacentHTML('afterend','<div style="position:absolute;inset:auto 0 0;height:34rem;background:linear-gradient(transparent,rgba(7,8,14,.86) 88%)"></div>');
+if(p.day)document.body.className='day';
+if(p.split){const t=$('.t'),at=(top,left,...x)=>{const b=document.createElement('div');b.className='t';b.style.cssText=`top:${top}rem;left:${left}rem`;b.append(...x);document.body.append(b)};t.style.top='48rem';
+const h=$('h1').cloneNode();h.textContent=p.h2;at(79.4,58,h);at(80,7,$('.ar'),$('.say'));$('.ar').style.cssText='white-space:pre-line;margin:0';$('.say').textContent='Hesper opens the PC\nyou already own on your phone,\ntablet or another computer.'}
+</script>

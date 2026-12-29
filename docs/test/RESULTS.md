@@ -484,7 +484,7 @@ Patch 0013 spreads out pictures that are too large for the bitrate, and sends on
 | Delay | 13 ms on average |
 | Pictures lost | 0.01% |
 
-The user said it worked well. These are Hesper's own figures; the phone was not filmed.
+The tester said it worked well. These are Hesper's own figures; the phone was not filmed.
 
 ## Real mobile data with Hesper, 26 December 2026, 16:25
 
@@ -515,7 +515,7 @@ Rust: 171 tests pass. Windows engine: all 1,066 tests pass. Not repeated: the pa
 
 ## Finger control on the phone, 26 December 2026, 16:50
 
-After the two phone streams with plain Moonlight, the user said controlling the PC from the phone was very bad. Moonlight counts finger distances in pixels. On a sharp phone screen a tap that moves one millimetre becomes a movement, scrolling runs 3 to 5 wheel units for every pixel, dragging needs a long wait, and there is no zoom and no visible keyboard button.
+After the two phone streams with plain Moonlight, the tester said controlling the PC from the phone was very bad. Moonlight counts finger distances in pixels. On a sharp phone screen a tap that moves one millimetre becomes a movement, scrolling runs 3 to 5 wheel units for every pixel, dragging needs a long wait, and there is no zoom and no visible keyboard button.
 
 Our app now has its own control ([what each gesture does](../../client/android/README.md#fingers)). Tested with our app on an emulated phone, 2340 x 1080, streaming from our engine on Linux. This is what the PC received:
 
@@ -589,7 +589,7 @@ The Hesper app for the PC you want to reach could only be installed by typing a 
 
 ## Our app on the first real phone, 26 December 2026, 18:27
 
-The Hesper app on a Galaxy S23 Ultra, at home on Wi-Fi, with the Host installed at 16:18. Seen in a 44 second screen recording by the user, who said nothing about how it felt.
+The Hesper app on a Galaxy S23 Ultra, at home on Wi-Fi, with the Host installed at 16:18. Seen in a 44 second screen recording by the tester, who said nothing about how it felt.
 
 **Works on the real phone:** pairing and streaming, 6 to 7.3 Mbps, 0% lost, 1 to 5 ms; tapping, scrolling, switching windows in the taskbar, both control modes.
 
@@ -622,7 +622,7 @@ The last row used an address set by hand, because the emulated phone cannot reac
 
 ## Our app on real mobile data, 26 December 2026, 19:42
 
-The Hesper app on the S23, Wi-Fi off, through a Tailscale relay. It connected, so patch 0016 works on the real phone. The user called the stream bad. Hesper's figures show two faults of ours.
+The Hesper app on the S23, Wi-Fi off, through a Tailscale relay. It connected, so patch 0016 works on the real phone. The tester called the stream bad. Hesper's figures show two faults of ours.
 
 | Seen | Cause | Now |
 | --- | --- | --- |
@@ -669,6 +669,46 @@ While the connection was weak, the new rules tried more: 18% of pictures were mi
 * On the phone Hesper often sent more than its target: about 1.3 times at 1080p, almost 2 times at 540p. Partly explained: our live target goes to the encoder whole, and repair data comes on top (20%, at least 2 packets a picture) with padding. By calculation that gives about 1.3 times at 1.4 Mbps, not 2. The RTX encoder, tried alone through ffmpeg with one-picture buffers at 540p and 720p, stays between 0.86 and 1.14 times what it is told, so it does not explain the rest; the engine's own live changes were not part of that try. The next recording should count picture data and repair data apart.
 * The new rules on the real phone.
 
+## The new look, the widget and controllers, 26 December 2026, 21:45
+
+One design for the Android app, the Windows app, Hesper's page and the installer: [the direction](../design/direction.html).
+
+**Android, on an emulated phone (Android 15), with our Linux engine as the PC.** Real streams, about 57 pictures a second. Nothing was tried on the real phone.
+
+| Checked | Result |
+| --- | --- |
+| Adding a PC, pairing, app list, stream, a PC that vanishes, continuing | Works |
+| Light and dark, English, French and Arabic, phone and tablet size, controller only | Looked at, not every combination |
+| Connection panel in the stream | Shows delay, data, pictures and losses as measured by the phone |
+| Widget | Named the right PC and the time. One tap opened its desktop |
+| A pretend Xbox Series controller through a real stream | Every button with Share and the Xbox button, arrows, half-pulled triggers and both sticks arrived in Linux. Unplugged and plugged in again during the stream: works. View + Menu + LB + RB leaves |
+| `tests/stream/run.py --pad`, the test client with a connection cut from 40 to 5 Mbps, one run | 30 rounds: no wrong button, no wrong axis, and the rumble reached the client |
+| Link cut for 13 seconds during a stream | "Connection lost" appears. The picture was back within 9 seconds of the link returning |
+| Buttons drawn on the screen | A stick and the arrows arrived in Linux |
+| Tests | All 40 pass, 11 of them new. The release version builds and starts |
+| All 12 patches on a clean copy | Give exactly the tested source |
+
+The very first press after connecting makes the controller appear on the PC, so a game can miss that one press.
+
+**Found on the way:** cards on the home screen could change places just as a finger came down, and the tap hit another PC. Taps are now ignored for 0.7 seconds after that.
+
+**Windows app.** Built from a fresh copy with all 8 patches. Looked at in the real program, dark: the first page, adding a PC, settings, licences, and changing to Arabic while it runs. Everything else was looked at with made-up PCs and apps in the same pages: 480x420 to 4K, light and dark, three languages, not every combination. **No PC was paired and no stream was opened with it.**
+
+**Hesper's page.** All 17 pictures pass. A real Host serves it too, with a warning about the missing engine, as it had none.
+
+**The installer window:** all 21 cases pass, with a pretend installation.
+
+**Not tried:** a real controller, rumble in a hand, a controller on a cable, battery level, and a stream with the new app to Windows. [The steps for a real controller](CONTROLLER.md).
+
+## One installer file for each Windows package, 26 December 2026, 22:20
+
+- **Screens:** 184 checks of all states, in three languages, light and dark. Nothing overlaps or is cut off.
+- **The real Windows app** was installed from its single file into a throwaway folder with an Arabic name, updated, and removed: 3 to 5 seconds, nothing left behind.
+- **The whole program** ran on an invisible desktop with a pretend package: open, Enter, progress, done, Esc. It does not close halfway.
+- **The PC package:** its working half reported every step through the pipe, with a pretend `install.ps1` and without administrator rights.
+
+**Not tried:** a real installation on the PC with `Install Hesper.exe`, with Windows' question and the engine.
+
 ## Sending no more than the target, 26 and 27 December 2026
 
 On the phone Hesper sent 1.3 to 2 times its target. **Found:** Sunshine keeps 20% free for repair data when a stream starts, but our live changes gave the encoder the whole target, and repair data came on top. The highest bitrate was not affected, so home streams stayed within the limit set in the app. Very small pictures also cost more than 20%: each one travels in whole packets, with at least 2 repair packets.
@@ -687,14 +727,29 @@ Real streams from our engine on the Linux test PC, H.264 made by the processor, 
 
 1,074 engine tests pass on Windows and 30 link tests on Linux.
 
-**Not done:** it is not installed on the Legion, and not tried on a phone. The almost 2 times seen at 540p should become smaller, not disappear, because of the small packets.
+Installed on the Legion on 27 December at 16:51. The almost 2 times seen at 540p should become smaller, not disappear, because of the small packets.
 
 ## A game that did not open, 27 December 2026, 14:36
 
-The user tried several times to start EA SPORTS FC 27 from the phone. The engine's log shows two tries, both refused by Windows with error 740: the program needs administrator rights. Nothing in the program itself asks for them, but it is marked "Run as administrator" in this Windows account. Many games on this PC are, also GTA VI, the other game in Hesper's list.
+Starting a game from the phone failed. The engine's log shows two tries, both refused by Windows with error 740: the program needs administrator rights. Nothing in the program itself asks for them, but it was marked "Run as administrator" in that Windows account. Many people set games that way.
 
 **Fixed** (engine patch 0019): after error 740 the engine tries once more with normal rights. It does not use administrator rights, because then any program running on the PC could add itself to Hesper's list and get them without Windows asking.
 
-**Tested:** a copy of a small Windows program with the same mark starts, and Windows accepts the real FC 27 and GTA VI this way. For the two games the process was made frozen and closed at once, so **the games themselves never ran**. A program that cannot work without administrator rights will open and may then fail.
+**Tested:** a copy of a small Windows program with the same mark starts, and Windows accepts two real games this way. For those the process was made frozen and closed at once, so the games themselves did not run in this test. A program that cannot work without administrator rights will open and may then fail.
 
 **Still open:** when an app does not start, the phone only shows a general error, and Hesper's page says nothing.
+
+## The game opens, and a bad mobile stream, 27 December 2026, 16:51 to 17:05
+
+The Legion got the new design, and engine patches 0018 and 0019. The game then opened from the phone: the engine's log shows it starting with normal rights, twice. One of those runs ended with code -1073741819. Whether the game crashed is unknown.
+
+**The stream over mobile data was bad.** Everything went through a Tailscale relay in another country. Measured for about 50 seconds:
+
+| Measure | Result |
+| --- | --- |
+| Delay to the phone, median | 108 ms |
+| Pings without an answer | 13 of 50 |
+| Data sent | Mostly 1 to 3 Mbps |
+| Changes of picture size, whole stream | 13 |
+
+The PC was not the limit: about 10% processor and 40% graphics card. This can't separate the relay's limit from the mobile connection's. **Weak mobile connections are Hesper's biggest open problem.** A steadier choice of picture size is being tested and is not in this version.

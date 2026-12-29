@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Collects the Hesper app for Windows in dist\: the app, its licences, and the source.
+  Collects the Hesper app for Windows in dist\: the app, its licences, the source, and the installer.
 .PARAMETER App
   The folder that build.bat made, for example build\pc\out\app.
 #>
@@ -26,6 +26,8 @@ try {
     git archive --format=zip --output (Join-Path $out 'source.zip') HEAD
     if ($LASTEXITCODE) { throw 'The source could not be packed.' }
     Compress-Archive -Path $out -DestinationPath "$out.zip" -Force
+    # The same package as one program to double-click.
+    & (Join-Path $root 'installers\setup\build.ps1') -Package "$out.zip" -Out (Join-Path $root 'dist\Install Hesper app.exe')
     $line = "$((Get-FileHash "$out.zip" -Algorithm SHA256).Hash.ToLower())  $name.zip"
     [IO.File]::WriteAllText("$out.zip.sha256", "$line`n")
     $line
